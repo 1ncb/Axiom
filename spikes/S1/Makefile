@@ -23,7 +23,7 @@ LIBS        := -lc -lkernel -lc++ -lSceSysmodule -lSceSystemService -lScePigletv
 # Additional compile flags (piglet sample).
 EXTRAFLAGS  := -fexceptions -fcxx-exceptions
 
-AUTHINFO    := "000000000000000000000000001C004000FF000000000080000000000000000000000000000000000000008000400040000000000000008000000000000000080040FFFF000000F000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+AUTHINFO    := "000000000000000000000000001C004000FF000000000080000000000000000000000000000000000000008000400040000000000000008000000000000000080040FFFF000000F000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 
 # ---------------------------------------------------------------------------
 # Toolchain root and host tools
@@ -64,10 +64,13 @@ CPPFILES    := $(wildcard *.cpp)
 OBJS        := $(patsubst %.cpp, $(INTDIR)/%.o, $(CPPFILES))
 
 # ---------------------------------------------------------------------------
-# Flags copied verbatim from the piglet/hello_world samples
+# Flags copied verbatim from the piglet/hello_world samples. The one addition
+# is -I../../src so the probe can include the shared logging header
+# src/axiom_log.h from the repo root (project logging rules).
 # ---------------------------------------------------------------------------
+SRCINC      := -I$(abspath ../../src)
 CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c $(EXTRAFLAGS) -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
-CXXFLAGS    := $(CFLAGS) -isystem $(TOOLCHAIN)/include/c++/v1
+CXXFLAGS    := $(CFLAGS) -isystem $(TOOLCHAIN)/include/c++/v1 $(SRCINC)
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
 # ---------------------------------------------------------------------------

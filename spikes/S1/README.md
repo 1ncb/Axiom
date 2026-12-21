@@ -26,17 +26,24 @@ the phase-0 question of whether returning exits cleanly under GoldHEN).
 
 ## How the log comes back
 
-The probe writes every line to three channels:
+All output goes through the shared header `src/axiom_log.h` (project logging
+rules). Channels:
 
-- **stdout** (same as the toolchain samples),
-- **UDP datagrams** to `255.255.255.255:9023` (LAN broadcast — no console IP
-  needed; override by editing `AXIOM_S1_LOG_IP` in `spike_s1.cpp` and
-  rebuilding),
-- **log file** `/data/axiom/spike_s1.log`.
+- **log file** `/data/axiom/logs/S1.log` — every line, flushed + fsynced. The
+  exact FTP path is printed at program start. This is the primary channel.
+- **crash marker** `/data/axiom/logs/last_step.txt` — rewritten at every step
+  with the current step name, so a crash tells you exactly where it died.
+- **UDP** — every line is also sent to the address in
+  `/data/axiom/log_target.txt` if that file exists (format `a.b.c.d` or
+  `a.b.c.d:port`, default port 9023). Upload the file over FTP before the run
+  to use this; without it, UDP stays off.
+- **on-screen text** — the current step name and the final result block are
+  drawn on screen (bitmap font over the probe's own EGL surface) from the
+  moment the GL context is up; before that, steps live only in the file.
+- **stdout** (same as the toolchain samples).
 
-UDP broadcast and the `/data` write are unverified on Orbis — the final
-`summary:` line reports how many datagrams were sent and whether the file
-opened, so even a failed channel is useful data.
+All channels fail soft: the closing `axiom_log: done. lines=... file=... udp=...`
+line reports what actually worked. Only `/data/axiom/` is written.
 
 ## What you need
 
@@ -54,36 +61,46 @@ make -C spikes/S1          # produces spikes/S1/build/IV0000-AXIM00S01_00-*.pkg
 
 ## Running it on the PS4
 
-1. On a PC on the same LAN, start a UDP listener on port 9023, for example:
-   - `nc -kulw2 9023 | tee s1-capture.txt` (traditional netcat), or
-   - `nc -ku -l 9023 | tee s1-capture.txt` (OpenBSD netcat), or
-   - `socat -u udp-recv:9023 - | tee s1-capture.txt`
-   If none of these work, skip it — the log file below is the fallback.
+1. (Optional, for live UDP capture) put your PC's IP into
+   `/data/axiom/log_target.txt` over FTP (e.g. `192.168.1.50:9023`) and start
+   a listener: `nc -ku -l 9023 | tee s1-capture.txt` or
+   `socat -u udp-recv:9023 - | tee s1-capture.txt`. Skip if inconvenient —
+   the log file is the primary channel.
 2. Install the probe package (`IV0000-AXIM00S01_00-SPIKES1000000000.pkg`) the
-   same way you install homebrew pkgs.
+   way you install homebrew pkgs (for this console: FTP to `/data/pkg`, then
+   install from GoldHEN's menu — see HANDOFF.md). If the installer refuses,
+   note the exact error text and the pkg file size.
 3. Launch the "Axiom S1 Piglet Probe" bubble from the dashboard.
-4. Watch the screen: it should go gray in four steps (dark -> light). It then
-   exits by itself and the console should return to the dashboard.
+4. Watch the screen: step names appear as text once the GL context is up
+   (`2 DIR ENUM` ... `13 SUMMARY`), the display flashes gray four times
+   (dark -> light) during the readback step, and the run ends with an
+   `=== AXIOM RESULT: S1 ===` screen held for several seconds. It then exits
+   by itself and the console should return to the dashboard.
 5. Collect the results:
-   - whatever the `nc` listener captured,
-   - the file `/data/axiom/spike_s1.log` (via the FTP homebrew you normally
-     use),
-   - plus what you saw on screen (colors? did it exit back to dashboard?).
-6. Also report (this is S0, asked since phase 0): firmware version, GoldHEN
-   version, and how you launched homebrew (installed `.pkg` vs ELF loader).
+   - whatever the `nc` listener captured (if UDP was enabled),
+   - the file `/data/axiom/logs/S1.log` (via FTP; also grab
+     `/data/axiom/logs/last_step.txt` if the app died mid-run),
+   - plus what you saw on screen (step text? gray flashes? result screen?
+     did it exit back to dashboard?).
+6. Also report: the exact GoldHEN version string (Settings > GoldHEN) and,
+   if the installer refused the pkg, the exact error text and the pkg file
+   size on disk.
 
 ## What to paste back
 
-Paste the full text output (capture or log file), or at minimum:
-- the lines from `==== Axiom S1 Piglet probe ====` to the final
-  `[S1] channels: ...` line,
-- the one-line `[S1] RESULT: ...` summary,
-- whether the four gray screens appeared and whether the app returned to the
-  dashboard by itself.
+Paste, in order of usefulness:
+- the whole `=== AXIOM RESULT: S1 ===` ... `=== END ===` block from the log
+  file (or the nc capture),
+- the full log `/data/axiom/logs/S1.log` if anything looks off, and
+  `/data/axiom/logs/last_step.txt` if the app crashed mid-run,
+- what you saw on screen (step text? four gray flashes? result screen?
+  clean exit to dashboard?),
+- if the pkg refused to install: the exact installer error text and the pkg
+  file size.
 
 If nothing could be captured at all, say exactly that — a fully silent run is
-itself an S1 result (all three channels failed) and we will add another
-channel before continuing.
+itself an S1 result (no channel worked) and we will add another channel
+before continuing.
 
 ## Do NOT continue past this spike
 
