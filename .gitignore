@@ -1,0 +1,39 @@
+# --- Build outputs (generated, never commit) ---
+*.o
+*.elf
+*.oelf
+eboot.bin
+*.pkg
+pkg.gp4
+build/
+sce_sys/param.sfo
+
+# --- Packaging inputs copied from the toolchain at build time ---
+sce_sys/icon0.png
+sce_sys/about/
+sce_module/
+
+# --- Guest binaries and archives that must never enter this repo ---
+*.apk
+*.xapk
+*.so
+*.sprx
+*.prx
+*.sfo
+assets/
+
+# --- Secrets, credentials, environment ---
+.env
+.env.*
+*.token
+cookies*
+*cookie*
+
+# --- Local scratch ---
+dl/
+toolchain/
+*.log
+
+# --- OS / editor junk ---
+.DS_Store
+Thumbs.db
