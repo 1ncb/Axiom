@@ -12,6 +12,9 @@ sce_sys/param.sfo
 sce_sys/icon0.png
 sce_sys/about/
 sce_module/
+# same, for spike subdirectories (the patterns above are root-anchored)
+spikes/*/sce_sys/
+spikes/*/sce_module/
 
 # --- Guest binaries and archives that must never enter this repo ---
 *.apk
