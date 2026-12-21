@@ -1,9 +1,10 @@
 # THIRD_PARTY
 
 License inventory of every component Axiom uses, links against or borrows
-from. Axiom's own license is **not chosen yet** — per PROJECT_SPEC.md section
-11 (rule 6), no GPL code may be copied into this tree before the user chooses
-Axiom's license.
+from. Axiom's own license is **GPL-3.0** (user committed `LICENSE` in
+fd6b14b, 2026-12-21). Per PROJECT_SPEC.md section 11 (rule 6), GPL code reuse
+is now license-compatible — Cordial code may be borrowed in later phases
+provided each borrow is recorded here with its origin.
 
 | Component | License | How Axiom uses it | Verified |
 | --- | --- | --- | --- |
@@ -25,6 +26,6 @@ Axiom's license.
 Note on the GPL-derived build files: the Makefile and packaging flow in this
 repository are derived from the GPL-3.0 hello_world sample (the build flags
 themselves — target triple, `-isysroot`, linker script, fself/paid flags — are
-functional constants of the toolchain). If Axiom ends up under a non-GPL
-license, rewrite the Makefile/packaging structure from scratch and keep only
-the flag values. This is an open decision recorded in HANDOFF.md.
+functional constants of the toolchain). Axiom is GPL-3.0, so the derivation is
+license-compatible and no rewrite is needed; the flags/structure provenance is
+kept documented here for completeness.
