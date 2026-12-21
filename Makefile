@@ -57,6 +57,11 @@ PKGTOOL     = DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 $(TOOLS)/PkgTool.Core
 INTDIR      := build/obj
 OUTDIR      := build
 
+# Spike binaries. Each spike has its own Makefile (spikes/S1/Makefile, derived
+# from samples/piglet). make all builds them too so CI ships every probe pkg
+# in the artifact.
+SPIKES      := S1
+
 # ---------------------------------------------------------------------------
 # Sources
 # ---------------------------------------------------------------------------
@@ -98,7 +103,13 @@ _unused     := $(shell mkdir -p $(INTDIR) $(OUTDIR))
 # ---------------------------------------------------------------------------
 # Build rules
 # ---------------------------------------------------------------------------
-all: $(OUTDIR)/eboot.bin $(OUTDIR)/$(CONTENT_ID).pkg
+all: app $(foreach s,$(SPIKES),spike-$(s))
+
+app: $(OUTDIR)/eboot.bin $(OUTDIR)/$(CONTENT_ID).pkg
+
+spike-S1:
+	$(MAKE) -C spikes/S1
+	cp spikes/S1/build/*.pkg $(OUTDIR)/
 
 $(OUTDIR)/$(CONTENT_ID).pkg: $(CONTENT_ID).pkg
 	mv $< $@
@@ -135,5 +146,6 @@ $(INTDIR)/%.o: $(SRCDIR)/%.cpp
 clean:
 	rm -rf $(OUTDIR) eboot.bin pkg.gp4 $(CONTENT_ID).pkg sce_sys/param.sfo
 	rm -rf sce_sys/icon0.png sce_sys/about sce_module
+	$(MAKE) -C spikes/S1 clean || true
 
-.PHONY: all clean
+.PHONY: all clean app spike-S1
