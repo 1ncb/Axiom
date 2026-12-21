@@ -1,76 +1,83 @@
 # HANDOFF
 
 ## Stage
-Phase 0: Scaffolding and CI | status: WAITING ON USER
+Phase S: S1 Piglet probe (gating) — probe written and CI-built | status: WAITING ON USER
 
 ## Summary
-Scaffolding committed: .gitignore (5ca770a), project docs (9d76998), build
-system (6e213d5). The full build was dry-run locally against the real OpenOrbis
-v0.5.4 release archive before pushing: eboot.bin (86 KB) and a signed 5.8 MB
-.pkg were produced (see docs/SPIKES.md S6 for the PkgTool.Core fixes).
-BLOCKED: `.github/workflows/build.yml` could not be committed — the GitHub
-App lacks the `workflow` permission (403 on both the Contents and git data
-APIs). Per spec 2A.6 the file is delivered to the user in full for a manual
-commit or a permission fix. CI has not run yet (no workflow file on the repo).
+Phase 0 is COMPLETE (AC met) and archived at docs/handoff/02-phase0.md. Since
+that handoff: the user landed `.github/workflows/build.yml` (a0f43a3, CI green
+from run 1) and chose GPL-3.0 (LICENSE, fd6b14b; recorded in THIRD_PARTY.md,
+f8df445). Verified on GitHub: the committed Makefile blob kept its 28 tab-led
+lines, and CI produces the signed pkg artifact. This session wrote the gating
+S1 Piglet probe (spikes/S1: source, Makefile, README), dry-run built it
+locally against the real v0.5.4 archive (eboot.bin 620 KB, signed pkg 6.6 MB),
+and wired `make all` to build it so CI ships both pkgs in the artifact.
+S1 and S0 now need console runs from the user. No further phases start before
+the S1 go/no-go decision (and S3 later) is recorded.
 
 ## Repo state
-- GitHub account and repo: 1ncb/Axiom, branch `main` (repo was empty; committed directly to main — no branch protection present)
-- Last commit: 6e213d5 (this handoff update is the commit right after it)
-- CI status: NOT STARTED — no workflow file on the repo yet, so no Actions runs exist
-- Toolchain tag: v0.5.4; release asset `toolchain-llvm-18.tar.gz` (~152 MB, verified via release page + full download)
+- GitHub account and repo: 1ncb/Axiom, branch `main` (not protected)
+- Last commit: 6ad0b91 (this handoff update is the commit right after it)
+- CI status: GREEN on every commit this session — runs 4/5/6 success for 9917327/51de0b4/ebe689d (https://github.com/1ncb/Axiom/actions/runs/50759977365, 50761100530, 50761608691); check-runs for bdb0bf4 (probe wiring, first CI build of the probe pkg) and 6ad0b91 (HEAD before this handoff) both completed/success. The Actions runs-list endpoint served a stale cache during the session; check-runs per commit were used as the source of truth.
+- Toolchain tag: v0.5.4; asset `toolchain-llvm-18.tar.gz` (single release asset, discovered at run time by CI)
 
 ## Files created or changed
-- `.gitignore` (5ca770a) — blocks build outputs, guest binaries (.apk/.xapk/.so/.sprx/.prx/.sfo), secrets
-- `PROJECT_SPEC.md` (9d76998) — governing spec, verbatim copy of the user-provided file (byte-identical, diff-checked)
-- `README.md` (9d76998) — purpose, honest status, build steps, FTP layout, legal/account notice
-- `docs/SPIKES.md` (9d76998) — S0–S6 question/method/result/decision records; S6 partially answered
-- `THIRD_PARTY.md` (9d76998) — license inventory; Axiom's own license still unchosen
-- `HANDOFF.md` (9d76998 → this commit) — status file; previous version archived at docs/handoff/01-phase0.md
-- `Makefile` (6e213d5) — derived from hello_world sample; flags, link.x, crt1.o, fself/paid, sfo/gp4/pkg steps copied verbatim
-- `src/main.cpp` (6e213d5) — phase 0 bring-up binary; stdout logging, exits cleanly; UDP logging deferred with explicit trap note
-- `sce_sys/README.md` (6e213d5) — documents that sce_sys/sce_module binaries are copied from the toolchain sample at build time
-- `.github/workflows/build.yml` — NOT COMMITTED (plugin permission blocker); full content delivered in chat for manual commit
+- `THIRD_PARTY.md` (f8df445) — Axiom license recorded as GPL-3.0 (user's fd6b14b); GPL-derived Makefile note updated; Cordial reuse now license-compatible.
+- `.gitignore` (9917327) — added `spikes/*/sce_sys/`, `spikes/*/sce_module/` (root-anchored patterns did not cover spike dirs).
+- `spikes/S1/README.md` (9917327) — what the probe tests, build options, run steps, exactly what to paste back.
+- `spikes/S1/Makefile` (51de0b4) — derived from samples/piglet + hello_world packaging; libs `-lc -lkernel -lc++ -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders`; piglet sample's PAID 0x3800000000000035 + AUTHINFO verbatim; TITLE_ID AXIM00S01, CONTENT_ID IV0000-AXIM00S01_00-SPIKES1000000000 (36 chars).
+- `spikes/S1/spike_s1.cpp` (ebe689d) — the probe (see SPIKES S1 "Prepared"); blob verified byte-identical to the locally build-tested file.
+- `Makefile` (bdb0bf4) — `all: app spike-S1`; spike-S1 target runs `make -C spikes/S1` and copies the probe pkg into build/ so the CI artifact ships both pkgs.
+- `docs/SPIKES.md` (6ad0b91) — S1 marked "prepared, not run" with full pattern notes; archive entries for samples/piglet discovery, header/stub symbol verification, liborbis no-patching finding, and the local probe build.
+- `HANDOFF.md` + `docs/handoff/02-phase0.md` (this commit) — status reset for the S1 wait.
 
 ## Verified vs unverified
 | Item | Status | Evidence or how to verify |
 | --- | --- | --- |
-| v0.5.4 asset list (single asset `toolchain-llvm-18.tar.gz`) | VERIFIED | Release page fetched and asset downloaded 2026-12-21 |
-| Archive layout (OpenOrbis/PS4Toolchain, bin/linux tools, link.x, crt1.o, populated hello_world sample, extra/setup-toolchain.sh) | VERIFIED | Archive downloaded and inspected 2026-12-21 |
-| clang/lld not bundled with the release | VERIFIED | Archive contains no clang/lld binaries |
-| Full build + packaging pipeline on Linux | VERIFIED | Local dry run 2026-12-21: eboot.bin 86 KB + 5.8 MB signed pkg (SPIKES S6) |
-| PkgTool.Core needs invariant globalization + libssl 1.1 | VERIFIED | Failure analysis + fix (SPIKES S6) |
-| CI green on GitHub runner | UNVERIFIED | BLOCKED: workflow file not committed (plugin lacks `workflow` permission) |
-| pkg installs on PS4 with GoldHEN | UNVERIFIED | User must install and report (S0) |
-| Returning from main() exits cleanly on Orbis | UNVERIFIED | hello_world sample loops forever; phase 0 binary returns 0 — S0 console run will show |
-| Tabs in committed Makefile survived the push | UNVERIFIED | Local file has 28 tab-led recipe lines; a push-path regression is possible — check the blob on GitHub after the next session start |
+| CI green on HEAD and produces artifacts | VERIFIED | Actions runs 1–6 success; check-runs success on bdb0bf4 and 6ad0b91 |
+| Committed Makefile blobs keep real tabs | VERIFIED | raw blob of root Makefile (fd6b14b) = 28 tab-led lines/5995 bytes; spikes/S1/Makefile (51de0b4) = 28 tab-led lines/6059 bytes |
+| Pushed spike_s1.cpp equals the build-tested file | VERIFIED | raw blob diffed byte-identical against the local file that compiled clean |
+| S1 probe compiles+links+packages on Linux | VERIFIED | Local dry run 2026-12-21 vs real v0.5.4 archive: eboot.bin 620 KB, signed pkg 6.6 MB (SPIKES archive note) |
+| CI builds the probe pkg via `make all` | VERIFIED | check-runs success on bdb0bf4 (upload step has if-no-files-found: error); expect 2 pkgs in the artifact |
+| Piglet flow (sandbox prefix, sceKernelLoadStartModule, scePigletSetConfigurationVSH, EGL, OrbisPglWindow) | VERIFIED (as API facts) | Read from v0.5.4 archive: samples/piglet source, include/orbis/Pigletv2VSH.h, EGL/eglplatform.h, lib/*.so stub symbols; NOT yet executed on a console |
+| liborbis does NOT patch Piglet after loading | VERIFIED (source read) | orbisdev/liborbis liborbisGl/source/orbisGl.c (master d0b11bd) — spec's "patching" claim not confirmed; see SPIKES |
+| UDP broadcast logging reaches a PC listener | UNVERIFIED | Probe reports udp_sent/udp_err in its summary; user run will show |
+| /data/axiom/spike_s1.log writable by a homebrew pkg | UNVERIFIED | Probe reports file status in its summary |
+| Sandbox module prefix `/<sandboxword>/common/lib/` resolves on GoldHEN | UNVERIFIED | Probe falls back to /system/common/lib/ and logs every attempt |
+| libSceShaccVSH.sprx loads from userland | UNVERIFIED | Probe attempts load from both prefixes and logs results |
+| ES3 context / runtime GLSL compile under Piglet | UNVERIFIED | Steps 9–10 of the probe answer this on the console |
+| Probe pkg installs on PS4; returning from main() exits to dashboard | UNVERIFIED | User run (also answers the phase-0 clean-exit question) |
+| S0 console profile (FW, GoldHEN, launch method) | UNVERIFIED | Asked again below; still unknown |
 
 ## What the user must do next
-1. Land the CI workflow — choose ONE:
-   - Option A (recommended): GitHub → Settings → Applications → Installed GitHub Apps → open the app used by this assistant → make sure repository access includes `Axiom` and grant/confirm the `workflow` (and `contents`) permission; then tell the session to retry `phase0: add CI workflow`.
-   - Option B (manual): create `.github/workflows/build.yml` in the repo with the exact content provided in the chat and commit with message `phase0: add CI workflow`.
-2. After the workflow lands: open the Actions tab, let the build run, and paste the result (green/red + run link). If red, paste the failing step's log.
-3. S0 console profile: report the PS4 firmware version, GoldHEN version, and how homebrew is launched (installed `.pkg` vs ELF-loader payload). Optionally `make -j` locally and install the produced pkg, then report what happens on screen.
+1. Download the CI artifact: GitHub → Actions → latest green run → Artifacts → `Axiom` (zip). It should contain two pkgs: the main app (IV0000-AXIM00001_00-...) and the probe (IV0000-AXIM00S01_00-SPIKES1000000000.pkg). If only one pkg is inside, say so.
+2. Start a UDP listener on a PC on the same LAN as the PS4: `nc -kulw2 9023 | tee s1-capture.txt` (traditional) or `nc -ku -l 9023 | tee s1-capture.txt` (OpenBSD) or `socat -u udp-recv:9023 - | tee s1-capture.txt`. Skip if none available — the log file is the fallback.
+3. Install `IV0000-AXIM00S01_00-SPIKES1000000000.pkg` the way you normally install homebrew pkgs, then launch the "Axiom S1 Piglet Probe" bubble.
+4. Watch the screen: four full-screen gray steps dark→light (0x33, 0x66, 0x99, 0xFF), each ~1.5 s, then the app should exit to the dashboard by itself.
+5. Paste back: (a) the nc capture or the file `/data/axiom/spike_s1.log` (via your FTP homebrew) — at minimum the `[S1] RESULT: ...` and `[S1] channels: ...` lines; (b) whether the four gray screens appeared; (c) whether it exited to the dashboard by itself. If nothing was captured at all, say exactly that.
+6. S0 profile: firmware version, GoldHEN version, and how you launch homebrew (installed .pkg vs ELF-loader payload). Optionally also install/run the main app pkg and report what it does.
 
 ## Results received so far
-(none yet — no CI logs or console outputs provided)
+(none yet — no CI artifact listing or console outputs provided by the user)
 
 ## Decisions made
-- pkg.gp4 generated at build time by create-gp4 (exactly like the hello_world sample), gitignored — deviates from the spec layout listing which showed it as a repo file; reason: the sample's own flow generates it and a committed gp4 would drift.
-- sce_sys binaries (icon0.png, about/right.sprx) and sce_module prx files copied at build time from the toolchain's hello_world sample instead of committed (keeps GPL/proprietary binaries out of the tree).
-- TITLE_ID AXIM00001 / CONTENT_ID IV0000-AXIM00001_00-AXIOMPS400000000 chosen (sample's BREW00083 must not be reused).
-- Makefile sets DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 for PkgTool.Core; CI installs libssl1.1 from a pinned Ubuntu focal pool URL (SPIKES S6).
-- Phase 0 binary logs to stdout only; UDP logging deferred with an explicit trap note in src/main.cpp (Orbis net init unverified).
-- CI workflow commit attempted twice via two different API paths after the first 403; both rejected — per 2A.6 no further retries without a permission fix.
+- S1 probe pattern follows the toolchain's own samples/piglet (not liborbis): sandbox prefix via sceKernelGetFsSandboxRandomWord + sceKernelLoadStartModule, scePigletSetConfigurationVSH with the sample's config values, plain EGL 1.4 flow, OrbisPglWindow native window. No post-load patching (liborbis source shows none).
+- Probe tries runtime GLSL (ES 1.00 + 300 es) AND a precompiled glShaderBinary control, because the sample only exercises glShaderBinary ("format 0 which is PSSL") — this splits the shader-path question in one console run.
+- ES3 attempted as a separate context (EGL_CONTEXT_CLIENT_VERSION 3) since no GLES3 headers/stubs ship with v0.5.4; ES3-only functions are NOT called.
+- Logging triplicated: stdout + UDP broadcast 255.255.255.255:9023 (no console IP needed; direct IP optional via AXIOM_S1_LOG_IP) + /data/axiom/spike_s1.log; unverified channels self-report.
+- Probe gets its own TITLE_ID (AXIM00S01) so it installs beside the main app instead of overwriting it; uses the piglet sample's PAID/AUTHINFO verbatim (GPU-using app) vs hello_world's PAID for the main app.
+- Root `make all` now builds the probe too, so the CI artifact ships both pkgs and the user needs no local toolchain.
+- GPL-3.0 recorded as Axiom's license (user's own commit); Cordial code reuse is now license-compatible but nothing copied yet.
 
 ## Open questions and blockers
-- BLOCKED: `.github/workflows/build.yml` cannot be written by the GitHub App (needs the `workflow` permission). User action required (see above).
-- Axiom's own license is not chosen (blocks GPL code reuse incl. Cordial code; note about the GPL-derived Makefile structure in THIRD_PARTY.md).
-- Whether the produced pkg installs and exits cleanly on the console (S0).
+- S1 console results pending (gating — no Phase 1 work before the go/no-go).
+- S0 console profile pending (asked since phase 0).
+- If all three log channels fail on console, a fourth channel (e.g. on-screen encoded output or a different transport) will be added before re-running.
 
 ## Next stage plan
-1. Land build.yml (user action), confirm CI green on HEAD; fix per log if red.
-2. Record S0 console profile in HANDOFF.
-3. Write spikes/S1 piglet probe test program (gating) — no further phases before S1/S3 results.
+1. Record the user's S1 output in docs/SPIKES.md (Result + go/no-go Decision for the graphics path) and the S0 profile in HANDOFF.
+2. If S1 says go: write the S2 RWX spike and the S3 TLS/C++ spike test programs (S3 is the second gate) following the same pattern.
+3. If S1 says no-go on any axis (module load, context, GLSL, rasterization), stop and present options to the user per spec section 9.
 
 ## Console profile
 Firmware: unknown | GoldHEN: unknown | Launch method: unknown | Roblox APK version: unknown
