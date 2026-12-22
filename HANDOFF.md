@@ -1,7 +1,7 @@
 # HANDOFF
 
 ## Stage
-Phase S: S1 Piglet probe (gating) — pkg refused to install in attempts 1 AND 2; phase-0 main app PASSED on console (clean exit, logged) | status: WAITING ON USER (installer error text + pkg size still missing)
+Phase S: S1 Piglet probe (gating) — install refusal ROOT-CAUSED in attempt 3 (CE-32957-6 = BGFT invalid content id: spike TITLE_ID format); fixed pkg committed, needs console run | phase-0 main app PASSED on console | status: WAITING ON USER (attempt-3 run of the FIXED probe pkg IV0000-AXIS00001_00-SPIKES1000000000.pkg)
 
 ## Summary
 Phase 0 is COMPLETE (AC met) and archived at docs/handoff/02-phase0.md; the
@@ -49,9 +49,30 @@ an app on the user's phone) is foreign to this project: identify it and stop
 it before attempt 3, both because it crashes a system daemon twice per
 session and because it contaminates any future kernel-log evidence.
 
+Attempt-3 console report processed (2026-12-22): the probe pkg was refused a
+third time via GoldHEN's native installer, and the error text was FINALLY
+captured: **CE-32957-6**. That maps to `SCE_BGFT_ERROR_INVALID_CONTENTID`
+(0x80990055, PSDevWiki Error Codes) — BGFT rejected the package's
+content-id FORMAT, not its integrity (so transfer corruption and size are
+ruled out). The kernel log of this session (klog_1797928142806.txt) finally
+covers the install attempt itself: GoldHEN debug settings → `id_pkginstaller`
+→ `id_install` scenes, two `SceAppInst`/`SceBgft` install calls, zero AXIM
+process events (the pkg never launched — refusal at registration). Cross-
+checking every metadata string against known-installing packages: the main
+app's `AXIM00001` and the toolchain sample's `BREW00083` (both install)
+match the TITLE_ID shape `[A-Z]{4}[0-9]{5}` (CUSA00000-style); the probe's
+`AXIM00S01` puts a letter inside the digit block — the single format
+violation in the whole pkg. The 16-char entitlement tail is free-form
+(three installing pkgs use three different tail shapes). FIX COMMITTED: the
+spike TITLE_ID scheme is now `AXIS0nnnn` (S1 = `AXIS00001`, content id
+`IV0000-AXIS00001_00-SPIKES1000000000`), zero other packaging changes, and
+the fixed metadata was verified locally against the real v0.5.4 archive with
+the exact CI packaging flow (builds clean, metadata consistent, structurally
+identical to the known-good main pkg). Full reasoning in docs/SPIKES.md S1.
+
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main` (not protected)
-- Last commit: 5c199571 (this handoff is the commit right after it)
+- Last commit: 08934a3 (this handoff is the commit right after it)
 - CI status: GREEN on every commit through 5c199571 (verified via the commit
   checks page for e3025c2/3c42b48 and after every push via the workflow badge
   `https://github.com/1ncb/Axiom/actions/workflows/build.yml/badge.svg` —
@@ -69,6 +90,13 @@ session and because it contaminates any future kernel-log evidence.
   HEAD carries the verified value.
 
 ## Files created or changed
+- 2026-12-22 (attempt 3) — `spikes/S1/Makefile` — THE FIX: TITLE_ID
+  AXIM00S01 → AXIS00001, CONTENT_ID → IV0000-AXIS00001_00-SPIKES1000000000
+  (BGFT rejects title segments that break `[A-Z]{4}[0-9]{5}` with
+  CE-32957-6; constraint documented in the Makefile comment). Plus
+  `spikes/S1/README.md` (new pkg name + reason), `docs/SPIKES.md` (attempt-3
+  result + diagnosis + fix), `HANDOFF.md` (this commit). No other packaging
+  change; the flow was re-verified locally against the real v0.5.4 archive.
 - 2026-12-22 — `HANDOFF.md` + `docs/SPIKES.md` (this commit) — attempt-2
   console report recorded: S1 refused again (no error text, no size — cause
   still UNVERIFIED, no packaging change made); phase-0 retrofitted run PASSED
@@ -91,7 +119,9 @@ session and because it contaminates any future kernel-log evidence.
 | GoldHEN FTP server on port 2121 | UNVERIFIED | User to check in the FTP app (no FTP lines in the kernel log window) |
 | GoldHEN pkg-install route (/data/pkg + menu path) | UNVERIFIED | User to confirm on console |
 | FW 13.52 × OpenOrbis v0.5.4 compatibility (stubs, NIDs, module locations) | UNVERIFIED | S1 must report what it actually finds, verbatim |
-| S1 probe pkg refuses to install — cause | UNVERIFIED | Exact installer error text + pkg file size missing after attempt 2 as well; kernel-log window shows no installer activity |
+| S1 probe pkg refuses to install — cause | VERIFIED (2026-12-22, attempt 3) | Installer error text finally captured: CE-32957-6 = SCE_BGFT_ERROR_INVALID_CONTENTID (0x80990055, PSDevWiki) — BGFT rejected the content-id FORMAT; the only violation in the pkg is TITLE_ID AXIM00S01 (letter inside the `[A-Z]{4}[0-9]{5}` digit block; AXIM00001 and sample BREW00083 both install) |
+| Fixed S1 metadata (AXIS00001) packages correctly | VERIFIED (local repro) | Real v0.5.4 archive, exact CI packaging flow: builds a 6,619,136-byte pkg with consistent gp4/sfo metadata, structurally identical to the known-good main pkg (same flow, only the strings differ) |
+| Fixed S1 pkg installs and runs on the console | UNVERIFIED | Attempt 3 (next user run) |
 | Phase-0 build-1 crash on boot | SUPERSEDED (2026-12-22) | Retrofitted binary ran to completion: app.log PASS + last_step.txt "2 CLEAN EXIT"; if a crash dialog still appeared, capture its exact text |
 | axiom_log.h compiles and links into both pkgs | VERIFIED | Local build vs real v0.5.4 archive + CI green on 3c42b48/5f43ea0/4d44c2d |
 | Pushed blobs equal the locally build-tested files | VERIFIED | git blob diffs: byte-identical (cpp/Makefile/README/main.cpp) |
@@ -102,21 +132,22 @@ session and because it contaminates any future kernel-log evidence.
 | PkgTool.Core Linux requirements + workarounds | VERIFIED | SPIKES S6; Makefile sets invariant flag, CI installs libssl1.1 |
 | Piglet flow as API facts (sample order, config values, EGL) | VERIFIED (source-read only) | v0.5.4 samples/piglet + headers; still not executed on a console |
 | GoldHENLoader SIGILL crashes are foreign payload injections, not Axiom | VERIFIED (kernel log) | PS4KLOG.txt: two crash reports, proc ScePartyDaemon (pids 859/902), thread GoldHENLoader, right after two 16396-byte BIN payloads from 192.168.43.1; Axiom ships no payloads |
-| Sender of the 192.168.43.1 payloads | UNVERIFIED | Identify the device/app (Android hotspot subnet) and disable it before attempt 3 |
-| pkg-installer refusal observable in a kernel log | NOT OBSERVED | The captured window has no installer lines and no AXIM processes; a future log must cover the install attempt itself |
+| Sender of the 192.168.43.1 payloads | UNVERIFIED | No payload was accepted in the attempt-3 session (no SIGILL pair), but the foreign /data/OrbisNet/OrbisNet.sprx plugin is still installed and phoned home again (klog first line: "[app] connecting 10.200.84.128:3232" — different IP than attempt 2); remove it from /data/OrbisNet/ |
+| pkg-installer refusal observable in a kernel log | OBSERVED (2026-12-22) | klog_1797928142806.txt covers the attempt: GoldHEN debug settings → id_pkginstaller/id_install scenes, two SceAppInst/SceBgft install calls, zero AXIM processes — pkg never launched (refusal at registration, consistent with CE-32957-6) |
 
 ## What the user must do next
 0. After every full reboot, re-run the browser jailbreak (semi-untethered), then start GoldHEN's FTP server (believed port 2121 — check your FTP app).
-1. The pkgs did NOT change in this commit — the previously downloaded CI artifact stays valid. On the PC, note the probe pkg's exact byte size and compute its SHA-256 (`sha256sum IV0000-AXIM00S01_00-SPIKES1000000000.pkg`).
+1. THE PKG CHANGED in this commit: the probe is now `IV0000-AXIS00001_00-SPIKES1000000000.pkg` (new TITLE_ID `AXIS00001` — the old `AXIM00S01` breaks BGFT's content-id format check, CE-32957-6). Download the FRESH CI artifact from the latest green run (Actions → Artifacts → `Axiom`), and delete the old probe pkg from your PC and from `/data/pkg/` on the console so they can't be mixed up. The main app pkg is unchanged — no re-install needed.
 2. Optional live UDP: start a listener on the PC — `nc -ku -l 9023 | tee s1-capture.txt` or `socat -u udp-recv:9023 - | tee s1-capture.txt` — and upload a one-line file `/data/axiom/log_target.txt` containing your PC's IP (e.g. `192.168.1.50:9023`) via FTP.
 3. IMPORTANT: do NOT run any payload-sender app toward the console during the whole test session, and find out what sent payloads from 192.168.43.1 in the last session (phone app?). Axiom is pkg-only; those injections crashed GoldHEN's loader inside ScePartyDaemon twice.
-4. FTP the probe pkg to `/data/pkg/` on the console in BINARY/raw mode (verify the file size on the console matches the PC byte-for-byte), then install it from GoldHEN's menu. If the installer refuses: write down the EXACT error text (a photo is fine) and the size it reports.
+4. FTP the probe pkg (`IV0000-AXIS00001_00-SPIKES1000000000.pkg`) to `/data/pkg/` on the console in BINARY/raw mode (verify the file size on the console matches the PC byte-for-byte), then install it from GoldHEN's menu — the same native installer that reported CE-32957-6. If it STILL refuses: write down the EXACT error text (a photo is fine) and the size it reports.
 5. Launch the "Axiom S1 Piglet Probe" bubble. Watch the screen: step names appear as text once the GL context is up (`2 DIR ENUM` ... `13 SUMMARY`), four gray flashes during the readback step, then `=== AXIOM RESULT: S1 ===` held ~8 s, then it should exit to the dashboard by itself.
 6. Fetch `/data/axiom/logs/S1.log` over FTP (also `/data/axiom/logs/last_step.txt` if it died mid-run).
 7. Paste back: the `=== AXIOM RESULT: S1 ===` block; what you saw on screen; the exact installer error text + pkg size (if refused); the exact GoldHEN version string from Settings > GoldHEN; the FTP port and menu path you used; what app sent payloads from 192.168.43.1 (if you know).
 8. Main app: it already PASSED on 2026-12-22 (app.log + last_step.txt prove a clean exit; it shows nothing on screen by design, so the quick silent exit to the dashboard is normal). Re-run it only if you actually saw a crash dialog last time — then note the dialog's exact text and fetch `/data/axiom/logs/app.log` + `last_step.txt` again.
 
 ## Results received so far
+- 2026-12-22 — S1 attempt 3 (user): the probe pkg was refused a third time via GoldHEN's native installer, WITH the error text finally captured: CE-32957-6. Kernel log of the session (klog_1797928142806.txt) covers the install attempt (goldhen_debug_settings → id_pkginstaller → id_install scenes, two SceAppInst/SceBgft sync calls, no AXIM process events — never launched). CE-32957-6 = SCE_BGFT_ERROR_INVALID_CONTENTID (0x80990055); diagnosis + fix recorded in SPIKES S1: TITLE_ID AXIM00S01 breaks the [A-Z]{4}[0-9]{5} content-id title-segment shape every known-installing pkg follows; spike ids moved to AXIS0nnnn (S1 = AXIS00001, content id IV0000-AXIS00001_00-SPIKES1000000000), zero other packaging changes, fixed metadata re-packaged locally against the real v0.5.4 archive. No payloader/SIGILL pair this session; the OrbisNet plugin still connects out at boot (first line: "[app] connecting 10.200.84.128:3232").
 - 2026-12-21 — S0 profile (user): PS4 Slim, codename Belize, FW 13.52. GoldHEN "b19" (UNVERIFIED; public evidence points to 2.4b18.x). Jailbreak: browser exploit, semi-untethered, re-run after every reboot. Homebrew: installed pkgs only. FTP believed on port 2121 (UNVERIFIED). Console may stay offline from Sony; FTP over LAN assumed. Test programs may write only under /data/axiom/.
 - 2026-12-21 — S1 attempt 1 (user): `IV0000-AXIM00S01_00-SPIKES1000000000.pkg` refuses to install. No probe step ran; exact error text and downloaded pkg size not yet captured.
 - 2026-12-21 — phase-0 follow-up (user): the main app pkg installs but crashes on boot; no log was captured (that build wrote to stdout only).
@@ -126,6 +157,7 @@ session and because it contaminates any future kernel-log evidence.
 - 2026-12-22 — kernel log (user): two SIGILL crash reports, both proc ScePartyDaemon, thread GoldHENLoader, reason "privileged instruction fault", each immediately after `[GoldHEN] <payloader>` accepted a 16396-byte BIN-format payload from 192.168.43.1 over TCP (pids 859 and 902); NPXS21002 was killed and relaunched by the system both times. GoldHEN Plugins Loader loaded /data/OrbisNet/OrbisNet.sprx ("Hello GoldHEN User :)!"). No GoldHEN version banner in the log. Both crashes are foreign to Axiom (pkg-only, no payloads); sender unidentified.
 
 ## Decisions made
+- 2026-12-22 (attempt 3): the ONLY packaging change ever justified by evidence — spike TITLE_ID/CONTENT_ID moved to the AXIS0nnnn scheme (`AXIS00001`) because BGFT validates the content-id title segment as `[A-Z]{4}[0-9]{5}` and refused `AXIM00S01` with CE-32957-6. The entitlement tail stays `SPIKES1000000000` (free-form: three installing pkgs use three different tail shapes). Constraint documented in the S1 Makefile comment so the old id never comes back.
 - Logging rules implemented as a header-only shared header `src/axiom_log.h` (plain C, no SDL, no new link dependencies) so every spike and later phase can include it directly.
 - UDP switched from LAN broadcast (255.255.255.255:9023) to the explicit target in `/data/axiom/log_target.txt`; log files moved to `/data/axiom/logs/` with `last_step.txt` breadcrumbs; every channel fails soft and self-reports.
 - S1 on-screen text drawn with a 3x5 bitmap font via glScissor/glClear on the probe's own EGL surface — no font file, no texture, no new module — satisfying "draw the step and result on screen when a display path is available".
@@ -137,7 +169,7 @@ session and because it contaminates any future kernel-log evidence.
 - 2026-12-22: the two SIGILL crashes recorded as foreign payload injections; payload-sender use flagged to the user as out-of-project interference to be identified and disabled before attempt 3.
 
 ## Open questions and blockers
-- Why does the probe pkg refuse to install while the main app pkg (same packaging flow, same tool) installs AND runs? Needed from the user, twice requested: the exact installer error text, the pkg file size as downloaded (and ideally on-console after FTP, plus SHA-256), and confirmation of the /data/pkg route + menu path. (Candidates — corrupted download/transfer, wrong install route, 13.52-specific installer behavior, probe-specific metadata — all UNVERIFIED.)
+- ANSWERED (attempt 3): the probe pkg refusal was BGFT rejecting the content-id FORMAT (CE-32957-6) because the spike TITLE_ID `AXIM00S01` breaks `[A-Z]{4}[0-9]{5}`. Remaining: does the FIXED probe pkg (`AXIS00001`) install and run on this console — the next user run answers that. Still open from earlier: exact GoldHEN version string (Settings > GoldHEN), FTP port, and removal of the foreign `/data/OrbisNet/OrbisNet.sprx` plugin + identification of whatever sent payloads from 192.168.43.1 (it did not inject in the attempt-3 session but is still installed and still connects out at boot).
 - Did the main app actually show a crash dialog on 2026-12-22, or did the silent screen=off exit just look like one? If a dialog appeared, its exact text is needed (the app itself reached end of main and shut the logger down cleanly).
 - Exact GoldHEN version string ("b19" vs 2.4b18.x) — still needed; the kernel log carries no version banner.
 - What sent the two 16396-byte payloads from 192.168.43.1, and can it be disabled for the next session?

@@ -12,10 +12,15 @@
 # ---------------------------------------------------------------------------
 # Package metadata
 # ---------------------------------------------------------------------------
+# TITLE_ID must match [A-Z]{4}[0-9]{5} (CUSA00000-style): BGFT rejects any
+# pkg whose content-id title segment breaks that pattern with
+# CE-32957-6 / SCE_BGFT_ERROR_INVALID_CONTENTID (verified attempt 3, 2026-12-22:
+# AXIM00S01 was refused three times; AXIM00001 and the sample's BREW00083
+# install fine). Spike IDs therefore use AXIS0nnnn: S1 = AXIS00001.
 TITLE       := Axiom S1 Piglet Probe
 VERSION     := 0.01
-TITLE_ID    := AXIM00S01
-CONTENT_ID  := IV0000-AXIM00S01_00-SPIKES1000000000
+TITLE_ID    := AXIS00001
+CONTENT_ID  := IV0000-AXIS00001_00-SPIKES1000000000
 
 # Libraries linked into the ELF.
 LIBS        := -lc -lkernel -lc++ -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders

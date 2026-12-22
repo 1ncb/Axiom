@@ -49,14 +49,16 @@ line reports what actually worked. Only `/data/axiom/` is written.
 
 Option A (recommended, no local toolchain): the CI artifact. The GitHub
 Actions build uploads both packages (main app `IV0000-AXIM00001_00-...pkg`
-and the probe `IV0000-AXIM00S01_00-SPIKES1000000000.pkg`) in the `Axiom`
-artifact zip of the latest green run.
+and the probe `IV0000-AXIS00001_00-SPIKES1000000000.pkg`) in the `Axiom`
+artifact zip of the latest green run. (The probe's TITLE_ID is `AXIS00001`
+since attempt 3: PS4 BGFT rejects pkg content ids whose title segment breaks
+the `[A-Z]{4}[0-9]{5}` TITLE_ID shape with CE-32957-6.)
 
 Option B: build locally on Linux (clang, lld, OpenOrbis toolchain extracted):
 
 ```sh
 export OO_PS4_TOOLCHAIN=/path/to/OpenOrbis/PS4Toolchain
-make -C spikes/S1          # produces spikes/S1/build/IV0000-AXIM00S01_00-*.pkg
+make -C spikes/S1          # produces spikes/S1/build/IV0000-AXIS00001_00-*.pkg
 ```
 
 ## Running it on the PS4
@@ -66,7 +68,7 @@ make -C spikes/S1          # produces spikes/S1/build/IV0000-AXIM00S01_00-*.pkg
    a listener: `nc -ku -l 9023 | tee s1-capture.txt` or
    `socat -u udp-recv:9023 - | tee s1-capture.txt`. Skip if inconvenient —
    the log file is the primary channel.
-2. Install the probe package (`IV0000-AXIM00S01_00-SPIKES1000000000.pkg`) the
+2. Install the probe package (`IV0000-AXIS00001_00-SPIKES1000000000.pkg`) the
    way you install homebrew pkgs (for this console: FTP to `/data/pkg`, then
    install from GoldHEN's menu — see HANDOFF.md). If the installer refuses,
    note the exact error text and the pkg file size.
