@@ -24,6 +24,33 @@ It answers, from a real console:
 The program then cleans up and **returns from `main()`** (which also answers
 the phase-0 question of whether returning exits cleanly under GoldHEN).
 
+## Revision note (attempt 5, 2026-12-22)
+
+Attempt 4 was the first console execution: everything up to display
+acquisition works (Piglet + PrecompiledShaders load from
+`/<sandboxword>/common/lib/`, config accepted), but `eglGetDisplay` returned
+`EGL_NO_DISPLAY` and the probe stopped. The run also revealed two logging
+defects, now fixed: expected misses (directories that may not exist, modules
+that may be absent) are logged verbatim but can no longer be reported as the
+run's "first error" (they are marked `(optional path; probed, not required)`
+or logged through the soft channel), and every EGL failure now carries its
+`eglGetError` code.
+
+Step 6 now walks a **prerequisite ladder** before giving up — one
+`eglGetDisplay` attempt per variant, every result logged verbatim, first
+success continues into the unchanged sample flow:
+
+- A — baseline (exactly the sample flow of attempt 4)
+- B — `sceSysmoduleLoadModuleInternal(PRECOMPILED_SHADERS)` (0x80000064), the
+  system's own route for the shader stack
+- C — `sceSysmoduleLoadModuleInternal(VIDEO_OUT)` (0x80000022)
+- D — load `libSceGLSlimClientVSH.sprx` from the sandbox lib dir
+- E — load `libSceGnmDriver.sprx` from the sandbox lib dir
+- F — reconfigure Piglet without `ORBIS_PGL_FLAGS_USE_FLEXIBLE_MEMORY`
+
+If all six fail, the result block carries the ladder summary and the last
+`eglGetError` — that code is the decision input, so paste it back verbatim.
+
 ## How the log comes back
 
 All output goes through the shared header `src/axiom_log.h` (project logging
@@ -77,7 +104,11 @@ make -C spikes/S1          # produces spikes/S1/build/IV0000-AXIS00001_00-*.pkg
    (`2 DIR ENUM` ... `13 SUMMARY`), the display flashes gray four times
    (dark -> light) during the readback step, and the run ends with an
    `=== AXIOM RESULT: S1 ===` screen held for several seconds. It then exits
-   by itself and the console should return to the dashboard.
+   by itself and the console should return to the dashboard. Note: if no
+   ladder attempt produces a display, nothing is drawn and the probe quits
+   after logging the six attempts — that can look like attempt 4's quick
+   silent exit, but the log now says exactly which variants failed and with
+   which EGL error codes.
 5. Collect the results:
    - whatever the `nc` listener captured (if UDP was enabled),
    - the file `/data/axiom/logs/S1.log` (via FTP; also grab

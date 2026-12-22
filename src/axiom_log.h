@@ -15,7 +15,8 @@
 //        === AXIOM RESULT: <name> ===
 //        PASS / FAIL / INCONCLUSIVE
 //        <key values>
-//        first error: <first line containing FAIL/FATAL/FAILED>
+//        first error: <first line containing FAIL/FATAL/FAILED that was NOT
+//                     logged through axiom_log_soft>
 //        === END ===
 //   7. Soft-caps the file log at AXIOM_LOG_MAX_LINES (default 300) lines;
 //      the result block is always written regardless of the cap.
@@ -257,6 +258,26 @@ static void axiom_log(const char *fmt, ...)
          strstr(line, "FAILED") != NULL)) {
         snprintf(axlog_first_error, sizeof(axlog_first_error), "%s", line);
     }
+    axlog_emit(line, 0);
+}
+
+/* Same as axiom_log, but the line is deliberately EXCLUDED from first-error
+ * tracking. Use for expected misses recorded while probing (optional paths
+ * that may not exist, modules that may legitimately be absent, a variant
+ * attempt that failed): they are data points, not probe failures, and must
+ * not become the result block's "first error" (attempt 4 reported a benign
+ * errno=2 directory listing as the cause of the run's failure). */
+static void axiom_log_soft(const char *fmt, ...)
+{
+    char line[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (n <= 0) {
+        return;
+    }
+    line[sizeof(line) - 1] = '\0';
     axlog_emit(line, 0);
 }
 
