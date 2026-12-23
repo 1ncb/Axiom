@@ -175,7 +175,11 @@ extern "C" void *__tls_get_addr(struct tls_index *ti)
     }
     if (!c->tls) {
         void *mem = NULL;
+        // PT_TLS p_align can be as small as 1/2/4 (e.g. a thread_local int).
+        // posix_memalign() requires a power of two that is also a multiple of
+        // sizeof(void *), so clamp instead of passing the ELF value through.
         size_t align = g_mod.tls_align ? g_mod.tls_align : 16;
+        if (align < sizeof(void *)) align = sizeof(void *);
         if (posix_memalign(&mem, align, g_mod.tls_memsz ? g_mod.tls_memsz : 1) != 0 || !mem) {
             axiom_log("S3 TLS: posix_memalign(%zu, %zu) failed", align, g_mod.tls_memsz);
             return NULL;
