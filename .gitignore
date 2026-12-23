@@ -40,3 +40,6 @@ toolchain/
 # --- OS / editor junk ---
 .DS_Store
 Thumbs.db
+
+# Host test binary
+tests/shims_host_test

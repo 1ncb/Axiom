@@ -1,0 +1,903 @@
+// Axiom - Bionic libc shims (Phase 2, batch 1).
+//
+// Three kinds of entry live here:
+//   * direct ABI-identical mappings (string/memory, most of stdlib and time),
+//   * translation wrappers (struct stat/dirent, open flags, fcntl commands,
+//     clock ids, signal numbers, errno),
+//   * deliberate, logging deferrals for things Phase 5 owns (terminal
+//     attributes, socket address translation) or that must never run on the
+//     console (fork/exec/system).
+#include "internal.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <getopt.h>
+#include <langinfo.h>
+#include <locale.h>
+#include <malloc.h>
+#include <math.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <type_traits>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <sys/select.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/time.h>
+#include <sys/uio.h>
+#include <sys/utsname.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+#include <utime.h>
+#include <wchar.h>
+#include <wctype.h>
+
+namespace axiom {
+namespace shim {
+
+namespace {
+
+// ======================================================================
+// Fortify (_FORTIFY_SOURCE) entry points
+// ======================================================================
+[[noreturn]] void chk_fail(const char *fn)
+{
+    detail::logf("FATAL: %s buffer overflow detected", fn);
+    abort();
+}
+
+void *axiom_memcpy_chk(void *dst, const void *src, size_t n, size_t dstlen)
+{
+    if (n > dstlen) chk_fail("__memcpy_chk");
+    return memcpy(dst, src, n);
+}
+void *axiom_memmove_chk(void *dst, const void *src, size_t n, size_t dstlen)
+{
+    if (n > dstlen) chk_fail("__memmove_chk");
+    return memmove(dst, src, n);
+}
+void *axiom_memset_chk(void *dst, int c, size_t n, size_t dstlen)
+{
+    if (n > dstlen) chk_fail("__memset_chk");
+    return memset(dst, c, n);
+}
+size_t axiom_strlen_chk(const char *s, size_t maxlen)
+{
+    size_t n = strnlen(s, maxlen);
+    if (n == maxlen && s[n]) chk_fail("__strlen_chk");
+    return n;
+}
+char *axiom_strcpy_chk(char *dst, const char *src, size_t dstlen)
+{
+    if (strlen(src) + 1 > dstlen) chk_fail("__strcpy_chk");
+    return strcpy(dst, src);
+}
+char *axiom_strcat_chk(char *dst, const char *src, size_t dstlen)
+{
+    if (strlen(dst) + strlen(src) + 1 > dstlen) chk_fail("__strcat_chk");
+    return strcat(dst, src);
+}
+char *axiom_strncpy_chk(char *dst, const char *src, size_t n, size_t dstlen)
+{
+    if (n > dstlen) chk_fail("__strncpy_chk");
+    return strncpy(dst, src, n);
+}
+char *axiom_strncpy_chk2(char *dst, const char *src, size_t n, size_t dstlen,
+                         size_t srclen)
+{
+    (void)srclen;
+    return axiom_strncpy_chk(dst, src, n, dstlen);
+}
+char *axiom_strchr_chk(const char *s, int c, size_t slen)
+{
+    const char *r = (const char *)memchr(s, c, slen);
+    return (char *)r;
+}
+ssize_t axiom_read_chk(int fd, void *buf, size_t n, size_t buflen)
+{
+    if (n > buflen) chk_fail("__read_chk");
+    ssize_t r = read(fd, buf, n);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+ssize_t axiom_write_chk(int fd, const void *buf, size_t n, size_t buflen)
+{
+    if (n > buflen) chk_fail("__write_chk");
+    ssize_t r = write(fd, buf, n);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+ssize_t axiom_pread_chk(int fd, void *buf, size_t n, off_t off, size_t buflen)
+{
+    if (n > buflen) chk_fail("__pread_chk");
+    ssize_t r = pread(fd, buf, n, off);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+ssize_t axiom_readlink_chk(const char *path, char *buf, size_t n, size_t buflen)
+{
+    if (n > buflen) chk_fail("__readlink_chk");
+    ssize_t r = readlink(path, buf, n);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+ssize_t axiom_sendto_chk(int fd, const void *buf, size_t n, int flags,
+                         const struct sockaddr *addr, socklen_t alen,
+                         size_t buflen)
+{
+    if (n > buflen) chk_fail("__sendto_chk");
+    ssize_t r = sendto(fd, buf, n, flags, addr, alen);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+void axiom_FD_SET_chk(int fd, fd_set *set, size_t setlen)
+{
+    if (fd < 0 || (size_t)fd >= setlen * 8) chk_fail("__FD_SET_chk");
+    FD_SET(fd, set);
+}
+void axiom_FD_CLR_chk(int fd, fd_set *set, size_t setlen)
+{
+    if (fd < 0 || (size_t)fd >= setlen * 8) chk_fail("__FD_CLR_chk");
+    FD_CLR(fd, set);
+}
+int axiom_FD_ISSET_chk(int fd, const fd_set *set, size_t setlen)
+{
+    if (fd < 0 || (size_t)fd >= setlen * 8) return 0;
+    return FD_ISSET(fd, set);
+}
+
+// ======================================================================
+// File descriptors, stat, dirent
+// ======================================================================
+int axiom_open(const char *path, int flags, ...)
+{
+    int mode = 0;
+    if (flags & AX_O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = va_arg(ap, int);
+        va_end(ap);
+    }
+    int r = ::open(path, detail::open_flags_to_host(flags), mode);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_open_2(const char *path, int flags) { return axiom_open(path, flags, 0); }
+
+int axiom_close(int fd)
+{
+    detail::eventfd_close(fd);
+    int r = close(fd);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+
+ssize_t axiom_read(int fd, void *buf, size_t n)
+{
+    ssize_t emu;
+    if (detail::eventfd_read(fd, buf, n, &emu)) return emu;
+    ssize_t r = read(fd, buf, n);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+ssize_t axiom_write(int fd, const void *buf, size_t n)
+{
+    ssize_t emu;
+    if (detail::eventfd_write(fd, buf, n, &emu)) return emu;
+    ssize_t r = write(fd, buf, n);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+ssize_t axiom_pread(int fd, void *buf, size_t n, off_t off)
+{
+    ssize_t r = pread(fd, buf, n, off);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+ssize_t axiom_pwrite(int fd, const void *buf, size_t n, off_t off)
+{
+    ssize_t r = pwrite(fd, buf, n, off);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+off_t axiom_lseek(int fd, off_t off, int whence)
+{
+    off_t r = lseek(fd, off, whence);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+int axiom_ftruncate(int fd, off_t len)
+{
+    int r = ftruncate(fd, len);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+int axiom_fsync(int fd)
+{
+    int r = fsync(fd);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+int axiom_fchmod(int fd, mode_t m)
+{
+    int r = fchmod(fd, m);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+int axiom_fchown(int fd, uid_t u, gid_t g)
+{
+    int r = fchown(fd, u, g);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_stat(const char *path, void *out)
+{
+    axiom_host_stat st;
+    int r = ::stat(path, &st);
+    if (r != 0) {
+        detail::capture_errno();
+        return r;
+    }
+    detail::stat_to_guest(st, (bionic::Stat *)out);
+    return 0;
+}
+int axiom_lstat(const char *path, void *out)
+{
+    axiom_host_stat st;
+    int r = ::lstat(path, &st);
+    if (r != 0) {
+        detail::capture_errno();
+        return r;
+    }
+    detail::stat_to_guest(st, (bionic::Stat *)out);
+    return 0;
+}
+int axiom_fstat(int fd, void *out)
+{
+    axiom_host_stat st;
+    int r = ::fstat(fd, &st);
+    if (r != 0) {
+        detail::capture_errno();
+        return r;
+    }
+    detail::stat_to_guest(st, (bionic::Stat *)out);
+    return 0;
+}
+int axiom_statvfs(const char *path, void *out)
+{
+    axiom_host_statvfs st;
+    int r = ::statvfs(path, &st);
+    if (r != 0) {
+        detail::capture_errno();
+        return r;
+    }
+    detail::statvfs_to_guest(st, (bionic::StatVfs *)out);
+    return 0;
+}
+
+int axiom_fcntl(int fd, int cmd, ...)
+{
+    va_list ap;
+    va_start(ap, cmd);
+    long arg = va_arg(ap, long);
+    va_end(ap);
+
+    int hcmd = detail::fcntl_cmd_to_host(cmd);
+    if (hcmd < 0) {
+        detail::logf("fcntl: guest command %d not translated", cmd);
+        *detail::guest_errno() = AX_EINVAL;
+        return -1;
+    }
+#ifdef F_GETLK
+    if (hcmd == F_GETLK || hcmd == F_SETLK || hcmd == F_SETLKW) {
+        detail::logf("fcntl: file locks (guest cmd %d) deferred to Phase 5", cmd);
+        *detail::guest_errno() = AX_ENOSYS;
+        return -1;
+    }
+#endif
+#ifdef F_SETFL
+    if (hcmd == F_SETFL) arg = detail::open_flags_to_host((int)arg);
+#endif
+    int r = ::fcntl(fd, hcmd, arg);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_ioctl(int fd, unsigned long req, ...)
+{
+    va_list ap;
+    va_start(ap, req);
+    void *arg = va_arg(ap, void *);
+    va_end(ap);
+
+    int hreq = -1;
+#ifdef FIONBIO
+    if (req == AX_FIONBIO) hreq = FIONBIO;
+#endif
+#ifdef FIONREAD
+    if (req == AX_FIONREAD) hreq = FIONREAD;
+#endif
+#ifdef TIOCGWINSZ
+    if (req == AX_TIOCGWINSZ) hreq = TIOCGWINSZ;
+#endif
+#ifdef TIOCSWINSZ
+    if (req == AX_TIOCSWINSZ) hreq = TIOCSWINSZ;
+#endif
+    if (hreq < 0) {
+        detail::logf("ioctl: request 0x%lx deferred to Phase 5", req);
+        *detail::guest_errno() = AX_ENOTTY;
+        return -1;
+    }
+    int r = ::ioctl(fd, hreq, arg);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+
+DIR *axiom_opendir(const char *path)
+{
+    DIR *d = opendir(path);
+    if (!d) detail::capture_errno();
+    return d;
+}
+int axiom_closedir(DIR *d)
+{
+    int r = closedir(d);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+bionic::Dirent *axiom_readdir(DIR *d)
+{
+    static thread_local bionic::Dirent out;
+    struct dirent *e = readdir(d);
+    if (!e) return nullptr;
+    memset(&out, 0, sizeof(out));
+    out.d_ino = (uint64_t)e->d_ino;
+#ifdef _DIRENT_HAVE_D_OFF
+    out.d_off = (int64_t)e->d_off;
+#endif
+    out.d_reclen = (uint16_t)sizeof(out);
+    out.d_type = (uint8_t)e->d_type;
+    snprintf(out.d_name, sizeof(out.d_name), "%s", e->d_name);
+    return &out;
+}
+
+// ======================================================================
+// signal
+// ======================================================================
+int axiom_sigaction(int sig, const bionic::SigAction *act, bionic::SigAction *old)
+{
+    axiom_host_sigaction ha, hold;
+    if (act) detail::sigaction_to_host(act, &ha);
+    int r = ::sigaction(detail::signal_to_host(sig), act ? &ha : nullptr,
+                        old ? &hold : nullptr);
+    if (r != 0) {
+        detail::capture_errno();
+        return r;
+    }
+    if (old) detail::sigaction_to_guest(hold, old);
+    return 0;
+}
+
+void (*axiom_signal(int sig, void (*handler)(int)))(int)
+{
+    int hs = detail::signal_to_host(sig);
+    void (*r)(int) = ::signal(hs, handler);
+    if (r == SIG_ERR) detail::capture_errno();
+    return r;
+}
+
+int axiom_raise(int sig)
+{
+    int r = ::raise(detail::signal_to_host(sig));
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_sigemptyset(uint64_t *set)
+{
+    if (set) *set = 0;
+    return 0;
+}
+int axiom_sigfillset(uint64_t *set)
+{
+    if (set) *set = ~0ull;
+    return 0;
+}
+int axiom_sigaltstack(const bionic::Stack *ss, bionic::Stack *old)
+{
+    axiom_host_stack_t hs, hold;
+    if (ss) detail::stack_to_host(ss, &hs);
+    int r = ::sigaltstack(ss ? &hs : nullptr, old ? &hold : nullptr);
+    if (r != 0) {
+        detail::capture_errno();
+        return r;
+    }
+    if (old) detail::stack_to_guest(hold, old);
+    return 0;
+}
+
+// ======================================================================
+// time
+// ======================================================================
+char *g_tzname[2] = {(char *)"UTC", (char *)"UTC"};
+int g_daylight = 0;
+long g_timezone = 0;
+
+void axiom_tzset()
+{
+    ::tzset();
+    time_t t = ::time(nullptr);
+    struct tm lt;
+    if (::localtime_r(&t, &lt)) {
+        static char zone[2][32];
+        ::strftime(zone[0], sizeof(zone[0]), "%Z", &lt);
+        g_tzname[0] = zone[0];
+        g_tzname[1] = zone[0];
+        g_timezone = -(long)lt.tm_gmtoff;
+        g_daylight = lt.tm_isdst > 0;
+    }
+}
+
+int axiom_clock_gettime(int clk, struct timespec *ts)
+{
+    int h = detail::clock_to_host(clk);
+    if (h < 0) {
+        detail::logf("clock_gettime: guest clock %d not translated", clk);
+        *detail::guest_errno() = AX_EINVAL;
+        return -1;
+    }
+    int r = ::clock_gettime(h, ts);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+// ======================================================================
+// locale / wide chars
+// ======================================================================
+locale_t axiom_newlocale(int mask, const char *name, locale_t base)
+{
+    locale_t l = ::newlocale(mask, name, base);
+    if (!l) detail::capture_errno();
+    return l;
+}
+
+int axiom_strcoll_l(const char *a, const char *b, locale_t) { return strcoll(a, b); }
+size_t axiom_strxfrm_l(char *a, const char *b, size_t n, locale_t) { return strxfrm(a, b, n); }
+int axiom_wcscoll_l(const wchar_t *a, const wchar_t *b, locale_t) { return wcscoll(a, b); }
+size_t axiom_wcsxfrm_l(wchar_t *a, const wchar_t *b, size_t n, locale_t) { return wcsxfrm(a, b, n); }
+size_t axiom_strftime_l(char *s, size_t n, const char *fmt, const struct tm *tm, locale_t)
+{
+    return strftime(s, n, fmt, tm);
+}
+long long axiom_strtoll_l(const char *s, char **e, int base, locale_t) { return strtoll(s, e, base); }
+unsigned long long axiom_strtoull_l(const char *s, char **e, int base, locale_t)
+{
+    return strtoull(s, e, base);
+}
+long double axiom_strtold_l(const char *s, char **e, locale_t) { return strtold(s, e); }
+
+int axiom_iswlower_l(wint_t c, locale_t) { return iswlower(c); }
+int axiom_iswspace_l(wint_t c, locale_t) { return iswspace(c); }
+int axiom_iswprint_l(wint_t c, locale_t) { return iswprint(c); }
+int axiom_iswblank_l(wint_t c, locale_t) { return iswblank(c); }
+int axiom_iswcntrl_l(wint_t c, locale_t) { return iswcntrl(c); }
+int axiom_iswupper_l(wint_t c, locale_t) { return iswupper(c); }
+int axiom_iswalpha_l(wint_t c, locale_t) { return iswalpha(c); }
+int axiom_iswdigit_l(wint_t c, locale_t) { return iswdigit(c); }
+int axiom_iswpunct_l(wint_t c, locale_t) { return iswpunct(c); }
+int axiom_iswxdigit_l(wint_t c, locale_t) { return iswxdigit(c); }
+wint_t axiom_towupper_l(wint_t c, locale_t) { return towupper(c); }
+wint_t axiom_towlower_l(wint_t c, locale_t) { return towlower(c); }
+
+int axiom___ctype_get_mb_cur_max() { return MB_CUR_MAX; }
+
+// ======================================================================
+// misc libc
+// ======================================================================
+void axiom_assert(const char *file, int line, const char *expr)
+{
+    detail::logf("FATAL: assertion failed: %s:%d: %s", file ? file : "?", line,
+                 expr ? expr : "?");
+    abort();
+}
+
+int axiom_system(const char *cmd)
+{
+    detail::logf("system(\"%s\") refused on Orbis", cmd ? cmd : "");
+    *detail::guest_errno() = AX_ENOSYS;
+    return -1;
+}
+
+int axiom_getentropy(void *buf, size_t len)
+{
+    if (len > 256) {
+        *detail::guest_errno() = AX_EIO;
+        return -1;
+    }
+    FILE *f = ::fopen("/dev/urandom", "rb");
+    if (f) {
+        size_t n = ::fread(buf, 1, len, f);
+        ::fclose(f);
+        if (n == len) return 0;
+    }
+    // Fallback: mix time, stack and a counter (never the only source on a
+    // real Orbis, where /dev/urandom exists; keeps the host test hermetic).
+    static uint64_t counter = 0;
+    struct timespec ts;
+    ::clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t x = (uint64_t)ts.tv_nsec ^ (uint64_t)(uintptr_t)buf ^
+                 __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED) *
+                     0x9e3779b97f4a7c15ull;
+    unsigned char *p = (unsigned char *)buf;
+    for (size_t i = 0; i < len; ++i) {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        p[i] = (unsigned char)(x >> 24);
+    }
+    return 0;
+}
+
+void axiom_arc4random_buf(void *buf, size_t n) { (void)axiom_getentropy(buf, n); }
+
+struct BionicMallinfo {
+    int arena, ordblks, smblks, hblks, hblkhd;
+    int usmblks, fsmblks, uordblks, fordblks, keepcost;
+};
+BionicMallinfo axiom_mallinfo()
+{
+    BionicMallinfo m = {};
+    detail::logf("mallinfo: returning zeros (not meaningful on Orbis)");
+    return m;
+}
+
+char *axiom_gnu_strerror_r(int e, char *buf, size_t len)
+{
+    if (!buf || !len) return buf;
+    snprintf(buf, len, "%s", strerror(detail::errno_to_host(e)));
+    return buf;
+}
+template <typename R>
+int strerror_result(R r)
+{
+    if constexpr (std::is_same<R, char *>::value) {
+        (void)r;
+        return 0;  // GNU strerror_r already wrote the message
+    } else {
+        return (int)r;
+    }
+}
+int axiom_strerror_r(int e, char *buf, size_t len)
+{
+    return strerror_result(::strerror_r(detail::errno_to_host(e), buf, len));
+}
+char *axiom_strerror(int e) { return ::strerror(detail::errno_to_host(e)); }
+
+int axiom_uname(void *out)
+{
+    bionic::UtsName *u = (bionic::UtsName *)out;
+    if (!u) return -1;
+    memset(u, 0, sizeof(*u));
+    snprintf(u->sysname, sizeof(u->sysname), "Android");
+    snprintf(u->nodename, sizeof(u->nodename), "localhost");
+    snprintf(u->release, sizeof(u->release), "3.10.0");
+    snprintf(u->version, sizeof(u->version), "Axiom");
+    snprintf(u->machine, sizeof(u->machine), "x86_64");
+    snprintf(u->domainname, sizeof(u->domainname), "localdomain");
+    return 0;
+}
+
+int axiom_tcgetattr(int, void *)
+{
+    detail::logf("tcgetattr deferred (Bionic termios layout, Phase 5)");
+    *detail::guest_errno() = AX_ENOSYS;
+    return -1;
+}
+int axiom_tcsetattr(int, int, const void *)
+{
+    detail::logf("tcsetattr deferred (Bionic termios layout, Phase 5)");
+    *detail::guest_errno() = AX_ENOSYS;
+    return -1;
+}
+
+int axiom_madvise(void *addr, size_t len, int advice)
+{
+#ifdef MADV_DONTNEED
+    if (advice == AX_MADV_DONTNEED) advice = MADV_DONTNEED;
+#endif
+#ifdef MADV_NORMAL
+    if (advice == AX_MADV_NORMAL) advice = MADV_NORMAL;
+#endif
+#ifdef MADV_RANDOM
+    if (advice == AX_MADV_RANDOM) advice = MADV_RANDOM;
+#endif
+#ifdef MADV_SEQUENTIAL
+    if (advice == AX_MADV_SEQUENTIAL) advice = MADV_SEQUENTIAL;
+#endif
+#ifdef MADV_WILLNEED
+    if (advice == AX_MADV_WILLNEED) advice = MADV_WILLNEED;
+#endif
+    int r = ::madvise(addr, len, advice);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+void *axiom_mremap(void *old, size_t old_size, size_t new_size, int flags,
+                   void *new_addr)
+{
+    (void)flags;
+    if (new_size <= old_size) return old;
+    void *p = new_addr ? new_addr
+                       : mmap(nullptr, new_size, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        detail::capture_errno();
+        return MAP_FAILED;
+    }
+    if (old && old_size) memcpy(p, old, old_size);
+    if (old && old_size && !new_addr) munmap(old, old_size);
+    return p;
+}
+
+const struct in6_addr axiom_in6addr_any = IN6ADDR_ANY_INIT;
+const struct in6_addr axiom_in6addr_loopback = IN6ADDR_LOOPBACK_INIT;
+
+void *axiom_memchr(const void *s, int c, size_t n) { return (void *)memchr(s, c, n); }
+void *axiom_memrchr(const void *s, int c, size_t n) { return (void *)memrchr(s, c, n); }
+char *axiom_strchr(const char *s, int c) { return (char *)strchr(s, c); }
+char *axiom_strrchr(const char *s, int c) { return (char *)strrchr(s, c); }
+char *axiom_strstr(const char *h, const char *n) { return (char *)strstr(h, n); }
+char *axiom_strpbrk(const char *h, const char *n) { return (char *)strpbrk(h, n); }
+wchar_t *axiom_wmemchr(const wchar_t *s, wchar_t c, size_t n) { return (wchar_t *)wmemchr(s, c, n); }
+
+void *axiom_cmsg_nxthdr(void *msg, void *cmsg)
+{
+    return CMSG_NXTHDR((struct msghdr *)msg, (struct cmsghdr *)cmsg);
+}
+
+void axiom_noop() {}
+void axiom_gcov_dump() { detail::logf("__gcov_dump: no-op"); }
+void axiom_gcov_flush() { detail::logf("__gcov_flush: no-op"); }
+
+int axiom_isspace(int c) { return isspace(c); }
+int axiom_tolower(int c) { return tolower(c); }
+
+// ======================================================================
+// table
+// ======================================================================
+const Symbol kLibcSymbols[] = {
+    // ---- ABI-identical ----
+    AXIOM_SHIM("memchr", axiom_memchr),
+    AXIOM_SHIM("memcmp", memcmp),
+    AXIOM_SHIM("memcpy", memcpy),
+    AXIOM_SHIM("memmove", memmove),
+    AXIOM_SHIM("memset", memset),
+    AXIOM_SHIM("memrchr", axiom_memrchr),
+    AXIOM_SHIM("strlen", strlen),
+    AXIOM_SHIM("strnlen", strnlen),
+    AXIOM_SHIM("strcmp", strcmp),
+    AXIOM_SHIM("strncmp", strncmp),
+    AXIOM_SHIM("strcpy", strcpy),
+    AXIOM_SHIM("strncpy", strncpy),
+    AXIOM_SHIM("strcat", strcat),
+    AXIOM_SHIM("strncat", strncat),
+    AXIOM_SHIM("strchr", axiom_strchr),
+    AXIOM_SHIM("strrchr", axiom_strrchr),
+    AXIOM_SHIM("strstr", axiom_strstr),
+    AXIOM_SHIM("strpbrk", axiom_strpbrk),
+    AXIOM_SHIM("strcspn", strcspn),
+    AXIOM_SHIM("strspn", strspn),
+    AXIOM_SHIM("strcasecmp", strcasecmp),
+    AXIOM_SHIM("strncasecmp", strncasecmp),
+    AXIOM_SHIM("wcslen", wcslen),
+    AXIOM_SHIM("wmemchr", axiom_wmemchr),
+    AXIOM_SHIM("wmemcmp", wmemcmp),
+    AXIOM_SHIM("btowc", btowc),
+    AXIOM_SHIM("wctob", wctob),
+    AXIOM_SHIM("mbrlen", mbrlen),
+    AXIOM_SHIM("mbrtowc", mbrtowc),
+    AXIOM_SHIM("mbtowc", mbtowc),
+    AXIOM_SHIM("wcrtomb", wcrtomb),
+    AXIOM_SHIM("mbsrtowcs", mbsrtowcs),
+    AXIOM_SHIM("mbsnrtowcs", mbsnrtowcs),
+    AXIOM_SHIM("wcsnrtombs", wcsnrtombs),
+
+    AXIOM_SHIM("malloc", malloc),
+    AXIOM_SHIM("calloc", calloc),
+    AXIOM_SHIM("realloc", realloc),
+    AXIOM_SHIM("free", free),
+    AXIOM_SHIM("posix_memalign", posix_memalign),
+    AXIOM_SHIM("getenv", getenv),
+    AXIOM_SHIM("qsort", qsort),
+    AXIOM_SHIM("bsearch", bsearch),
+    AXIOM_SHIM("atoi", atoi),
+    AXIOM_SHIM("atol", atol),
+    AXIOM_SHIM("atoll", atoll),
+    AXIOM_SHIM("atof", atof),
+    AXIOM_SHIM("strtol", strtol),
+    AXIOM_SHIM("strtoul", strtoul),
+    AXIOM_SHIM("strtoll", strtoll),
+    AXIOM_SHIM("strtoull", strtoull),
+    AXIOM_SHIM("strtof", strtof),
+    AXIOM_SHIM("strtod", strtod),
+    AXIOM_SHIM("ldiv", ldiv),
+    AXIOM_SHIM("rand", rand),
+    AXIOM_SHIM("srand", srand),
+    AXIOM_SHIM("localeconv", localeconv),
+    AXIOM_SHIM("newlocale", axiom_newlocale),
+    AXIOM_SHIM("uselocale", uselocale),
+    AXIOM_SHIM("freelocale", freelocale),
+    AXIOM_SHIM("strcoll_l", axiom_strcoll_l),
+    AXIOM_SHIM("strxfrm_l", axiom_strxfrm_l),
+    AXIOM_SHIM("wcscoll_l", axiom_wcscoll_l),
+    AXIOM_SHIM("wcsxfrm_l", axiom_wcsxfrm_l),
+    AXIOM_SHIM("strftime_l", axiom_strftime_l),
+    AXIOM_SHIM("strtoll_l", axiom_strtoll_l),
+    AXIOM_SHIM("strtoull_l", axiom_strtoull_l),
+    AXIOM_SHIM("strtold_l", axiom_strtold_l),
+    AXIOM_SHIM("iswlower_l", axiom_iswlower_l),
+    AXIOM_SHIM("iswspace_l", axiom_iswspace_l),
+    AXIOM_SHIM("iswprint_l", axiom_iswprint_l),
+    AXIOM_SHIM("iswblank_l", axiom_iswblank_l),
+    AXIOM_SHIM("iswcntrl_l", axiom_iswcntrl_l),
+    AXIOM_SHIM("iswupper_l", axiom_iswupper_l),
+    AXIOM_SHIM("iswalpha_l", axiom_iswalpha_l),
+    AXIOM_SHIM("iswdigit_l", axiom_iswdigit_l),
+    AXIOM_SHIM("iswpunct_l", axiom_iswpunct_l),
+    AXIOM_SHIM("iswxdigit_l", axiom_iswxdigit_l),
+    AXIOM_SHIM("towupper_l", axiom_towupper_l),
+    AXIOM_SHIM("towlower_l", axiom_towlower_l),
+    AXIOM_SHIM("__ctype_get_mb_cur_max", axiom___ctype_get_mb_cur_max),
+
+    AXIOM_SHIM("time", time),
+    AXIOM_SHIM("localtime", localtime),
+    AXIOM_SHIM("gmtime", gmtime),
+    AXIOM_SHIM("localtime_r", localtime_r),
+    AXIOM_SHIM("gmtime_r", gmtime_r),
+    AXIOM_SHIM("mktime", mktime),
+    AXIOM_SHIM("strftime", strftime),
+    AXIOM_SHIM("difftime", difftime),
+    AXIOM_SHIM("clock", clock),
+
+    AXIOM_SHIM("getpid", getpid),
+    AXIOM_SHIM("getppid", getppid),
+    AXIOM_SHIM("getuid", getuid),
+    AXIOM_SHIM("geteuid", geteuid),
+    AXIOM_SHIM("getpagesize", getpagesize),
+    AXIOM_SHIM("getcwd", getcwd),
+    AXIOM_SHIM("readlink", readlink),
+    AXIOM_SHIM("access", access),
+    AXIOM_SHIM("unlink", unlink),
+    AXIOM_SHIM("rmdir", rmdir),
+    AXIOM_SHIM("mkdir", mkdir),
+    AXIOM_SHIM("remove", remove),
+    AXIOM_SHIM("rename", rename),
+    AXIOM_SHIM("utime", utime),
+    AXIOM_SHIM("utimes", utimes),
+    AXIOM_SHIM("realpath", realpath),
+    AXIOM_SHIM("msync", msync),
+    AXIOM_SHIM("mlock", mlock),
+    AXIOM_SHIM("posix_fallocate", posix_fallocate),
+    AXIOM_SHIM("writev", writev),
+    AXIOM_SHIM("pipe", pipe),
+    AXIOM_SHIM("_Exit", _Exit),
+    AXIOM_SHIM("poll", poll),
+    AXIOM_SHIM("getopt_long", getopt_long),
+    AXIOM_SHIM("select", select),
+    AXIOM_SHIM("gethostname", gethostname),
+    AXIOM_SHIM("inet_pton", inet_pton),
+    AXIOM_SHIM("inet_ntop", inet_ntop),
+    AXIOM_SHIM("if_nametoindex", if_nametoindex),
+    AXIOM_SHIM("if_indextoname", if_indextoname),
+    AXIOM_SHIM("__cmsg_nxthdr", axiom_cmsg_nxthdr),
+    AXIOM_SHIM("ZSTD_trace_compress_begin", axiom_noop),
+    AXIOM_SHIM("ZSTD_trace_compress_end", axiom_noop),
+    AXIOM_SHIM("ZSTD_trace_decompress_begin", axiom_noop),
+    AXIOM_SHIM("ZSTD_trace_decompress_end", axiom_noop),
+    AXIOM_SHIM("__gcov_dump", axiom_gcov_dump),
+    AXIOM_SHIM("__gcov_flush", axiom_gcov_flush),
+
+    // ---- translated ----
+    AXIOM_SHIM("open", axiom_open),
+    AXIOM_SHIM("__open_2", axiom_open_2),
+    AXIOM_SHIM("close", axiom_close),
+    AXIOM_SHIM("read", axiom_read),
+    AXIOM_SHIM("write", axiom_write),
+    AXIOM_SHIM("pread", axiom_pread),
+    AXIOM_SHIM("pread64", axiom_pread),
+    AXIOM_SHIM("pwrite", axiom_pwrite),
+    AXIOM_SHIM("lseek", axiom_lseek),
+    AXIOM_SHIM("ftruncate", axiom_ftruncate),
+    AXIOM_SHIM("fsync", axiom_fsync),
+    AXIOM_SHIM("fchmod", axiom_fchmod),
+    AXIOM_SHIM("fchown", axiom_fchown),
+    AXIOM_SHIM("stat", axiom_stat),
+    AXIOM_SHIM("lstat", axiom_lstat),
+    AXIOM_SHIM("fstat", axiom_fstat),
+    AXIOM_SHIM("statvfs", axiom_statvfs),
+    AXIOM_SHIM("fcntl", axiom_fcntl),
+    AXIOM_SHIM("ioctl", axiom_ioctl),
+    AXIOM_SHIM("opendir", axiom_opendir),
+    AXIOM_SHIM("closedir", axiom_closedir),
+    AXIOM_SHIM("readdir", axiom_readdir),
+    AXIOM_SHIM("sigaction", axiom_sigaction),
+    AXIOM_SHIM("signal", axiom_signal),
+    AXIOM_SHIM("raise", axiom_raise),
+    AXIOM_SHIM("sigemptyset", axiom_sigemptyset),
+    AXIOM_SHIM("sigfillset", axiom_sigfillset),
+    AXIOM_SHIM("sigaltstack", axiom_sigaltstack),
+    AXIOM_SHIM("clock_gettime", axiom_clock_gettime),
+    AXIOM_SHIM("tzset", axiom_tzset),
+    AXIOM_SHIM("madvise", axiom_madvise),
+    AXIOM_SHIM("mremap", axiom_mremap),
+    AXIOM_SHIM("isspace", axiom_isspace),
+    AXIOM_SHIM("tolower", axiom_tolower),
+    AXIOM_SHIM("__assert", axiom_assert),
+    AXIOM_SHIM("system", axiom_system),
+    AXIOM_SHIM("getentropy", axiom_getentropy),
+    AXIOM_SHIM("arc4random_buf", axiom_arc4random_buf),
+    AXIOM_SHIM("mallinfo", axiom_mallinfo),
+    AXIOM_SHIM("strerror", axiom_strerror),
+    AXIOM_SHIM("strerror_r", axiom_strerror_r),
+    AXIOM_SHIM("__gnu_strerror_r", axiom_gnu_strerror_r),
+    AXIOM_SHIM("uname", axiom_uname),
+    AXIOM_SHIM("tcgetattr", axiom_tcgetattr),
+    AXIOM_SHIM("tcsetattr", axiom_tcsetattr),
+
+    // ---- fortify ----
+    AXIOM_SHIM("__memcpy_chk", axiom_memcpy_chk),
+    AXIOM_SHIM("__memmove_chk", axiom_memmove_chk),
+    AXIOM_SHIM("__memset_chk", axiom_memset_chk),
+    AXIOM_SHIM("__strlen_chk", axiom_strlen_chk),
+    AXIOM_SHIM("__strcpy_chk", axiom_strcpy_chk),
+    AXIOM_SHIM("__strcat_chk", axiom_strcat_chk),
+    AXIOM_SHIM("__strncpy_chk", axiom_strncpy_chk),
+    AXIOM_SHIM("__strncpy_chk2", axiom_strncpy_chk2),
+    AXIOM_SHIM("__strchr_chk", axiom_strchr_chk),
+    AXIOM_SHIM("__read_chk", axiom_read_chk),
+    AXIOM_SHIM("__write_chk", axiom_write_chk),
+    AXIOM_SHIM("__pread_chk", axiom_pread_chk),
+    AXIOM_SHIM("__readlink_chk", axiom_readlink_chk),
+    AXIOM_SHIM("__sendto_chk", axiom_sendto_chk),
+    AXIOM_SHIM("__FD_SET_chk", axiom_FD_SET_chk),
+    AXIOM_SHIM("__FD_CLR_chk", axiom_FD_CLR_chk),
+    AXIOM_SHIM("__FD_ISSET_chk", axiom_FD_ISSET_chk),
+
+    // ---- data symbols ----
+    {"environ", reinterpret_cast<void *>(&environ)},
+    {"optarg", reinterpret_cast<void *>(&optarg)},
+    {"optind", reinterpret_cast<void *>(&optind)},
+    {"tzname", reinterpret_cast<void *>(&g_tzname)},
+    {"daylight", reinterpret_cast<void *>(&g_daylight)},
+    {"timezone", reinterpret_cast<void *>(&g_timezone)},
+    {"in6addr_any", (void *)&axiom_in6addr_any},
+    {"in6addr_loopback", (void *)&axiom_in6addr_loopback},
+};
+
+}  // namespace
+
+const Symbol *libc_symbols() { return kLibcSymbols; }
+size_t libc_symbol_count()
+{
+    return sizeof(kLibcSymbols) / sizeof(kLibcSymbols[0]);
+}
+
+}  // namespace shim
+}  // namespace axiom

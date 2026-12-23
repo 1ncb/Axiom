@@ -1,0 +1,123 @@
+// Axiom - shared internals for the Bionic shim implementation.
+#ifndef AXIOM_SHIMS_INTERNAL_H
+#define AXIOM_SHIMS_INTERNAL_H
+
+#include <errno.h>
+#include <netdb.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+
+#include "bionic_abi.h"
+#include "shim.h"
+
+// Host libc types, aliased because the guest has same-named Bionic types.
+typedef struct stat axiom_host_stat;
+typedef struct statvfs axiom_host_statvfs;
+typedef struct sigaction axiom_host_sigaction;
+typedef stack_t axiom_host_stack_t;
+typedef struct addrinfo axiom_host_addrinfo;
+
+// Function pointers are stored as void* in the registry (x86_64 SysV: both
+// are plain addresses).  Keep the cast explicit and in one place.
+#define AXIOM_FN(fn) (reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(fn)))
+#define AXIOM_SHIM(name, fn) {name, AXIOM_FN(fn)}
+#define AXIOM_DATA(name) {#name, reinterpret_cast<void *>(&name)}
+
+namespace axiom {
+namespace shim {
+namespace detail {
+
+void logf(const char *fmt, ...);
+
+// ---- errno -------------------------------------------------------------
+int *guest_errno();
+int errno_to_guest(int host_errno);
+int errno_to_host(int guest_errno);
+int signal_to_host(int guest);
+int signal_to_guest(int host);
+void capture_errno();  // guest_errno() = errno_to_guest(errno)
+
+// ---- FILE* -------------------------------------------------------------
+extern unsigned char g_sF[bionic::kFileSize * bionic::kFileCount];
+FILE *file_to_host(FILE *f);
+FILE *file_from_host(FILE *f);  // inverse for host FILE* that came from __sF
+
+// ---- structure conversion ---------------------------------------------
+void stat_to_guest(const axiom_host_stat &in, bionic::Stat *out);
+void statvfs_to_guest(const axiom_host_statvfs &in, bionic::StatVfs *out);
+void sigaction_to_host(const bionic::SigAction *in, axiom_host_sigaction *out);
+void sigaction_to_guest(const axiom_host_sigaction &in, bionic::SigAction *out);
+void stack_to_host(const bionic::Stack *in, axiom_host_stack_t *out);
+void stack_to_guest(const axiom_host_stack_t &in, bionic::Stack *out);
+
+// guest sigset_t is a single 64-bit mask
+uint64_t sigset_to_host_mask(uint64_t guest);
+uint64_t sigset_from_host_mask(const void *host_set);
+
+// bionic clock ids -> host clock ids (returns -1 when unknown)
+int clock_to_host(int guest_clock);
+
+// guest open(2) flags -> host flags
+int open_flags_to_host(int guest_flags);
+// guest fcntl command -> host command; *needs_arg tells the caller whether
+// the third argument is an integer or a pointer.
+int fcntl_cmd_to_host(int guest_cmd);
+
+// guest socket constants
+int socket_family_to_host(int guest_family);
+int socket_type_to_host(int guest_type);
+int socket_level_to_host(int guest_level);
+int socket_optname_to_host(int guest_level, int guest_opt);
+
+// Fill the guest addrinfo list.  Returns the guest head (allocated with the
+// shim allocator so freeaddrinfo_guest can release it).
+struct HostAddrInfo;
+bionic::AddrInfo *addrinfo_to_guest(const axiom_host_addrinfo *in);
+void free_guest_addrinfo(bionic::AddrInfo *p);
+
+// ---- eventfd emulation hooks (linux_shims.cpp) -------------------------
+// Return true when fd is an emulated eventfd and *out holds the result.
+bool eventfd_read(int fd, void *buf, size_t n, ssize_t *out);
+bool eventfd_write(int fd, const void *buf, size_t n, ssize_t *out);
+void eventfd_close(int fd);
+
+}  // namespace detail
+}  // namespace shim
+}  // namespace axiom
+
+// ---- module tables (one per shim translation unit) ----------------------
+namespace axiom {
+namespace shim {
+const Symbol *runtime_symbols();
+size_t runtime_symbol_count();
+const Symbol *libc_symbols();
+size_t libc_symbol_count();
+const Symbol *stdio_symbols();
+size_t stdio_symbol_count();
+const Symbol *pthread_symbols();
+size_t pthread_symbol_count();
+const Symbol *dl_symbols();
+size_t dl_symbol_count();
+const Symbol *math_symbols();
+size_t math_symbol_count();
+const Symbol *android_symbols();
+size_t android_symbol_count();
+const Symbol *media_symbols();
+size_t media_symbol_count();
+const Symbol *gles_symbols();
+size_t gles_symbol_count();
+const Symbol *setjmp_symbols();
+const Symbol *linux_symbols();
+size_t setjmp_symbol_count();
+size_t linux_symbol_count();
+}  // namespace shim
+}  // namespace axiom
+
+#endif  // AXIOM_SHIMS_INTERNAL_H

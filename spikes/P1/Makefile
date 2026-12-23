@@ -58,12 +58,14 @@ GENDIR      := build/gen
 CPPFILES    := spike_p1.cpp
 LOADER_SRC  := ../../src/loader.cpp
 LOADER_OBJ  := $(INTDIR)/loader.o
-OBJS        := $(patsubst %.cpp, $(INTDIR)/%.o, $(CPPFILES)) $(LOADER_OBJ)
+SHIM_SRCS   := $(wildcard ../../src/shims/*.cpp)
+SHIM_OBJS   := $(patsubst ../../src/shims/%.cpp, $(INTDIR)/shim_%.o, $(SHIM_SRCS))
+OBJS        := $(patsubst %.cpp, $(INTDIR)/%.o, $(CPPFILES)) $(LOADER_OBJ) $(SHIM_OBJS)
 
 # ---------------------------------------------------------------------------
 # Flags (hello_world sample) + repo include paths
 # ---------------------------------------------------------------------------
-SRCINC      := -I$(abspath ../../src) -I$(abspath $(GENDIR))
+SRCINC      := -I$(abspath ../../src) -I$(abspath ../../src/shims) -I$(abspath $(GENDIR))
 CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
 CXXFLAGS    := $(CFLAGS) -DAXIOM_ORBIS=1 -isystem $(TOOLCHAIN)/include/c++/v1 $(SRCINC)
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
@@ -124,6 +126,9 @@ $(INTDIR)/%.o: %.cpp
 
 $(LOADER_OBJ): $(LOADER_SRC) ../../src/loader.h
 	$(CCX) $(CXXFLAGS) -o $@ $(LOADER_SRC)
+
+$(INTDIR)/shim_%.o: ../../src/shims/%.cpp
+	$(CCX) $(CXXFLAGS) -o $@ $<
 
 clean:
 	rm -rf $(OUTDIR) eboot.bin pkg.gp4 $(CONTENT_ID).pkg sce_sys/param.sfo

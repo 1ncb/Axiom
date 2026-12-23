@@ -66,7 +66,7 @@ SPIKES      := S1 P1
 # Sources
 # ---------------------------------------------------------------------------
 SRCDIR      := src
-CPPFILES    := $(wildcard $(SRCDIR)/*.cpp)
+CPPFILES    := $(shell find $(SRCDIR) -name '*.cpp')
 OBJS        := $(patsubst $(SRCDIR)/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
 
 # ---------------------------------------------------------------------------
@@ -145,6 +145,7 @@ $(OUTDIR)/eboot.bin: eboot.bin
 	cp $< $@
 
 $(INTDIR)/%.o: $(SRCDIR)/%.cpp
+	@mkdir -p $(dir $@)
 	$(CCX) $(CXXFLAGS) -o $@ $<
 
 clean:

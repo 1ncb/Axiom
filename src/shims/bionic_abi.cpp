@@ -1,0 +1,530 @@
+// Axiom - Bionic to Orbis ABI translation (Phase 2).
+//
+// Everything here is about the *shape* of data crossing the guest/host
+// boundary: errno numbering, FILE* identity, struct stat/dirent/sigaction/
+// statvfs/sysinfo/addrinfo layouts, and the flag/constant namespaces
+// (open, fcntl, clock, signal, socket).  The shim functions themselves live
+// in the other translation units and call these helpers.
+#include "internal.h"
+
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <pthread.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <time.h>
+
+namespace axiom {
+namespace shim {
+namespace detail {
+
+// ======================================================================
+// errno
+// ======================================================================
+namespace {
+
+struct ErrnoMap {
+    int host;
+    int guest;
+};
+
+#define AX_ERRNO_ENTRY(n) {E##n, AX_E##n},
+const ErrnoMap kErrnoMap[] = {AX_ERRNO_NAMES(AX_ERRNO_ENTRY)};
+#undef AX_ERRNO_ENTRY
+
+thread_local int g_guest_errno = 0;
+
+struct SigMap {
+    int host;
+    int guest;
+};
+
+#define AX_SIGNAL_ENTRY(n) {SIG##n, AX_SIG##n},
+const SigMap kSigMap[] = {AX_SIGNAL_NAMES(AX_SIGNAL_ENTRY)};
+#undef AX_SIGNAL_ENTRY
+
+}  // namespace
+
+int *guest_errno() { return &g_guest_errno; }
+
+int errno_to_guest(int host_errno)
+{
+    if (host_errno <= 0) return 0;
+    for (size_t i = 0; i < sizeof(kErrnoMap) / sizeof(kErrnoMap[0]); ++i)
+        if (kErrnoMap[i].host == host_errno) return kErrnoMap[i].guest;
+    return host_errno;  // best effort: low-numbered POSIX errnos agree
+}
+
+void capture_errno() { g_guest_errno = errno_to_guest(errno); }
+
+int errno_to_host(int guest_errno)
+{
+    if (guest_errno <= 0) return 0;
+    for (size_t i = 0; i < sizeof(kErrnoMap) / sizeof(kErrnoMap[0]); ++i)
+        if (kErrnoMap[i].guest == guest_errno) return kErrnoMap[i].host;
+    return guest_errno;
+}
+
+static int signal_to_host_impl(int guest)
+{
+    for (size_t i = 0; i < sizeof(kSigMap) / sizeof(kSigMap[0]); ++i)
+        if (kSigMap[i].guest == guest) return kSigMap[i].host;
+    return guest;
+}
+
+static int signal_to_guest_impl(int host)
+{
+    for (size_t i = 0; i < sizeof(kSigMap) / sizeof(kSigMap[0]); ++i)
+        if (kSigMap[i].host == host) return kSigMap[i].guest;
+    return host;
+}
+
+// ======================================================================
+// FILE*
+// ======================================================================
+FILE *file_to_host(FILE *f)
+{
+    uintptr_t p = (uintptr_t)f;
+    uintptr_t base = (uintptr_t)g_sF;
+    if (p < base || p >= base + sizeof(g_sF)) return f;  // already a host FILE*
+    size_t index = (p - base) / bionic::kFileSize;
+    switch (index) {
+    case 0: return stdin;
+    case 1: return stdout;
+    case 2: return stderr;
+    default: return f;
+    }
+}
+
+FILE *file_from_host(FILE *f)
+{
+    if (f == stdin) return (FILE *)(g_sF + 0 * bionic::kFileSize);
+    if (f == stdout) return (FILE *)(g_sF + 1 * bionic::kFileSize);
+    if (f == stderr) return (FILE *)(g_sF + 2 * bionic::kFileSize);
+    return f;
+}
+
+// ======================================================================
+// struct stat / statvfs
+// ======================================================================
+void stat_to_guest(const axiom_host_stat &in, bionic::Stat *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->st_dev = (uint64_t)in.st_dev;
+    out->st_ino = (uint64_t)in.st_ino;
+    out->st_nlink = (uint64_t)in.st_nlink;
+    out->st_mode = (uint32_t)in.st_mode;
+    out->st_uid = (uint32_t)in.st_uid;
+    out->st_gid = (uint32_t)in.st_gid;
+    out->st_rdev = (uint64_t)in.st_rdev;
+    out->st_size = (int64_t)in.st_size;
+    out->st_blksize = (int64_t)in.st_blksize;
+    out->st_blocks = (int64_t)in.st_blocks;
+    out->st_atim_sec = (int64_t)in.st_atim.tv_sec;
+    out->st_atim_nsec = (int64_t)in.st_atim.tv_nsec;
+    out->st_mtim_sec = (int64_t)in.st_mtim.tv_sec;
+    out->st_mtim_nsec = (int64_t)in.st_mtim.tv_nsec;
+    out->st_ctim_sec = (int64_t)in.st_ctim.tv_sec;
+    out->st_ctim_nsec = (int64_t)in.st_ctim.tv_nsec;
+}
+
+void statvfs_to_guest(const axiom_host_statvfs &in, bionic::StatVfs *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->f_bsize = in.f_bsize;
+    out->f_frsize = in.f_frsize;
+    out->f_blocks = in.f_blocks;
+    out->f_bfree = in.f_bfree;
+    out->f_bavail = in.f_bavail;
+    out->f_files = in.f_files;
+    out->f_ffree = in.f_ffree;
+    out->f_favail = in.f_favail;
+    out->f_fsid = in.f_fsid;
+    out->f_flag = in.f_flag;
+    out->f_namemax = in.f_namemax;
+}
+
+// ======================================================================
+// signal
+// ======================================================================
+namespace {
+
+int sa_flags_to_host(int g)
+{
+    int h = 0;
+#define AX_SA_FLAG(bit) \
+    if (g & AX_SA_##bit) { \
+        _Pragma("GCC diagnostic push") \
+        _Pragma("GCC diagnostic ignored \"-Wundef\"") \
+        h |= SA_##bit; \
+        _Pragma("GCC diagnostic pop") \
+    }
+    AX_SA_FLAG(NOCLDSTOP)
+    AX_SA_FLAG(NOCLDWAIT)
+    AX_SA_FLAG(SIGINFO)
+    AX_SA_FLAG(ONSTACK)
+    AX_SA_FLAG(RESTART)
+    AX_SA_FLAG(NODEFER)
+    AX_SA_FLAG(RESETHAND)
+#undef AX_SA_FLAG
+    return h;
+}
+
+int sa_flags_to_guest(int h)
+{
+    int g = 0;
+#define AX_SA_FLAG(bit) if (h & SA_##bit) g |= AX_SA_##bit;
+    AX_SA_FLAG(NOCLDSTOP)
+    AX_SA_FLAG(NOCLDWAIT)
+    AX_SA_FLAG(SIGINFO)
+    AX_SA_FLAG(ONSTACK)
+    AX_SA_FLAG(RESTART)
+    AX_SA_FLAG(NODEFER)
+    AX_SA_FLAG(RESETHAND)
+#undef AX_SA_FLAG
+    return g;
+}
+
+}  // namespace
+
+int signal_to_host(int guest) { return signal_to_host_impl(guest); }
+int signal_to_guest(int host) { return signal_to_guest_impl(host); }
+
+uint64_t sigset_to_host_mask(uint64_t guest)
+{
+    uint64_t host = 0;
+    for (int s = 1; s <= 64; ++s) {
+        if (!(guest & (1ull << (s - 1)))) continue;
+        int hs = signal_to_host_impl(s);
+        if (hs >= 1 && hs <= 64) host |= 1ull << (hs - 1);
+    }
+    return host;
+}
+
+uint64_t sigset_from_host_mask(const void *host_set)
+{
+    const sigset_t *set = (const sigset_t *)host_set;
+    uint64_t guest = 0;
+    for (int s = 1; s <= 64; ++s) {
+        if (!sigismember(set, s)) continue;
+        int gs = signal_to_guest_impl(s);
+        if (gs >= 1 && gs <= 64) guest |= 1ull << (gs - 1);
+    }
+    return guest;
+}
+
+void sigaction_to_host(const bionic::SigAction *in, axiom_host_sigaction *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!in) return;
+    out->sa_handler = in->sa_handler;
+    out->sa_flags = sa_flags_to_host(in->sa_flags);
+    sigemptyset(&out->sa_mask);
+    for (int s = 1; s <= 64; ++s) {
+        if (!(in->sa_mask & (1ull << (s - 1)))) continue;
+        int hs = signal_to_host_impl(s);
+        if (hs > 0) sigaddset(&out->sa_mask, hs);
+    }
+}
+
+void sigaction_to_guest(const axiom_host_sigaction &in, bionic::SigAction *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->sa_handler = in.sa_handler;
+    out->sa_flags = sa_flags_to_guest(in.sa_flags);
+    out->sa_mask = sigset_from_host_mask(&in.sa_mask);
+}
+
+void stack_to_host(const bionic::Stack *in, axiom_host_stack_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!in) return;
+    out->ss_sp = in->ss_sp;
+    out->ss_flags = in->ss_flags;
+    out->ss_size = in->ss_size;
+}
+
+void stack_to_guest(const axiom_host_stack_t &in, bionic::Stack *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->ss_sp = in.ss_sp;
+    out->ss_flags = in.ss_flags;
+    out->ss_size = in.ss_size;
+}
+
+// ======================================================================
+// clock ids
+// ======================================================================
+int clock_to_host(int guest)
+{
+#ifdef CLOCK_REALTIME
+    if (guest == AX_CLOCK_REALTIME) return CLOCK_REALTIME;
+#endif
+#ifdef CLOCK_MONOTONIC
+    if (guest == AX_CLOCK_MONOTONIC) return CLOCK_MONOTONIC;
+#endif
+#ifdef CLOCK_PROCESS_CPUTIME_ID
+    if (guest == AX_CLOCK_PROCESS_CPUTIME_ID) return CLOCK_PROCESS_CPUTIME_ID;
+#endif
+#ifdef CLOCK_THREAD_CPUTIME_ID
+    if (guest == AX_CLOCK_THREAD_CPUTIME_ID) return CLOCK_THREAD_CPUTIME_ID;
+#endif
+#ifdef CLOCK_MONOTONIC_RAW
+    if (guest == AX_CLOCK_MONOTONIC_RAW) return CLOCK_MONOTONIC_RAW;
+#endif
+#ifdef CLOCK_REALTIME_COARSE
+    if (guest == AX_CLOCK_REALTIME_COARSE) return CLOCK_REALTIME_COARSE;
+#endif
+#ifdef CLOCK_MONOTONIC_COARSE
+    if (guest == AX_CLOCK_MONOTONIC_COARSE) return CLOCK_MONOTONIC_COARSE;
+#endif
+#ifdef CLOCK_BOOTTIME
+    if (guest == AX_CLOCK_BOOTTIME) return CLOCK_BOOTTIME;
+#endif
+    return -1;
+}
+
+// ======================================================================
+// open/fcntl flags
+// ======================================================================
+int open_flags_to_host(int g)
+{
+    int h = g & AX_O_ACCMODE;  // O_RDONLY/O_WRONLY/O_RDWR agree
+#define AX_O_FLAG(name) \
+    if (g & AX_O_##name) { \
+        _Pragma("GCC diagnostic push") \
+        _Pragma("GCC diagnostic ignored \"-Wundef\"") \
+        h |= O_##name; \
+        _Pragma("GCC diagnostic pop") \
+    }
+#ifdef O_CREAT
+    AX_O_FLAG(CREAT)
+#endif
+#ifdef O_EXCL
+    AX_O_FLAG(EXCL)
+#endif
+#ifdef O_NOCTTY
+    AX_O_FLAG(NOCTTY)
+#endif
+#ifdef O_TRUNC
+    AX_O_FLAG(TRUNC)
+#endif
+#ifdef O_APPEND
+    AX_O_FLAG(APPEND)
+#endif
+#ifdef O_NONBLOCK
+    AX_O_FLAG(NONBLOCK)
+#endif
+#ifdef O_DSYNC
+    AX_O_FLAG(DSYNC)
+#endif
+#ifdef O_ASYNC
+    AX_O_FLAG(ASYNC)
+#endif
+#ifdef O_DIRECT
+    AX_O_FLAG(DIRECT)
+#endif
+#ifdef O_DIRECTORY
+    AX_O_FLAG(DIRECTORY)
+#endif
+#ifdef O_NOFOLLOW
+    AX_O_FLAG(NOFOLLOW)
+#endif
+#ifdef O_NOATIME
+    AX_O_FLAG(NOATIME)
+#endif
+#ifdef O_CLOEXEC
+    AX_O_FLAG(CLOEXEC)
+#endif
+#ifdef O_SYNC
+    AX_O_FLAG(SYNC)
+#endif
+#undef AX_O_FLAG
+    return h;
+}
+
+int fcntl_cmd_to_host(int g)
+{
+#ifdef F_DUPFD
+    if (g == AX_F_DUPFD) return F_DUPFD;
+#endif
+#ifdef F_GETFD
+    if (g == AX_F_GETFD) return F_GETFD;
+#endif
+#ifdef F_SETFD
+    if (g == AX_F_SETFD) return F_SETFD;
+#endif
+#ifdef F_GETFL
+    if (g == AX_F_GETFL) return F_GETFL;
+#endif
+#ifdef F_SETFL
+    if (g == AX_F_SETFL) return F_SETFL;
+#endif
+#ifdef F_GETLK
+    if (g == AX_F_GETLK) return F_GETLK;
+#endif
+#ifdef F_SETLK
+    if (g == AX_F_SETLK) return F_SETLK;
+#endif
+#ifdef F_SETLKW
+    if (g == AX_F_SETLKW) return F_SETLKW;
+#endif
+#ifdef F_GETOWN
+    if (g == AX_F_GETOWN) return F_GETOWN;
+#endif
+#ifdef F_SETOWN
+    if (g == AX_F_SETOWN) return F_SETOWN;
+#endif
+    return -1;
+}
+
+// ======================================================================
+// socket constants
+// ======================================================================
+int socket_family_to_host(int g)
+{
+    if (g == AX_AF_UNSPEC) return AF_UNSPEC;
+    if (g == AX_AF_UNIX) return AF_UNIX;
+    if (g == AX_AF_INET) return AF_INET;
+    if (g == AX_AF_INET6) return AF_INET6;
+    return g;
+}
+
+int socket_type_to_host(int g)
+{
+    int h = g & 0xf;  // STREAM/DGRAM/RAW/SEQPACKET
+#ifdef SOCK_CLOEXEC
+    if (g & AX_SOCK_CLOEXEC) h |= SOCK_CLOEXEC;
+#endif
+#ifdef SOCK_NONBLOCK
+    if (g & AX_SOCK_NONBLOCK) h |= SOCK_NONBLOCK;
+#endif
+    return h;
+}
+
+int socket_level_to_host(int g)
+{
+    if (g == AX_SOL_SOCKET) return SOL_SOCKET;
+    if (g == AX_IPPROTO_IP) return IPPROTO_IP;
+    if (g == AX_IPPROTO_TCP) return IPPROTO_TCP;
+    if (g == AX_IPPROTO_UDP) return IPPROTO_UDP;
+    if (g == AX_IPPROTO_IPV6) return IPPROTO_IPV6;
+    return g;
+}
+
+int socket_optname_to_host(int guest_level, int g)
+{
+    if (guest_level == AX_SOL_SOCKET) {
+#define AX_SO_OPT(name) if (g == AX_SO_##name) return SO_##name;
+#ifdef SO_REUSEADDR
+        AX_SO_OPT(REUSEADDR)
+#endif
+#ifdef SO_KEEPALIVE
+        AX_SO_OPT(KEEPALIVE)
+#endif
+#ifdef SO_DONTROUTE
+        AX_SO_OPT(DONTROUTE)
+#endif
+#ifdef SO_BROADCAST
+        AX_SO_OPT(BROADCAST)
+#endif
+#ifdef SO_LINGER
+        AX_SO_OPT(LINGER)
+#endif
+#ifdef SO_OOBINLINE
+        AX_SO_OPT(OOBINLINE)
+#endif
+#ifdef SO_SNDBUF
+        AX_SO_OPT(SNDBUF)
+#endif
+#ifdef SO_RCVBUF
+        AX_SO_OPT(RCVBUF)
+#endif
+#ifdef SO_SNDLOWAT
+        AX_SO_OPT(SNDLOWAT)
+#endif
+#ifdef SO_RCVLOWAT
+        AX_SO_OPT(RCVLOWAT)
+#endif
+#ifdef SO_SNDTIMEO
+        AX_SO_OPT(SNDTIMEO)
+#endif
+#ifdef SO_RCVTIMEO
+        AX_SO_OPT(RCVTIMEO)
+#endif
+#ifdef SO_ERROR
+        AX_SO_OPT(ERROR)
+#endif
+#ifdef SO_TYPE
+        AX_SO_OPT(TYPE)
+#endif
+#ifdef SO_REUSEPORT
+        AX_SO_OPT(REUSEPORT)
+#endif
+#undef AX_SO_OPT
+    } else if (guest_level == AX_IPPROTO_TCP) {
+#ifdef TCP_NODELAY
+        if (g == AX_TCP_NODELAY) return TCP_NODELAY;
+#endif
+#ifdef TCP_KEEPIDLE
+        if (g == AX_TCP_KEEPIDLE) return TCP_KEEPIDLE;
+#endif
+    }
+    return g;
+}
+
+// ======================================================================
+// addrinfo
+// ======================================================================
+bionic::AddrInfo *addrinfo_to_guest(const struct addrinfo *in)
+{
+    if (!in) return nullptr;
+    bionic::AddrInfo *head = nullptr;
+    bionic::AddrInfo **tail = &head;
+    for (const axiom_host_addrinfo *p = in; p; p = p->ai_next) {
+        bionic::AddrInfo *n = (bionic::AddrInfo *)calloc(1, sizeof(*n));
+        if (!n) break;
+        n->ai_flags = p->ai_flags;
+        n->ai_family = p->ai_family;
+        n->ai_socktype = p->ai_socktype;
+        n->ai_protocol = p->ai_protocol;
+        n->ai_addrlen = (uint32_t)p->ai_addrlen;
+        if (p->ai_addr && p->ai_addrlen) {
+            n->ai_addr = (struct sockaddr *)malloc(p->ai_addrlen);
+            if (n->ai_addr) memcpy(n->ai_addr, p->ai_addr, p->ai_addrlen);
+        }
+        if (p->ai_canonname) {
+            size_t len = strlen(p->ai_canonname) + 1;
+            n->ai_canonname = (char *)malloc(len);
+            if (n->ai_canonname) memcpy(n->ai_canonname, p->ai_canonname, len);
+        }
+        *tail = n;
+        tail = &n->ai_next;
+    }
+    return head;
+}
+
+void free_guest_addrinfo(bionic::AddrInfo *p)
+{
+    while (p) {
+        bionic::AddrInfo *next = p->ai_next;
+        free(p->ai_addr);
+        free(p->ai_canonname);
+        free(p);
+        p = next;
+    }
+}
+
+}  // namespace detail
+}  // namespace shim
+}  // namespace axiom
