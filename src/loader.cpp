@@ -818,6 +818,17 @@ Module *load_module(const unsigned char *data, size_t len, const LoadOptions &o)
          m->reloc_counts[R_X86_64_IRELATIVE]);
     if (!reloc_ok) return NULL;
 
+    // ---- what the initializer array looks like AFTER relocations ----
+    if (m->init_count || m->init_fn) {
+        size_t nonnull = 0;
+        for (size_t i = 0; i < m->init_count; ++i)
+            if (m->init_array[i]) ++nonnull;
+        logm(o, m, "DT_INIT_ARRAY vaddr=0x%llx entries=%zu non-null=%zu "
+             "DT_INIT=%s bias=0x%llx", (unsigned long long)d_init_array,
+             m->init_count, nonnull, m->init_fn ? "yes" : "no",
+             (unsigned long long)m->bias);
+    }
+
     // ---- registry (dl_iterate_phdr) before initializers
     pthread_mutex_lock(&g_registry_lock);
     if (g_modules_count < sizeof(g_modules) / sizeof(g_modules[0]))
@@ -831,21 +842,35 @@ Module *load_module(const unsigned char *data, size_t len, const LoadOptions &o)
     return m;
 }
 
-bool run_initializers(Module *m, InitObserver observer, void *user)
+bool run_initializers(Module *m, InitObserver observer, void *user, InitStats *stats)
 {
-    if (!m) return false;
-    size_t total = m->init_count + (m->init_fn ? 1 : 0);
-    size_t index = 0;
-    if (m->init_fn) {
-        if (observer) observer(m, index, total, (void *)m->init_fn, user);
-        m->init_fn();
-        ++index;
+    InitStats st = {0, 0, 0};
+    if (m) {
+        size_t total = m->init_count + (m->init_fn ? 1 : 0);
+        size_t index = 0;
+        if (m->init_fn) {
+            if (observer) observer(m, index, total, (void *)m->init_fn, user);
+            m->init_fn();
+            ++index;
+            ++st.entries;
+            ++st.called;
+        }
+        for (size_t i = 0; i < m->init_count; ++i, ++index) {
+            void (*fn)() = m->init_array[i];
+            ++st.entries;
+            if (!fn) {
+                // A null slot is not a constructor: skip it and count it, do not
+                // report it to the observer as if it had run.
+                ++st.skipped;
+                continue;
+            }
+            if (observer) observer(m, index, total, (void *)fn, user);
+            fn();
+            ++st.called;
+        }
     }
-    for (size_t i = 0; i < m->init_count; ++i, ++index) {
-        if (observer) observer(m, index, total, (void *)m->init_array[i], user);
-        if (m->init_array[i]) m->init_array[i]();
-    }
-    return true;
+    if (stats) *stats = st;
+    return m != NULL;
 }
 
 static bool protect_relro_impl(Module *m, const LoadOptions *o)

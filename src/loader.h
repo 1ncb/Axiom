@@ -51,13 +51,24 @@ Module *load_module(const unsigned char *data, size_t len, const LoadOptions &op
 // Look up an exported (defined) symbol by name, GNU hash first, then SysV.
 void *find_symbol(Module *m, const char *name);
 
-// Called before each initializer with its index, the total count and the
-// function pointer (DT_INIT is index 0 when present).
+// Called before each initializer that will actually run, with its index in
+// the array, the total count and the function pointer (DT_INIT is index 0 when
+// present). Null .init_array slots (this build has 2378 of them) are counted as
+// skipped and are NOT reported as if they ran.
 typedef void (*InitObserver)(Module *m, size_t index, size_t count, void *fn,
                              void *user);
 
-// Run DT_INIT then .init_array (load_module does this when asked).
-bool run_initializers(Module *m, InitObserver observer = NULL, void *user = NULL);
+// What run_initializers did: entries = called + skipped.
+struct InitStats {
+    size_t entries;
+    size_t called;
+    size_t skipped;  // null .init_array slots
+};
+
+// Run DT_INIT then .init_array (load_module does this when asked). `stats`,
+// when non-null, receives the called/skipped counts.
+bool run_initializers(Module *m, InitObserver observer = NULL, void *user = NULL,
+                      InitStats *stats = NULL);
 
 // mprotect PT_GNU_RELRO read-only (only when the module is BIND_NOW).
 bool protect_relro(Module *m);

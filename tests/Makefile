@@ -9,7 +9,7 @@ CXXFLAGS ?= -std=c++17 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-deprecate
 INC      := -I../src/shims -I../src -I../src/android
 SRC      := $(wildcard ../src/shims/*.cpp) ../src/loader.cpp shims_host_test.cpp
 
-all: shims_host_test fake_jni_host_test
+all: shims_host_test fake_jni_host_test loader_host_test
 
 shims_host_test: $(SRC) p1_unresolved.txt
 	$(CXX) $(CXXFLAGS) $(INC) -o $@ $(SRC) -pthread
@@ -17,11 +17,15 @@ shims_host_test: $(SRC) p1_unresolved.txt
 fake_jni_host_test: ../src/android/fake_jni.cpp fake_jni_host_test.cpp ../src/android/jni.h ../src/android/fake_jni.h
 	$(CXX) $(CXXFLAGS) $(INC) -o $@ ../src/android/fake_jni.cpp fake_jni_host_test.cpp
 
+loader_host_test: ../src/loader.cpp loader_host_test.cpp ../src/loader.h
+	$(CXX) $(CXXFLAGS) $(INC) -o $@ ../src/loader.cpp loader_host_test.cpp
+
 run: all
 	./shims_host_test
 	./fake_jni_host_test
+	./loader_host_test
 
 clean:
-	rm -f shims_host_test fake_jni_host_test
+	rm -f shims_host_test fake_jni_host_test loader_host_test
 
 .PHONY: all run clean

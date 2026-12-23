@@ -1,0 +1,182 @@
+// Axiom - loader host test: .init_array accounting.
+//
+// Builds a minimal ELF64 x86-64 ET_DYN in memory (one PT_LOAD, one PT_DYNAMIC,
+// a .dynsym/.dynstr/.hash so the loader can size the symbol table, and a
+// DT_INIT_ARRAY). The init-array slots hold host function pointers, so the
+// test runs on any host architecture - the loader just calls the values.
+//
+// Regression: run_initializers used to report every slot to the observer and
+// count it as processed, even when the slot was null. libroblox.so's array is
+// 2378 null slots, so the P4 log looked like 2378 constructors were attempted
+// when none could run. The test fails on that old behaviour.
+
+#include <stdio.h>
+#include <string.h>
+
+#include <vector>
+
+#include <elf.h>
+
+#include "loader.h"
+
+namespace {
+
+struct Recorder {
+    int calls;
+    int nulls;
+    void *seen[8];
+};
+
+void record(axiom::Module *, size_t, size_t, void *fn, void *user)
+{
+    Recorder *r = (Recorder *)user;
+    if (r->calls < 8) r->seen[r->calls] = fn;
+    ++r->calls;
+    if (!fn) ++r->nulls;
+}
+
+int g_ctor_a = 0;
+int g_ctor_b = 0;
+void ctor_a() { ++g_ctor_a; }
+void ctor_b() { ++g_ctor_b; }
+
+// A minimal loadable module: one RWX PT_LOAD covering everything, a
+// PT_DYNAMIC with HASH/SYMTAB/STRTAB/INIT_ARRAY/INIT_ARRAYSZ. No relocations.
+std::vector<unsigned char> make_module(size_t init_count, void *const *slots)
+{
+    const size_t ehdr = sizeof(Elf64_Ehdr);
+    const size_t phdrs = 2 * sizeof(Elf64_Phdr);
+    const size_t sym_off = ehdr + phdrs;
+    const size_t sym_size = 2 * sizeof(Elf64_Sym);
+    const size_t str_off = sym_off + sym_size;
+    const size_t str_size = 8;  // "\0" padded
+    const size_t hash_off = str_off + str_size;
+    const size_t hash_size = 2 * sizeof(uint32_t);
+    const size_t dyn_off = hash_off + hash_size;
+    const size_t dyn_count = 6;
+    const size_t dyn_size = dyn_count * sizeof(Elf64_Dyn);
+    const size_t init_off = dyn_off + dyn_size;
+    const size_t total = init_off + init_count * sizeof(void *);
+
+    std::vector<unsigned char> buf(total, 0);
+    unsigned char *p = buf.data();
+
+    Elf64_Ehdr *eh = (Elf64_Ehdr *)p;
+    eh->e_ident[EI_MAG0] = ELFMAG0;
+    eh->e_ident[EI_MAG1] = ELFMAG1;
+    eh->e_ident[EI_MAG2] = ELFMAG2;
+    eh->e_ident[EI_MAG3] = ELFMAG3;
+    eh->e_ident[EI_CLASS] = ELFCLASS64;
+    eh->e_ident[EI_DATA] = ELFDATA2LSB;
+    eh->e_ident[EI_VERSION] = EV_CURRENT;
+    eh->e_type = ET_DYN;
+    eh->e_machine = EM_X86_64;
+    eh->e_version = EV_CURRENT;
+    eh->e_phoff = ehdr;
+    eh->e_ehsize = sizeof(Elf64_Ehdr);
+    eh->e_phentsize = sizeof(Elf64_Phdr);
+    eh->e_phnum = 2;
+
+    Elf64_Phdr *ph = (Elf64_Phdr *)(p + ehdr);
+    ph[0].p_type = PT_LOAD;
+    ph[0].p_flags = PF_R | PF_W | PF_X;
+    ph[0].p_offset = 0;
+    ph[0].p_vaddr = 0;
+    ph[0].p_filesz = total;
+    ph[0].p_memsz = total;
+    ph[0].p_align = 0x1000;
+    ph[1].p_type = PT_DYNAMIC;
+    ph[1].p_flags = PF_R | PF_W;
+    ph[1].p_offset = dyn_off;
+    ph[1].p_vaddr = dyn_off;
+    ph[1].p_filesz = dyn_size;
+    ph[1].p_memsz = dyn_size;
+    ph[1].p_align = 8;
+
+    // .dynsym: the null symbol plus one named symbol (never looked up).
+    Elf64_Sym *sym = (Elf64_Sym *)(p + sym_off);
+    sym[1].st_name = 1;
+    sym[1].st_info = ELF64_ST_INFO(STB_GLOBAL, STT_NOTYPE);
+    sym[1].st_shndx = SHN_ABS;
+    // .dynstr
+    p[str_off] = 0;
+    memcpy(p + str_off + 1, "x", 2);
+    // .hash: nbucket=1, nchain=nsyms=2
+    uint32_t *hash = (uint32_t *)(p + hash_off);
+    hash[0] = 1;
+    hash[1] = 2;
+
+    Elf64_Dyn *dyn = (Elf64_Dyn *)(p + dyn_off);
+    int d = 0;
+    dyn[d].d_tag = DT_HASH;       dyn[d++].d_un.d_ptr = hash_off;
+    dyn[d].d_tag = DT_SYMTAB;     dyn[d++].d_un.d_ptr = sym_off;
+    dyn[d].d_tag = DT_STRTAB;     dyn[d++].d_un.d_ptr = str_off;
+    dyn[d].d_tag = DT_INIT_ARRAY; dyn[d++].d_un.d_ptr = init_off;
+    dyn[d].d_tag = DT_INIT_ARRAYSZ; dyn[d++].d_un.d_val = init_count * sizeof(void *);
+    dyn[d].d_tag = DT_NULL;
+
+    void **arr = (void **)(p + init_off);
+    for (size_t i = 0; i < init_count; ++i) arr[i] = slots[i];
+    return buf;
+}
+
+int failures = 0;
+
+void check(bool ok, const char *what)
+{
+    printf("loader_host_test: %s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++failures;
+}
+
+}  // namespace
+
+int main(void)
+{
+    // ---- Test A: all-null array (the libroblox shape) ----
+    {
+        void *slots[3] = {nullptr, nullptr, nullptr};
+        std::vector<unsigned char> img = make_module(3, slots);
+        axiom::LoadOptions opts;
+        opts.name = "test-all-null.so";
+        opts.run_initializers = false;
+        axiom::Module *m = axiom::load_module(img.data(), img.size(), opts);
+        check(m != nullptr, "load a module with 3 null init slots");
+        if (m) {
+            Recorder r = {0, 0, {nullptr}};
+            axiom::InitStats st = {99, 99, 99};
+            axiom::run_initializers(m, record, &r, &st);
+            check(r.calls == 0, "observer is not told a null slot ran");
+            check(r.nulls == 0, "observer never receives a null function");
+            check(st.entries == 3, "stats.entries counts all 3 slots");
+            check(st.called == 0, "stats.called is 0");
+            check(st.skipped == 3, "stats.skipped is 3");
+            axiom::unload_module(m);
+        }
+    }
+
+    // ---- Test B: mixed array ----
+    {
+        g_ctor_a = g_ctor_b = 0;
+        void *slots[4] = {(void *)&ctor_a, nullptr, (void *)&ctor_b, nullptr};
+        std::vector<unsigned char> img = make_module(4, slots);
+        axiom::LoadOptions opts;
+        opts.name = "test-mixed.so";
+        opts.run_initializers = false;
+        axiom::Module *m = axiom::load_module(img.data(), img.size(), opts);
+        check(m != nullptr, "load a module with 2 real and 2 null init slots");
+        if (m) {
+            Recorder r = {0, 0, {nullptr}};
+            axiom::InitStats st = {99, 99, 99};
+            axiom::run_initializers(m, record, &r, &st);
+            check(g_ctor_a == 1 && g_ctor_b == 1, "both real constructors ran once");
+            check(r.calls == 2, "observer saw exactly the 2 real constructors");
+            check(r.nulls == 0, "observer never receives a null function");
+            check(st.entries == 4 && st.called == 2 && st.skipped == 2,
+                  "stats: entries=4 called=2 skipped=2");
+            axiom::unload_module(m);
+        }
+    }
+
+    printf("loader_host_test: %s\n", failures ? "FAIL" : "PASS");
+    return failures ? 1 : 0;
+}

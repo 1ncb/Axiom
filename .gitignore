@@ -44,3 +44,4 @@ Thumbs.db
 # Host test binaries
 tests/shims_host_test
 tests/fake_jni_host_test
+tests/loader_host_test
