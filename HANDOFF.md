@@ -1,69 +1,84 @@
 # HANDOFF
 
 ## Stage
-Phase S — **S3 TLS/C++ probe FAILED on console (2026-12-23): no-go for Phase 1** | S4 APK
-inventory complete + AVX2 dispatch follow-up (not proven) | S1v Vulkan probe PASSED |
-status: **NO-GO** — fix the two S3 failures (canary, TLS destructors), rebuild and re-run
-as S3b before starting the Phase 1 loader.
+Phase S — **S3 run 1 FAILED (no-go); S3b fix pkg is CI-green (`AXIS00003`), waiting for the
+console re-run** | S4 APK inventory complete + AVX2 dispatch follow-up (not proven) |
+S1v Vulkan probe PASSED | status: **WAITING ON USER** — install and run the new
+`AXIS00003`, paste `S3.log` back. Phase 1 stays blocked until S3b passes.
 
 ## Summary
-The S3 pkg `AXIS00003` ran on the console and returned **FAIL**. The loader core is
-proven: the guest mapped and relocated, general-dynamic TLS returned the right
-per-thread values, C++ exceptions unwound on main and on a worker, pthread mutex/condvar
-worked, and the static constructor ran. Two host-side gaps failed the gate:
-`%fs:0x28` (the stack canary slot) reads **zero** on every Orbis thread, and
-`thread_local` destructors **never ran** (0/0/0 instead of 2/3/4) even though TLS values
-were correct. Every guest import resolved to a host shim (`unresolved=0`,
-`trap_calls=0`), so this is the TLS/atexit model, not missing shims. Per the S3 go rule
-(S3 is gating, `PASS` requires every check) **Phase 1 is not started**. Raw log:
-`docs/logs/S3-run1-20261223.log`; full result in `docs/SPIKES.md` S3.
+The first S3 console run failed on two checks: `%fs:0x28` was zero on every Orbis thread,
+and `thread_local` destructor counts were 0/0/0 instead of 2/3/4. Inspecting the run-1
+guest artifact showed why the destructor check could not pass: `tls_probe` was never
+odr-used, so it was dropped, `axiom_s3_tls_dtors` compiled to `return 0`, and the
+constructor check was constant-folded (no `.init_array` at all). The fixes are in and CI
+is green: the host now installs a real per-thread canary at `%fs:0x28` for the guest run,
+worker canaries gate the verdict, workers run their TLS destructors while the canary is
+installed, the guest genuinely uses the destructor-bearing `thread_local`, and the guest
+targets android-23 so its runtime uses `__cxa_thread_atexit_impl` (which the host
+provides) instead of process-exit registration. The re-run is the only thing that can
+confirm it on the console.
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
-- Latest **code** commit: `ae76a62` (spike S3 final build). This handoff's commits are
-  documentation-only (log, SPIKES, HANDOFF) and change no artifacts.
-- CI: run **51328598650** on `ae76a62` — **all three jobs success** (`build`,
-  `s1v-vulkan`, `s3-tls`), https://github.com/1ncb/Axiom/actions/runs/51328598650 ;
-  the docs-only handoff run **51329838823** on `26ac53c` was green too.
+- Latest **code** commit: `ed25477` (S3b shims for `__register_atfork`/`syscall`).
+  `b023d46` carries the canary and guest fixes.
+- CI: run **51354429746** on `ed25477` — **all three jobs success** (`build`,
+  `s1v-vulkan`, `s3-tls`), https://github.com/1ncb/Axiom/actions/runs/51354429746
 - Toolchain: OpenOrbis SDK v0.5.4 (`toolchain-llvm-18.tar.gz`); Android NDK **r28c**
-  for the S3 guest. Graphics pins unchanged (docs/GRAPHICS.md §2).
-- S3 artifact `Axiom-S3` (run 51328598650) remains the pkg that was run: pkg sha256
-  `381a1e66727abce4f8500f4b94294a6d33ccfc963b5fd2e4deda33fbc5dea71f`,
-  6,619,136 bytes; guest `libaxiom_s3_guest.so` 252,472 (252,664 bytes embedded).
+  for the S3 guest, now targeting **android-23**. Graphics pins unchanged
+  (docs/GRAPHICS.md §2).
+- S3b artifact `Axiom-S3` on that run: pkg
+  `IV0000-AXIS00003_00-TLSANDCPP0000000.pkg`, sha256
+  `1c75971e25eec4ed8f39f1ac2666d946faa55dc85f8e74c549de6e25c8460585`,
+  6,619,136 bytes; plus `eboot.bin`, the guest `.so` and `guest-undef.txt`.
 
 ## Files created or changed
-- 2026-12-23 — `docs/logs/S3-run1-20261223.log` — raw console log of the S3 run
-  (36 lines, `dropped=0`, `file=ok udp=off`).
-- 2026-12-23 — `docs/SPIKES.md` — S3 result and no-go decision filled in; S4 follow-up
-  unchanged.
-- 2026-12-23 — `HANDOFF.md` (this rewrite; previous archived as
-  `docs/handoff/07-phaseS-s3.md`).
+- 2026-12-23 — `spikes/S3/spike_s3.cpp` — per-thread canary install/restore
+  (`CanaryGuard`), worker-canary gating, worker TLS destructors run before restore,
+  `__register_atfork` and `syscall(SYS_gettid)` shims.
+- 2026-12-23 — `spikes/S3/guest_s3.cpp` — `tls_probe` is odr-used (destructor is really
+  registered) and `g_ctor_value` is `volatile` (the `.init_array` entry survives -O3).
+- 2026-12-23 — `spikes/S3/CMakeLists.txt`, `spikes/S3/README.md`, `README.md`,
+  `.github/workflows/build.yml` — guest platform android-21 → **android-23** (first
+  bionic with `__cxa_thread_atexit_impl`), with the reason documented.
+- 2026-12-23 — `docs/SPIKES.md` (S3 result/decision + new S3b entry), `HANDOFF.md` (this
+  rewrite; previous archived as `docs/handoff/08-phaseS-s3-no-go.md`).
 
 ## Verified vs unverified
 | Item | Status | Evidence or how to verify |
 | --- | --- | --- |
-| S3 pkg installs and launches on the console | **VERIFIED (console)** | S3 run produced a complete log ending in its own result block |
-| Guest ELF maps, relocates and resolves | **VERIFIED (console)** | 1,678 relocations, unsupported=0; `unresolved=0 trap_calls=0` |
-| General-dynamic TLS values are per-thread correct | **VERIFIED (console)** | main 3003→4004; workers a=5005 b=2002, main=4004 |
-| C++ exceptions unwind through guest `.eh_frame` | **VERIFIED (console)** | throw/catch 14/14 on main and worker |
-| pthread mutex/condvar and static constructor | **VERIFIED (console)** | 10000/10000, 200/200, ctor `0x53433354` |
-| `%fs:0x28` canary on Orbis threads | **FAILED** | reads 0 on host and guest, main and workers — no canary installed |
-| `thread_local` destructors at thread/main exit | **FAILED** | 0/0/0, expected 2/3/4 |
+| S3 run 1: loader core (map, relocs, TLS values, exceptions, pthread, ctor) | **VERIFIED (console)** | `docs/logs/S3-run1-20261223.log` — all those checks passed |
+| S3 run 1: canary and TLS destructors | **FAILED (console)** | canary 0 on all threads; dtor counts 0/0/0 |
+| Run-1 destructor check was vacuous | **VERIFIED host-side** | run-1 guest artifact: `axiom_s3_tls_dtors` = `return 0`, no `.init_array`, no `0x714c5301` |
+| S3b guest really initializes the destructor-bearing TLS object | **VERIFIED host-side** | new artifact: `PT_TLS` memsz=13, `.init_array` 1 entry, TlsProbe ctor present |
+| S3b guest uses `__cxa_thread_atexit_impl` when provided | **VERIFIED host-side** | new artifact imports it (weak); guest `__cxa_thread_atexit` calls it if resolved |
+| S3b: all 45 guest imports have host shims | **VERIFIED by list** | `guest-undef.txt` vs the shim table (`__register_atfork`, `syscall` added) |
+| S3b: canary is nonzero and stable on console threads | **UNVERIFIED** | needs the console run |
+| S3b: thread_local destructors run 2/3/4 | **UNVERIFIED** | needs the console run |
 | AVX2 is behind cpuid dispatch | **NOT PROVEN** | `docs/S4-avx2-dispatch-20261223.md`: 0 same-fn/caller/2-hop guards, 47/187 address-taken |
 | RADV runs on FW 13.52 | **VERIFIED (console)** | S1v PASS, `docs/logs/S1v-run1-20261223.log` |
 | GoldHEN exact version string | UNVERIFIED | user item |
 | Roblox APK version | UNKNOWN | not captured with the extracted libraries |
 
 ## What the user must do next
-Nothing on the console right now: the next console item is the **S3b** pkg that fixes
-the two failures. When it is built and uploaded, run it exactly like S3 (install from
-`/data/pkg`, launch, fetch `/data/axiom/logs/S3.log`) and paste the result block back.
-Optional for any run: put your PC's IP into `/data/axiom/log_target.txt` to stream over
-UDP (`nc -ku -l 9023`).
+1. Open the green run https://github.com/1ncb/Axiom/actions/runs/51354429746 and
+   download artifact **`Axiom-S3`**.
+2. Unzip it and take `spikes/S3/build/IV0000-AXIS00003_00-TLSANDCPP0000000.pkg`
+   (6,619,136 bytes; sha256
+   `1c75971e25eec4ed8f39f1ac2666d946faa55dc85f8e74c549de6e25c8460585`).
+3. FTP it to `/data/pkg/` in binary mode and install it from GoldHEN's menu (same
+   TITLE_ID as the last one, so it replaces the previous S3 install).
+4. Launch **"Axiom S3 TLS C++ Probe"** from the dashboard; it runs its tests and exits
+   by itself in a few seconds.
+5. Fetch `/data/axiom/logs/S3.log` over FTP and paste back the whole
+   `=== AXIOM RESULT: S3 ===` … `=== END ===` block (plus `last_step.txt` if it did not
+   exit by itself). Optional: put your PC's IP in `/data/axiom/log_target.txt` first to
+   stream over UDP (`nc -ku -l 9023`).
 
 ## Results received so far
-- 2026-12-23 — **S3 console run: FAIL** (canary zero; TLS destructors 0/0/0). Everything
-  else passed; raw log `docs/logs/S3-run1-20261223.log`.
+- 2026-12-23 — **S3 run 1: FAIL** (canary zero; TLS destructors 0/0/0). Everything else
+  passed; raw log `docs/logs/S3-run1-20261223.log`.
 - 2026-12-23 — S4 (host-side): Vulkan renderer confirmed, 0 ES3-only GL, AVX2 risk;
   AVX2 dispatch follow-up recorded (not proven).
 - 2026-12-23 — **S1v PASS (user console run)**: clears byte-exact, SPIR-V triangle,
@@ -75,35 +90,29 @@ UDP (`nc -ku -l 9023`).
   TITLE_ID rule, Piglet `eglGetDisplay` → `EGL_NO_DISPLAY` on 13.52.
 
 ## Decisions made
-- **S3 is a no-go as designed: Phase 1 is not started.** The two failures are host-side
-  and must be fixed and re-run: (a) install a nonzero per-thread canary at `%fs:0x28`
-  for guest threads (or prove the guest never reads it), (b) make
-  `__cxa_thread_atexit_impl` registrations run at thread exit and at main exit.
-- S3 guest mirrors `libroblox.so`'s runtime shape: static libc++ (`c++_static`) and
-  **native ELF TLS** (emutls was observed in the first build and deliberately disabled).
-  The console run confirms native TLS addressing is the right model for values.
-- S3 uses the non-GPU hello_world PAID value (no graphics in the probe) and
-  `TITLE_ID AXIS00003` (CE-32957-6 rule).
+- **Phase 1 is still not started.** S3 is gating and run 1 failed; S3b must pass first.
+- The S3 probe measures the real mechanism, not optimized-away code: odr-use for the
+  destructor object, `volatile` for the constructor value, and android-23 so
+  `__cxa_thread_atexit_impl` is the TLS-destructor path (the host provides it).
+- The host installs and restores the canary around the guest run rather than leaving
+  it set: the enclosing host frame saved the old value at entry and its epilogue would
+  otherwise fail.
 - AVX2 risk stays **open**: static analysis does not prove dispatch; do not claim
   Jaguar safety.
-- Phase 4 JNI names are taken from the APK's dex (Cordial-era list retired).
-  Surface/input belong to AGDK `GameActivity`, not `NativeGLInterface`;
-  `RegisterNatives` must be supported by the fake `JNIEnv`.
+- Phase 4 JNI names are taken from the APK's dex; surface/input belong to AGDK
+  `GameActivity`, and `RegisterNatives` must be supported by the fake `JNIEnv`.
 
 ## Open questions and blockers
-- S3b re-run (gating for Phase 1) after the canary and TLS-destructor fixes.
-- Are the AVX2 clusters really dispatched at runtime? (S4 follow-up: not proven; needs
-  a console SIGILL probe or emulation.)
+- S3b console result (gating for Phase 1).
+- Are the AVX2 clusters really dispatched at runtime? (S4 follow-up: not proven.)
 - Does Roblox actually choose Vulkan on this client at runtime?
 - How much VRAM beyond the reported 1322 MiB DEVICE_LOCAL heap can RADV expose?
 - Exact GoldHEN version string and the APK version (user items).
 
 ## Next stage plan
-1. Fix `spikes/S3/spike_s3.cpp`: per-thread canary at `%fs:0x28` and thread-exit/main-exit
-   execution of the `__cxa_thread_atexit_impl` list; rebuild `AXIS00003` (or bump the
-   TITLE_ID), re-run on the console, record the result in SPIKES S3.
-2. If S3b passes, start Phase 1 (the full ELF loader); if it fails again, decide from the
-   verbatim failures whether the model changes.
+1. User runs the S3b pkg; record the result in SPIKES S3b.
+2. If it passes, start Phase 1 (the full ELF loader); if it fails, decide from the
+   verbatim failure whether the TLS/atexit model changes again.
 3. Keep the AVX2 question open until a console SIGILL probe exists; do not start
    emulation work on unproven dispatch.
 

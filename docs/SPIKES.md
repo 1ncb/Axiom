@@ -155,6 +155,15 @@ From the pivot brief — each with a status and how it gets resolved:
   it), and (b) make `__cxa_thread_atexit_impl` registrations run at thread exit and at
   main exit. **Phase 1 was not started.** A repeat console run (S3b) decides the gate.
 
+## S3b — TLS/C++ probe re-run (fixes for S3's two failures) (pkg built 2026-12-23; console run PENDING)
+
+- Question: Same as S3, after fixing the two run-1 failures: is a real per-thread canary present at `%fs:0x28`, and do `thread_local` destructors run at thread exit and at main exit?
+- Diagnosis (2026-12-23, from the run-1 artifact, no console): run 1's guest had **no `.init_array`** and `axiom_s3_tls_dtors` was compiled to `return 0`. The `CtorProbe` store was constant-folded, and `tls_probe` (the only object with a destructor) was never odr-used, so no destructor was ever registered — the destructor check could not pass. The API-21 guest also imported no `__cxa_thread_atexit_impl`; its runtime fallback registers TLS destructors at process exit, not thread exit.
+- Method (fixes): (a) the host installs a nonzero per-thread canary at `%fs:0x28` around the guest run (restored before the enclosing frame returns) and runs each worker's TLS destructors before restoring it; worker canaries now gate the verdict; (b) the guest odr-uses `tls_probe` and the constructor value is `volatile`, so `-O3` cannot drop the `.init_array` entry or the destructor registration; (c) the guest targets **android-23** (first bionic with `__cxa_thread_atexit_impl`) instead of android-21; (d) host shims added for the new imports `__register_atfork` (`pthread_atfork`) and `syscall` (`SYS_gettid`=186 via `pthread_self`).
+- Built (2026-12-23): CI run **51354429746** on `ed25477`, all three jobs success; artifact `Axiom-S3` (pkg `IV0000-AXIS00003_00-TLSANDCPP0000000.pkg`, sha256 `1c75971e25eec4ed8f39f1ac2666d946faa55dc85f8e74c549de6e25c8460585`, 6,619,136 bytes). Verified from the artifact: the guest's 45 undefined names are all covered by host shims; `__cxa_thread_atexit_impl` is now a weak import and the loader resolves it to the host shim (the guest's own `__cxa_thread_atexit` calls it when resolved); guest `PT_TLS` memsz=13 and `.init_array` has 1 entry (both checks are non-vacuous now).
+- Result: pending (console run)
+- Decision: pending — this run decides the S3 gate. S3's run-1 FAIL and no-go stand until it passes.
+
 ## S4 — PC-side inventory, no console — **COMPLETE (2026-12-23)**
 
 - Question: Which Android libraries and undefined symbols does the user's exact Roblox APK need; do any ES3-only GL functions appear; are BMI2/AVX2/FMA3 instructions present (Jaguar cannot run them)?
