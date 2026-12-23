@@ -2,7 +2,7 @@
 
 ## Stage
 Phase 2: Bionic compatibility shim expansion | status: **IN PROGRESS** | batch 1
-implemented, host-tested (482/509 P1 imports); PS4 build green, console re-run pending
+implemented, host-tested (482/509 P1 imports); PS4 build green; console run 2: 51 unresolved, 24 missing core imports now fixed (expect 27 next run)
 
 ## Summary
 Started Phase 2 by consolidating the probe-private shims into `src/shims/` and
@@ -13,13 +13,17 @@ libc/libm/pthread/dl/fortify/time/locale/signal/data plus Android
 log/property/configuration/assets/looper, the media format store and GLES/EGL
 stubs. A host test builds every shim and verifies 482 of the 509 names resolve;
 the remaining 25 are 21 socket entry points (batch 2) and the four weak
-`__start/__stop_ls_rbx_dyninit1/4` symbols, which must stay 0.
+`__start/__stop_ls_rbx_dyninit1/4` symbols, which must stay 0. Console run 2
+(P1.log) then showed 51 unresolved: 27 expected plus 24 core imports the old
+private P1 table had provided (stdio, mmap, exit, sysconf, syscall, syslog,
+`__errno`, `__cxa_*`). Those 24 are restored in `20cc628` and pinned by
+`tests/p1_resolved.txt`.
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
-- Latest **code** commit: `90457b3` (Phase 2 batch 1 + Orbis build fixes)
-- CI run **51385276546** on it is green (build incl. host shim tests, S1v, S3),
-  https://github.com/1ncb/Axiom/actions/runs/51385276546
+- Latest **code** commit: `20cc628` (restore the 24 core imports)
+- CI run **51387774594** on it is green (build incl. host shim tests, S1v, S3),
+  https://github.com/1ncb/Axiom/actions/runs/51387774594
 - Toolchain: OpenOrbis SDK v0.5.4; Android NDK r28c for the guest side
 
 ## Files created or changed
@@ -48,11 +52,12 @@ the remaining 25 are 21 socket entry points (batch 2) and the four weak
 ## Verified vs unverified
 | Item | Status | Evidence or how to verify |
 | --- | --- | --- |
-| 482/509 P1 imports resolve through the shared shim registry | **VERIFIED (host)** | `make -C tests run`: registry 570 symbols, coverage 482/509, RESULT PASS |
+| 482/509 P1 imports resolve through the shared shim registry | **VERIFIED (host)** | `make -C tests run`: registry 594 symbols, coverage 482/509, 24/24 previously-resolved still provided, RESULT PASS |
+| P1 run 2 (console): 51 unresolved, all explained | **VERIFIED (console)** | `docs/logs/P1-run2-20261223.log`: 27 expected + 24 core imports since restored |
 | Guest struct layouts match Bionic x86_64 | **VERIFIED (dev-host headers)** | `static_assert`s in `bionic_abi.h` against `tools/gen_abi.py` output |
 | ABI header matches NDK r28c exactly | **UNVERIFIED** | regenerate with `--ndk` in CI; values came from API 33 Bionic headers on the dev host |
 | PS4 build of the shim layer | **VERIFIED** | compiled for x86_64-pc-freebsd12-elf against the OpenOrbis v0.5.4 SDK locally, linked app + P1 ELFs with ld.lld; CI 51385276546 green |
-| P1 still loads libroblox with the new resolver | **UNVERIFIED (console)** | next P1 run; expected unresolved list = 23 sockets + 4 weak dyninit |
+| P1 run 3 after the 24-import fix | **UNVERIFIED (console)** | next P1 run; expected unresolved list = 23 sockets + 4 weak dyninit |
 | Weak dyninit symbols bind to 0 | **FIXED, console pending** | `8acd587`; registry returns 0 for weak unresolved |
 | Roblox `ls_rbx_dyninit*` reached | **NOT REACHED** | needs fake JavaVM/JNIEnv bring-up (Phase 4) |
 | GLES/EGL, media codecs, socket addresses | **DEFERRED** | stubs now; batches 2-4 in `docs/PHASE2-SHIMS.md` |
@@ -66,7 +71,8 @@ plus the four dyninit names. No new files need to be uploaded.
 ## Results received so far
 - 2026-12-23 - P1 run 1 (console): INCONCLUSIVE - libroblox loaded and
   relocated; 509 unresolved imports; 2,378 NULL init entries; clean exit.
-- 2026-12-23 - host shim test: PASS - 570 shim symbols, 482/509 P1 coverage (runs in CI since 51385276546).
+- 2026-12-23 - P1 run 2 (console): libroblox still loads/relocates; 51 unresolved names, 24 of them a registry regression now fixed. Log `docs/logs/P1-run2-20261223.log`.
+- 2026-12-23 - host shim test: PASS - 594 shim symbols, 482/509 P1 coverage, 24/24 previously-resolved imports still provided.
 - 2026-12-23 - Orbis cross-build check: every shim, the loader and P1 compile with the SDK headers and link against its libc.
 
 ## Decisions made
@@ -90,7 +96,7 @@ plus the four dyninit names. No new files need to be uploaded.
 - Exact GoldHEN version string (user item).
 
 ## Next stage plan
-1. Console P1 re-run with this build; read the reduced unresolved list.
+1. Console P1 re-run after `20cc628`; confirm the unresolved list is only sockets + weak dyninit.
 2. Batch 2: socket address and constant translation (29 names), then the
    only unresolved names should be the four weak dyninit symbols.
 3. Begin the fake JavaVM/JNIEnv path so the engine can actually reach
