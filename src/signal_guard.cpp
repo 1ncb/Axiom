@@ -236,8 +236,10 @@ bool signal_guard_install(const char *log_path, const char *tag)
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
 #if defined(AXIOM_ORBIS)
-    // OpenOrbis's musl-derived <signal.h> names the union member __sa_sigaction.
-    sa.__sa_sigaction = handler;
+    // OpenOrbis's musl-derived <signal.h> exposes the handler union through
+    // its own member macros. The storage is shared, so store the 3-argument
+    // handler through sa_handler; SA_SIGINFO still delivers siginfo/ucontext.
+    sa.sa_handler = (void (*)(int))handler;
 #else
     sa.sa_sigaction = handler;
 #endif
