@@ -46,6 +46,12 @@
 #include <wchar.h>
 #include <wctype.h>
 
+#if defined(AXIOM_ORBIS)
+// The OpenOrbis dirent.h defines d_fileno as a macro for d_ino, but the
+// structure member is the real d_fileno; drop the broken alias locally.
+#undef d_fileno
+#endif
+
 extern "C" char **environ;
 
 namespace axiom {
@@ -372,7 +378,6 @@ bionic::Dirent *axiom_readdir(DIR *d)
     memset(&out, 0, sizeof(out));
 #if defined(AXIOM_ORBIS)
     out.d_ino = (uint64_t)e->d_fileno;
-    out.d_off = (int64_t)e->d_off;
 #else
     out.d_ino = (uint64_t)e->d_ino;
 #ifdef _DIRENT_HAVE_D_OFF
