@@ -256,9 +256,14 @@ EOF
   #     operand on the same line, because Jaguar HAS AVX1 and a bare match
   #     would flag every 128-bit VEX integer instruction as AVX2 (false
   #     positive). %ymm integer ops are exactly the AVX2 addition.
-  avx2="$(objdump -d "$f" 2>/dev/null | grep -E '\b(vpbroadcast[bdqw]|vperm2i128|vpermd|vpermq|vpermps|vpermpd|vpgatherd[bd]|vpgatherq[bd]|vpsllv[bdq]|vpsrlv[bdq]|vpsravd|vpblendd|vpmaskmov[dq]|vpsadbw|vpcompressd|vpexpandd)\b' | grep -oE '\b(vpbroadcast[bdqw]|vperm2i128|vpermd|vpermq|vpermps|vpermpd|vpgatherd[bd]|vpgatherq[bd]|vpsllv[bdq]|vpsrlv[bdq]|vpsravd|vpblendd|vpmaskmov[dq]|vpsadbw|vpcompressd|vpexpandd)\b' | LC_ALL=C sort | uniq -c || true)"
+  # One alternation per pass, reused by the extraction grep: S4's first version
+  # listed half the mnemonics only in the extraction and undercounted
+  # (libroblox: 15,453 instead of 22,529 — docs/S4-avx2-dispatch-20261223.md).
+  avx2_only='(vpbroadcast[bdqw]|vperm2i128|vpermd|vpermq|vpermps|vpermpd|vpgatherd[bd]|vpgatherq[bd]|vpsllv[bdq]|vpsrlv[bdq]|vpsravd|vpblendd|vpmaskmov[dq]|vpsadbw|vpcompressd|vpexpandd)'
+  avx2_ymm='(vpadd|vpsub|vpmul|vpcmpgt|vpcmpeq|vpavg|vpabs|vpsll|vpsrl|vpsra|vpand|vpor|vpxor|vpalignr|vpshufb|vptest|vpunpck|vpunpckl|vpunpckh|vpacksswb|vpackuswb|vpackssdw|vpackusdw|vphadd|vphsub|vpsign|vpblendvb|vpermil|vround|vextract|vinsert)'
+  avx2="$(objdump -d "$f" 2>/dev/null | grep -E "\\b${avx2_only}\\b" | grep -oE "\\b${avx2_only}\\b" | LC_ALL=C sort | uniq -c || true)"
   avx2="$avx2
-$(objdump -d "$f" 2>/dev/null | grep -E '\b(vpadd|vpsub|vpmul|vpcmpgt|vpcmpeq|vpavg|vpabs|vpsll|vpsrl|vpsra|vpand|vpor|vpxor|vpalignr|vpshufb|vptest|vpunpck|vpunpckl|vpunpckh|vpacksswb|vpackuswb|vpackssdw|vpackusdw|vphadd|vphsub|vpsign|vpblendvb|vpermil|vround|vextract|vinsert)[a-z0-9]*[[:space:]].*%ymm' | grep -oE '\b(vpadd|vpsub|vpmul|vpcmpgt|vpcmpeq|vpavg|vpabs|vpsll|vpsrl|vpsra|vpand|vpor|vpxor|vpalignr|vpshufb|vptest)[a-z0-9]*' | LC_ALL=C sort | uniq -c || true)"
+$(objdump -d "$f" 2>/dev/null | grep -E "\\b${avx2_ymm}[a-z0-9]*[[:space:]].*%ymm" | grep -oE "\\b${avx2_ymm}[a-z0-9]*" | LC_ALL=C sort | uniq -c || true)"
   fma3="$(objdump -d "$f" 2>/dev/null | grep -oE '\b(vfm(add|sub)[123]+(pd|ps|sd|ss)|vfnm(add|sub)[123]+(pd|ps|sd|ss)|vfmsub(add|rev)[123]+(pd|ps|sd|ss)|vfnmsub(add|rev)[123]+(pd|ps|sd|ss))\b' | LC_ALL=C sort | uniq -c || true)"
   b2=$(printf '%s\n' "$bmi2" | awk '{s+=$1} END{print s+0}')
   a2=$(printf '%s\n' "$avx2" | awk '{s+=$1} END{print s+0}')
