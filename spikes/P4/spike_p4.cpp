@@ -28,7 +28,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <elf.h>
@@ -189,6 +191,7 @@ static axiom::Module *load_one(const char *path, const char *soname)
 static volatile sig_atomic_t g_hb_stop = 0;
 static int g_hb_fd = -1;
 static char g_hb_step[160] = "start";
+static struct timespec g_hb_step_at;
 static pthread_mutex_t g_hb_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t g_hb_thread;
 
@@ -208,6 +211,7 @@ static void hb_step(const char *s)
 {
     pthread_mutex_lock(&g_hb_lock);
     snprintf(g_hb_step, sizeof(g_hb_step), "%s", s);
+    clock_gettime(CLOCK_MONOTONIC, &g_hb_step_at);
     pthread_mutex_unlock(&g_hb_lock);
 }
 
@@ -217,12 +221,20 @@ static void *heartbeat_main(void *)
         for (int k = 0; k < 10 && !g_hb_stop; ++k) usleep(100000);
         if (g_hb_stop) break;
         char step[160];
+        struct timespec at;
         pthread_mutex_lock(&g_hb_lock);
         snprintf(step, sizeof(step), "%s", g_hb_step);
+        at = g_hb_step_at;
         pthread_mutex_unlock(&g_hb_lock);
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long stuck = at.tv_sec ? (long)(now.tv_sec - at.tv_sec) : 0;
+        if (stuck < 0) stuck = 0;
         char line[400];
-        int n = snprintf(line, sizeof(line), "HB %d s alive step=%s guard=%d/5\n",
-                         t, step, guard_owned_count());
+        int n = snprintf(line, sizeof(line),
+                         "HB %d s alive step=%s stuck=%lds guard=%d/5 samples=%d\n",
+                         t, step, stuck, guard_owned_count(),
+                         axiom::signal_guard_sample_count());
         if (g_hb_fd >= 0 && n > 0) {
             ssize_t w = write(g_hb_fd, line, (size_t)n);
             (void)w;
@@ -256,6 +268,70 @@ static void heartbeat_stop()
         close(g_hb_fd);
         g_hb_fd = -1;
     }
+}
+
+// Watchdog sampler: while the main thread is stuck (a constructor that never
+// returns), a heartbeat alone only says "still stuck". Every 5 s this sends
+// SIGUSR1 to the main thread; the guard's sampler handler logs RIP/RSP/RBP with
+// the module + offset, which names the exact instruction on the next run.
+static volatile sig_atomic_t g_wd_stop = 0;
+static pthread_t g_wd_thread;
+static bool g_wd_started = false;
+static pthread_t g_wd_target;
+
+static void *watchdog_main(void *)
+{
+    while (!g_wd_stop) {
+        for (int k = 0; k < 50 && !g_wd_stop; ++k) usleep(100000);
+        if (g_wd_stop) break;
+        if (!axiom::signal_guard_sampler_owns()) {
+            axiom::signal_guard_note("watchdog: SIGUSR1 sampler was replaced - stopping");
+            break;
+        }
+        pthread_kill(g_wd_target, SIGUSR1);
+    }
+    return NULL;
+}
+
+static void watchdog_start(pthread_t target)
+{
+    g_wd_target = target;
+    if (!axiom::signal_guard_install_sampler()) {
+        axiom_log("P4 watchdog: SIGUSR1 sampler NOT installed - a hang cannot be localized");
+        return;
+    }
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 256 * 1024);
+    if (pthread_create(&g_wd_thread, &a, watchdog_main, NULL) != 0) {
+        axiom_log("P4 watchdog: pthread_create failed - no RIP samples");
+    } else {
+        g_wd_started = true;
+        axiom_log("P4 watchdog: every 5 s sends SIGUSR1 to the main thread "
+                  "(handler logs RIP/RSP/RBP + module offset)");
+    }
+    pthread_attr_destroy(&a);
+}
+
+static void watchdog_stop()
+{
+    g_wd_stop = 1;
+    if (g_wd_started) {
+        pthread_join(g_wd_thread, NULL);
+        g_wd_started = false;
+    }
+}
+
+static void log_stack_limits()
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0)
+        axiom_log("P4 stack: main thread RLIMIT_STACK soft=%llu hard=%llu",
+                  (unsigned long long)rl.rlim_cur, (unsigned long long)rl.rlim_max);
+    else
+        axiom_log("P4 stack: getrlimit(RLIMIT_STACK) failed errno=%d", errno);
+    axiom_log("P4 stack: guest threads created through the shim default to 1 MiB "
+              "unless the guest sets an attr (Orbis's own default is 64 KiB)");
 }
 
 #define NOTE(...) do { \
@@ -314,10 +390,15 @@ int main(void)
     mkdir(CACHEDIR, 0777);
     mkdir(ASSETDIR, 0777);
 
+    log_stack_limits();
     {
         axiom::GuardStatus gs;
         axiom::signal_guard_install("/data/axiom/logs/P4.log", "P4", &gs);
-        axiom_log("P4 signal guard: alternate stack=%s", gs.altstack_ok ? "ok" : "FAILED");
+        if (gs.altstack_ok)
+            axiom_log("P4 signal guard: alternate stack=ok");
+        else
+            axiom_log("P4 signal guard: alternate stack=FAILED (sigaltstack errno=%d %s)",
+                      gs.altstack_errno, strerror(gs.altstack_errno));
         for (int i = 0; i < gs.count; ++i)
             axiom_log("P4 signal guard %s: sigaction rc=%d handler_ours=%s",
                       kGuardNames[i], gs.install_rc[i],
@@ -332,6 +413,8 @@ int main(void)
                       "to raise one recoverable SIGSEGV)");
         }
     }
+    watchdog_start(pthread_self());
+
     axiom::jni::set_logger([](const char *line) { axiom_log("%s", line); });
     axiom::jni::init();
     axiom::jni::set_asset_directory(ASSETDIR);
@@ -566,6 +649,7 @@ int main(void)
     axiom::jni::dump_summary();
 
     axiom_log("P4 main: end of probe reached");
+    watchdog_stop();
     heartbeat_stop();
     axiom::shim::thread_fini();
     axiom_log_shutdown();

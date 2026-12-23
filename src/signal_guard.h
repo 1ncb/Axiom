@@ -23,6 +23,7 @@ namespace axiom {
 // SIGFPE, SIGABRT. GuardStatus reports what actually happened to each one.
 struct GuardStatus {
     bool altstack_ok;
+    int altstack_errno;   // errno from sigaltstack() when it failed (0 = ok)
     int count;
     int sig[5];
     int install_rc[5];     // sigaction() return code (0 = accepted)
@@ -37,6 +38,20 @@ bool signal_guard_install(const char *log_path, const char *tag,
 
 // True when `sig` is still handled by the guard (the guest may replace it).
 bool signal_guard_owns(int sig);
+
+// Sampler for a hung thread: installs a SIGUSR1 handler that logs RIP/RSP/RBP
+// (module + offset) and the breadcrumb ring with write(2), then returns.
+// A watchdog thread sends SIGUSR1 to the thread it wants to inspect. This is
+// how a silent hang (no signal, no exit, heartbeat alive) is localized without
+// guessing. Returns false if sigaction() rejected it.
+bool signal_guard_install_sampler();
+
+// True while SIGUSR1 is still ours (the guest may replace it later).
+bool signal_guard_sampler_owns();
+
+// Number of samples delivered so far (0 after the watchdog fired = the target
+// thread never took the signal, e.g. it blocks SIGUSR1 or is gone).
+int signal_guard_sample_count();
 
 // Deliberate, recoverable fault: raises SIGSEGV once; the handler logs it and
 // returns instead of re-raising. Only call when signal_guard_owns(SIGSEGV) is

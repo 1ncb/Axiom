@@ -42,6 +42,7 @@ char g_tag[48] = "axiom";
 volatile sig_atomic_t g_in_handler = 0;
 volatile sig_atomic_t g_fired = 0;
 volatile sig_atomic_t g_probe = 0;
+volatile sig_atomic_t g_samples = 0;
 
 const int kSignals[] = {SIGILL, SIGSEGV, SIGBUS, SIGFPE, SIGABRT};
 constexpr int kSignalCount = (int)(sizeof(kSignals) / sizeof(kSignals[0]));
@@ -221,6 +222,40 @@ void handler(int sig, siginfo_t *info, void *uctx)
     _exit(128 + sig);
 }
 
+// ---- sampling handler -------------------------------------------------------
+// Sent by the P4 watchdog thread while another thread is stuck. It logs the
+// interrupted context and returns; it never re-raises. Everything it touches is
+// preallocated, like the fatal handler.
+void sample_handler(int sig, siginfo_t *info, void *uctx)
+{
+    (void)sig;
+    (void)info;
+    ++g_samples;
+    emit("SAMPLE: watchdog signal delivered");
+
+    if (uctx) {
+        uintptr_t rip = 0, rsp = 0, rbp = 0, rax = 0, rdi = 0, rsi = 0;
+        if (regs_from((ucontext_t *)uctx, &rip, &rsp, &rbp, &rax, &rdi, &rsi)) {
+            const char *mod = "unknown";
+            uintptr_t off = 0;
+            resolve(rip, &mod, &off);
+            emit("SAMPLE: rip=", nullptr, nullptr, rip);
+            emit("SAMPLE: module=", mod, " offset=", off);
+            emit("SAMPLE: rsp=", nullptr, nullptr, rsp, " rbp=", rbp);
+            emit("SAMPLE: rax=", nullptr, nullptr, rax, " rdi=", rdi);
+            emit("SAMPLE: rsi=", nullptr, nullptr, rsi);
+        }
+    }
+
+    emit("SAMPLE: last steps (oldest first):");
+    unsigned next = g_note_next;
+    for (int i = 0; i < kNoteCount; ++i) {
+        unsigned idx = (next + (unsigned)i) % kNoteCount;
+        if (g_notes[idx][0]) emit("SAMPLE:   ", g_notes[idx]);
+    }
+    emit("SAMPLE: end");
+}
+
 }  // namespace
 
 static bool handler_is_ours(int sig)
@@ -248,14 +283,19 @@ bool signal_guard_install(const char *log_path, const char *tag,
         g_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     }
 
-    // Alternate stack so a stack overflow still gets a log line.
-    static char alt_stack[64 * 1024];
+    // Alternate stack so a stack overflow still gets a log line. Orbis is
+    // FreeBSD-derived: the stack is 16 KiB-aligned like the SDK's mappings, and
+    // a misaligned or unsupported request is exactly what makes sigaltstack
+    // fail. The errno is reported so the failure is diagnosable.
+    alignas(16384) static char alt_stack[64 * 1024];
     stack_t ss;
     memset(&ss, 0, sizeof(ss));
     ss.ss_sp = alt_stack;
     ss.ss_size = sizeof(alt_stack);
     ss.ss_flags = 0;
+    errno = 0;
     int alt_rc = sigaltstack(&ss, nullptr);
+    int alt_errno = (alt_rc == 0) ? 0 : errno;
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -267,13 +307,16 @@ bool signal_guard_install(const char *log_path, const char *tag,
 #else
     sa.sa_sigaction = handler;
 #endif
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    // SA_ONSTACK is only meaningful once the alternate stack is installed;
+    // requesting it after a failed sigaltstack hides the failure.
+    sa.sa_flags = SA_SIGINFO | (alt_rc == 0 ? SA_ONSTACK : 0);
     sigemptyset(&sa.sa_mask);
 
     bool ok = true;
     if (status) memset(status, 0, sizeof(*status));
     if (status) {
         status->altstack_ok = (alt_rc == 0);
+        status->altstack_errno = alt_errno;
         status->count = kSignalCount;
     }
     for (int i = 0; i < kSignalCount; ++i) {
@@ -295,6 +338,39 @@ bool signal_guard_owns(int sig)
         if (kSignals[i] == sig) return handler_is_ours(sig);
     return false;
 }
+
+static bool sampler_is_ours()
+{
+    struct sigaction old;
+    memset(&old, 0, sizeof(old));
+    if (sigaction(SIGUSR1, nullptr, &old) != 0) return false;
+#if defined(AXIOM_ORBIS)
+    return old.sa_handler == (void (*)(int))sample_handler;
+#else
+    return old.sa_sigaction == sample_handler;
+#endif
+}
+
+bool signal_guard_install_sampler()
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+#if defined(AXIOM_ORBIS)
+    sa.sa_handler = (void (*)(int))sample_handler;
+#else
+    sa.sa_sigaction = sample_handler;
+#endif
+    // No SA_ONSTACK: the sampler must also work when the alternate stack could
+    // not be installed, and it is not handling a stack overflow.
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGUSR1, &sa, nullptr) != 0) return false;
+    return sampler_is_ours();
+}
+
+bool signal_guard_sampler_owns() { return sampler_is_ours(); }
+
+int signal_guard_sample_count() { return (int)g_samples; }
 
 bool signal_guard_selftest()
 {
