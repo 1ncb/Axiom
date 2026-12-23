@@ -127,6 +127,7 @@ struct Module {
     uintptr_t relro_start;
     size_t relro_size;
     bool bind_now;
+    unsigned reloc_counts[64];
 };
 
 static Module *g_modules[16];
@@ -143,7 +144,8 @@ LoadOptions::LoadOptions()
       log(nullptr),
       user(nullptr),
       run_initializers(true),
-      protect_relro(true) {}
+      protect_relro(true),
+      trace_relocations(false) {}
 
 // ======================================================================
 // Helpers
@@ -160,6 +162,8 @@ static void logf(const LoadOptions &o, const char *fmt, ...)
     va_end(ap);
     o.log(buf, o.user);
 }
+
+static bool protect_relro_impl(Module *m, const LoadOptions *o);
 
 static void logm(const LoadOptions &o, Module *m, const char *fmt, ...)
 {
@@ -371,6 +375,10 @@ static bool apply_one(Module *m, const LoadOptions &o, uint64_t offset, uint32_t
                       uint32_t symi, int64_t addend)
 {
     uintptr_t *where = (uintptr_t *)(m->bias + offset);
+    if (type < 64) ++m->reloc_counts[type];
+    if (o.trace_relocations)
+        logm(o, m, "reloc type=%u off=0x%llx sym=%u addend=%lld", type,
+             (unsigned long long)offset, symi, (long long)addend);
 
     switch (type) {
     case R_X86_64_NONE:
@@ -458,6 +466,115 @@ static bool apply_relr(Module *m, const LoadOptions &o)
     }
     (void)o;
     return true;
+}
+
+// Android packed relocations ("APS2"): a sleb128 stream of relocation groups
+// (see bionic's linker_reloc_iterators.cpp). The group flags say which fields
+// are constant for the group and which are deltas per relocation.
+#define RELOC_GROUPED_BY_INFO 1
+#define RELOC_GROUPED_BY_OFFSET_DELTA 2
+#define RELOC_GROUPED_BY_ADDEND 4
+#define RELOC_GROUP_HAS_ADDEND 8
+
+static bool read_sleb128(const unsigned char **pp, const unsigned char *end, int64_t *out)
+{
+    const unsigned char *p = *pp;
+    int64_t result = 0;
+    unsigned shift = 0;
+    unsigned char byte;
+    do {
+        if (p >= end) return false;
+        byte = *p++;
+        result |= (int64_t)(byte & 0x7f) << shift;
+        shift += 7;
+    } while (byte & 0x80);
+    if (shift < 64 && (byte & 0x40)) result |= -((int64_t)1 << shift);
+    *pp = p;
+    *out = result;
+    return true;
+}
+
+static bool apply_android_rela(Module *m, const LoadOptions &o)
+{
+    const unsigned char *p = m->android_rela;
+    const unsigned char *end = p + m->android_rela_size;
+    if (m->android_rela_size < 8 || memcmp(p, "APS2", 4) != 0) {
+        logm(o, m, "DT_ANDROID_RELA: bad magic");
+        return false;
+    }
+    p += 4;
+    int64_t reloc_count = 0;
+    if (!read_sleb128(&p, end, &reloc_count)) {
+        logm(o, m, "DT_ANDROID_RELA: truncated count");
+        return false;
+    }
+
+    uint64_t r_offset = 0, r_info = 0;
+    int64_t r_addend = 0;
+    int64_t applied = 0;
+    bool ok = true;
+    while (p < end) {
+        int64_t group_size = 0, group_flags = 0;
+        if (!read_sleb128(&p, end, &group_size)) {
+            logm(o, m, "DT_ANDROID_RELA: truncated group size");
+            return false;
+        }
+        // A zero-sized group carries no flags field in the stream (the
+        // linker's encoder emits one as padding); reading flags here
+        // desynchronizes everything after it.
+        if (group_size == 0) continue;
+        if (!read_sleb128(&p, end, &group_flags)) {
+            logm(o, m, "DT_ANDROID_RELA: truncated group flags");
+            return false;
+        }
+        if (group_size < 0 || group_flags < 0) {
+            logm(o, m, "DT_ANDROID_RELA: negative group size/flags");
+            return false;
+        }
+
+        if (group_flags & RELOC_GROUPED_BY_OFFSET_DELTA) {
+            int64_t d;
+            if (!read_sleb128(&p, end, &d)) return false;
+            r_offset += (uint64_t)d;
+        }
+        if (group_flags & RELOC_GROUPED_BY_INFO) {
+            int64_t v;
+            if (!read_sleb128(&p, end, &v)) return false;
+            r_info = (uint64_t)v;
+        }
+        if ((group_flags & RELOC_GROUP_HAS_ADDEND) &&
+            (group_flags & RELOC_GROUPED_BY_ADDEND)) {
+            int64_t v;
+            if (!read_sleb128(&p, end, &v)) return false;
+            r_addend += v;
+        }
+
+        for (int64_t i = 0; i < group_size; ++i) {
+            if (!(group_flags & RELOC_GROUPED_BY_OFFSET_DELTA)) {
+                int64_t d;
+                if (!read_sleb128(&p, end, &d)) return false;
+                r_offset += (uint64_t)d;
+            }
+            if (!(group_flags & RELOC_GROUPED_BY_INFO)) {
+                int64_t v;
+                if (!read_sleb128(&p, end, &v)) return false;
+                r_info = (uint64_t)v;
+            }
+            if ((group_flags & RELOC_GROUP_HAS_ADDEND) &&
+                !(group_flags & RELOC_GROUPED_BY_ADDEND)) {
+                int64_t v;
+                if (!read_sleb128(&p, end, &v)) return false;
+                r_addend += v;
+            }
+            if (!apply_one(m, o, r_offset, (uint32_t)(r_info & 0xffffffffu),
+                           (uint32_t)(r_info >> 32), r_addend))
+                ok = false;
+            ++applied;
+        }
+    }
+    logm(o, m, "DT_ANDROID_RELA: %lld relocations decoded (header count %lld)",
+         (long long)applied, (long long)reloc_count);
+    return ok;
 }
 
 // ======================================================================
@@ -688,14 +805,16 @@ Module *load_module(const unsigned char *data, size_t len, const LoadOptions &o)
     if (m->rela) reloc_ok &= apply_rela_table(m, o, m->rela, m->rela_count);
     if (m->jmprel) reloc_ok &= apply_rela_table(m, o, m->jmprel, m->jmprel_count);
     if (m->relr) reloc_ok &= apply_relr(m, o);
-    if (m->android_rela) {
-        logm(o, m, "DT_ANDROID_RELA (packed relocations, %zu bytes) is not supported yet",
-             m->android_rela_size);
-        reloc_ok = false;
-    }
+    if (m->android_rela) reloc_ok &= apply_android_rela(m, o);
     logm(o, m, "relocations: RELA=%zu JMPREL=%zu RELR=%zu android=%zu unsupported=%s",
          m->rela_count, m->jmprel_count, m->relr_count, m->android_rela_size,
          reloc_ok ? "0" : "yes");
+    logm(o, m, "relocations by type: RELATIVE=%u GLOB_DAT=%u JUMP_SLOT=%u 64=%u "
+         "DTPMOD64=%u DTPOFF64=%u IRELATIVE=%u",
+         m->reloc_counts[R_X86_64_RELATIVE], m->reloc_counts[R_X86_64_GLOB_DAT],
+         m->reloc_counts[R_X86_64_JUMP_SLOT], m->reloc_counts[R_X86_64_64],
+         m->reloc_counts[R_X86_64_DTPMOD64], m->reloc_counts[R_X86_64_DTPOFF64],
+         m->reloc_counts[R_X86_64_IRELATIVE]);
     if (!reloc_ok) return NULL;
 
     // ---- registry (dl_iterate_phdr) before initializers
@@ -707,30 +826,46 @@ Module *load_module(const unsigned char *data, size_t len, const LoadOptions &o)
     if (o.run_initializers && !run_initializers(m)) return NULL;
 
     // ---- RELRO (after initializers: they may still write .data.rel.ro)
-    if (o.protect_relro && m->relro_start && m->relro_size) {
-        if (!m->bind_now) {
-            logm(o, m, "PT_GNU_RELRO skipped (module is not BIND_NOW)");
-        } else {
-            long ps = sysconf(_SC_PAGESIZE);
-            uintptr_t start = m->relro_start & ~((uintptr_t)ps - 1);
-            uintptr_t end = align_up(m->relro_start + m->relro_size, (uintptr_t)ps);
-            if (mprotect((void *)start, end - start, PROT_READ) != 0)
-                logm(o, m, "mprotect(RELRO) failed errno=%d (%s)", errno, strerror(errno));
-            else
-                logm(o, m, "PT_GNU_RELRO protected (0x%zx bytes)", end - start);
-        }
-    }
+    if (o.protect_relro) protect_relro_impl(m, &o);
     return m;
 }
 
-bool run_initializers(Module *m)
+bool run_initializers(Module *m, InitObserver observer, void *user)
 {
     if (!m) return false;
-    if (m->init_fn) m->init_fn();
-    for (size_t i = 0; i < m->init_count; ++i)
+    size_t total = m->init_count + (m->init_fn ? 1 : 0);
+    size_t index = 0;
+    if (m->init_fn) {
+        if (observer) observer(m, index, total, (void *)m->init_fn, user);
+        m->init_fn();
+        ++index;
+    }
+    for (size_t i = 0; i < m->init_count; ++i, ++index) {
+        if (observer) observer(m, index, total, (void *)m->init_array[i], user);
         if (m->init_array[i]) m->init_array[i]();
+    }
     return true;
 }
+
+static bool protect_relro_impl(Module *m, const LoadOptions *o)
+{
+    if (!m || !m->relro_start || !m->relro_size) return false;
+    if (!m->bind_now) {
+        if (o) logm(*o, m, "PT_GNU_RELRO skipped (module is not BIND_NOW)");
+        return false;
+    }
+    long ps = sysconf(_SC_PAGESIZE);
+    uintptr_t start = m->relro_start & ~((uintptr_t)ps - 1);
+    uintptr_t end = align_up(m->relro_start + m->relro_size, (uintptr_t)ps);
+    if (mprotect((void *)start, end - start, PROT_READ) != 0) {
+        if (o) logm(*o, m, "mprotect(RELRO) failed errno=%d (%s)", errno, strerror(errno));
+        return false;
+    }
+    if (o) logm(*o, m, "PT_GNU_RELRO protected (0x%zx bytes)", end - start);
+    return true;
+}
+
+bool protect_relro(Module *m) { return protect_relro_impl(m, NULL); }
 
 void unload_module(Module *m)
 {

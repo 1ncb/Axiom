@@ -39,6 +39,7 @@ struct LoadOptions {
     void *user;
     bool run_initializers;  // run DT_INIT and .init_array before returning
     bool protect_relro;     // mprotect PT_GNU_RELRO once initializers are done
+    bool trace_relocations; // log every applied relocation (very verbose)
 
     LoadOptions();
 };
@@ -50,8 +51,16 @@ Module *load_module(const unsigned char *data, size_t len, const LoadOptions &op
 // Look up an exported (defined) symbol by name, GNU hash first, then SysV.
 void *find_symbol(Module *m, const char *name);
 
+// Called before each initializer with its index, the total count and the
+// function pointer (DT_INIT is index 0 when present).
+typedef void (*InitObserver)(Module *m, size_t index, size_t count, void *fn,
+                             void *user);
+
 // Run DT_INIT then .init_array (load_module does this when asked).
-bool run_initializers(Module *m);
+bool run_initializers(Module *m, InitObserver observer = NULL, void *user = NULL);
+
+// mprotect PT_GNU_RELRO read-only (only when the module is BIND_NOW).
+bool protect_relro(Module *m);
 
 void unload_module(Module *m);
 

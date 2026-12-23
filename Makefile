@@ -60,7 +60,7 @@ OUTDIR      := build
 # Spike binaries. Each spike has its own Makefile (spikes/S1/Makefile, derived
 # from samples/piglet). make all builds them too so CI ships every probe pkg
 # in the artifact.
-SPIKES      := S1
+SPIKES      := S1 P1
 
 # ---------------------------------------------------------------------------
 # Sources
@@ -73,7 +73,7 @@ OBJS        := $(patsubst $(SRCDIR)/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
 # Flags copied verbatim from the hello_world sample
 # ---------------------------------------------------------------------------
 CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c $(EXTRAFLAGS) -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
-CXXFLAGS    := $(CFLAGS) -isystem $(TOOLCHAIN)/include/c++/v1
+CXXFLAGS    := $(CFLAGS) -DAXIOM_ORBIS=1 -isystem $(TOOLCHAIN)/include/c++/v1
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
 # ---------------------------------------------------------------------------
@@ -111,6 +111,10 @@ spike-S1:
 	$(MAKE) -C spikes/S1
 	cp spikes/S1/build/*.pkg $(OUTDIR)/
 
+spike-P1:
+	$(MAKE) -C spikes/P1
+	cp spikes/P1/build/*.pkg $(OUTDIR)/
+
 $(OUTDIR)/$(CONTENT_ID).pkg: $(CONTENT_ID).pkg
 	mv $< $@
 
@@ -147,5 +151,6 @@ clean:
 	rm -rf $(OUTDIR) eboot.bin pkg.gp4 $(CONTENT_ID).pkg sce_sys/param.sfo
 	rm -rf sce_sys/icon0.png sce_sys/about sce_module
 	$(MAKE) -C spikes/S1 clean || true
+	$(MAKE) -C spikes/P1 clean || true
 
-.PHONY: all clean app spike-S1
+.PHONY: all clean app spike-S1 spike-P1
