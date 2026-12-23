@@ -131,6 +131,8 @@ Run 2 adds, so the stop can be classified:
 - `exit`/`_exit`/`_Exit`/`abort`/`pthread_exit` logged by their shims;
 - guest `sigaction`/`signal` logged, with a warning when a guarded handler is
   replaced;
+- `JavaVM` `GetEnv`/`AttachCurrentThread` calls logged, so the log shows how far
+  `JNI_OnLoad` got even before its first `FindClass`;
 - `entering JNI_OnLoad fn=... libroblox.so+0x...` and `returned from JNI_OnLoad`;
 - a 1 Hz heartbeat in a separate file: lines keep coming on a hang, stop on an
   exit or crash, and carry the current step plus how many of the 5 guard

@@ -1830,9 +1830,28 @@ jobjectRefType GetObjectRefType(JNIEnv *, jobject) { return JNILocalRefType; }
 // tables
 // ---------------------------------------------------------------------------
 jint DestroyJavaVM(JavaVM *) { return 0; }
-jint AttachCurrentThread(JavaVM *, JNIEnv **penv, void *) { if (penv) *penv = (JNIEnv *)&g_env_obj; return 0; }
+jint AttachCurrentThread(JavaVM *, JNIEnv **penv, void *) {
+    static int calls = 0;
+    ++calls;
+    if (penv) *penv = (JNIEnv *)&g_env_obj;
+    if (calls <= 100)
+        slog("JNI: vm->AttachCurrentThread -> env=%p call#%d", (void *)(penv ? *penv : nullptr), calls);
+    else if (calls == 101)
+        slog("JNI: vm->AttachCurrentThread further calls not logged");
+    return 0;
+}
 jint DetachCurrentThread(JavaVM *) { return 0; }
-jint GetEnv(JavaVM *, void **penv, jint) { if (penv) *penv = (void *)&g_env_obj; return 0; }
+jint GetEnv(JavaVM *, void **penv, jint version) {
+    static int calls = 0;
+    ++calls;
+    if (penv) *penv = (void *)&g_env_obj;
+    if (calls <= 100)
+        slog("JNI: vm->GetEnv(version=0x%x) -> env=%p call#%d", (unsigned)version,
+             penv ? *penv : nullptr, calls);
+    else if (calls == 101)
+        slog("JNI: vm->GetEnv further calls not logged");
+    return 0;
+}
 jint AttachCurrentThreadAsDaemon(JavaVM *vm, JNIEnv **penv, void *args) { return AttachCurrentThread(vm, penv, args); }
 
 void init_tables()
