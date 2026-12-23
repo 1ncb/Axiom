@@ -24,8 +24,8 @@ struct LoadOptions {
 
     // Resolve an undefined guest symbol. Return the address, or nullptr if the
     // symbol is genuinely unavailable (a weak relocation then binds to 0; a
-    // strong one fails the load).
-    void *(*resolve_symbol)(const char *name, void *user);
+    // strong one fails the load). `weak` is true for STB_WEAK references.
+    void *(*resolve_symbol)(const char *name, bool weak, void *user);
 
     // Resolve a DT_NEEDED soname to a built-in shim module. Return true when it
     // is provided. When null, NEEDED entries are logged and treated as

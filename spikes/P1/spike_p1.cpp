@@ -658,7 +658,7 @@ static void record_unresolved(const char *name)
     axiom_log("P1 unresolved symbol: %s -> trap stub", name);
 }
 
-static void *p1_resolve_symbol(const char *name, void *user)
+static void *p1_resolve_symbol(const char *name, bool weak, void *user)
 {
     (void)user;
     for (size_t i = 0; i < g_loaded_count; ++i) {
@@ -668,7 +668,9 @@ static void *p1_resolve_symbol(const char *name, void *user)
     for (size_t i = 0; i < sizeof(g_shims) / sizeof(g_shims[0]); ++i)
         if (strcmp(g_shims[i].name, name) == 0) return g_shims[i].addr;
     record_unresolved(name);
-    return (void *)&p1_trap_stub;
+    // Unresolved weak references must be 0 (e.g. __start_ls_rbx_dyninit1,
+    // a section that does not exist in this build); strong ones get the trap.
+    return weak ? NULL : (void *)&p1_trap_stub;
 }
 
 // ======================================================================
@@ -785,10 +787,15 @@ static axiom::Module *load_one(const char *path, const char *soname)
 // ======================================================================
 // Initializer observer
 // ======================================================================
+static size_t g_init_total = 0;
+static size_t g_init_nonnull = 0;
+
 static void init_observer(axiom::Module *m, size_t index, size_t count, void *fn,
                           void *user)
 {
     (void)user;
+    ++g_init_total;
+    if (fn) ++g_init_nonnull;
     char step[192];
     snprintf(step, sizeof(step), "init %s %zu/%zu fn=%p", axiom::module_name(m),
              index + 1, count, fn);
@@ -864,6 +871,12 @@ int main(void)
         axiom_log("P1 %s: RELRO %s", g_loaded_names[i],
                   relro ? "protected" : "not protected");
     }
+
+    axiom_log("P1 initializers: entries=%zu non-null=%zu", g_init_total,
+              g_init_nonnull);
+    if (g_init_nonnull == 0)
+        axiom_log("P1 NOTE: .init_array entries are all NULL - Roblox's real init "
+                  "runs from its ls_rbx_dyninit* sections at runtime (not reached yet)");
 
     axiom_log_step("3 done");
     char kv[320];

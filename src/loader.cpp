@@ -395,12 +395,13 @@ static bool apply_one(Module *m, const LoadOptions &o, uint64_t offset, uint32_t
         if (s->st_shndx != SHN_UNDEF) {
             val = m->bias + s->st_value;
         } else {
-            void *r = o.resolve_symbol ? o.resolve_symbol(name, o.user) : NULL;
-            if (!r && ELF64_ST_BIND(s->st_info) != STB_WEAK) {
+            bool weak = ELF64_ST_BIND(s->st_info) == STB_WEAK;
+            void *r = o.resolve_symbol ? o.resolve_symbol(name, weak, o.user) : NULL;
+            if (!r && !weak) {
                 logm(o, m, "unresolved strong symbol %s", name);
                 return false;
             }
-            val = (uintptr_t)r;
+            val = (uintptr_t)r;  // unresolved weak binds to 0, as ELF requires
         }
         *where = val + (uintptr_t)addend;
         return true;

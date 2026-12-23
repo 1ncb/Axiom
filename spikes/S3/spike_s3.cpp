@@ -684,7 +684,7 @@ extern "C" uintptr_t s3_trap_stub(void)
     return 0;
 }
 
-static void *resolve_guest_symbol(const char *name)
+static void *resolve_guest_symbol(const char *name, bool weak)
 {
     for (size_t i = 0; i < sizeof(g_shims) / sizeof(g_shims[0]); ++i) {
         if (strcmp(g_shims[i].name, name) == 0) {
@@ -692,8 +692,9 @@ static void *resolve_guest_symbol(const char *name)
         }
     }
     ++g_unresolved;
-    axiom_log("S3 unresolved guest symbol: %s -> trap stub", name);
-    return (void *)&s3_trap_stub;
+    axiom_log("S3 unresolved guest symbol: %s -> %s", name,
+              weak ? "0 (weak)" : "trap stub");
+    return weak ? NULL : (void *)&s3_trap_stub;
 }
 
 // ======================================================================
@@ -716,10 +717,10 @@ static bool loader_resolve_needed(const char *soname, void *user)
     return true;
 }
 
-static void *loader_resolve_symbol(const char *name, void *user)
+static void *loader_resolve_symbol(const char *name, bool weak, void *user)
 {
     (void)user;
-    return resolve_guest_symbol(name);
+    return resolve_guest_symbol(name, weak);
 }
 
 static bool load_guest(const unsigned char *data, size_t len)
