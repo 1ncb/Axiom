@@ -106,12 +106,15 @@ static bool guest_to_host_addr(const void *g, socklen_t glen,
         if (outlen) *outlen = hl;
         return true;
     }
-    // Unknown family: copy what fits and fix the length/family bytes.
+    // Unknown family: copy what fits and, on the FreeBSD-shaped host, fix
+    // the leading length/family bytes.
     size_t n = glen < sizeof(*out) ? glen : sizeof(*out);
     memcpy(out, g, n);
+#ifdef AXIOM_ORBIS
     unsigned char *b = (unsigned char *)out;
     b[1] = b[0];
     b[0] = (unsigned char)n;
+#endif
     if (outlen) *outlen = (socklen_t)n;
     return true;
 }
@@ -146,14 +149,16 @@ static void host_to_guest_addr(const struct sockaddr *h, socklen_t hlen,
         *glen = sizeof(GuestIn6);
         return;
     }
-    if (h->sa_family == AF_UNIX) {
+    if (h->sa_family == AF_UNIX && cap >= 2) {
         const struct sockaddr_un *hu = (const struct sockaddr_un *)h;
         GuestUn *gu = (GuestUn *)g;
         gu->family = AX_AF_UNIX;
         size_t n = hlen > offsetof(struct sockaddr_un, sun_path)
                        ? hlen - offsetof(struct sockaddr_un, sun_path)
                        : 0;
-        if (n > sizeof(gu->path)) n = sizeof(gu->path);
+        size_t maxn = cap - 2;
+        if (maxn > sizeof(gu->path)) maxn = sizeof(gu->path);
+        if (n > maxn) n = maxn;
         memcpy(gu->path, hu->sun_path, n);
         *glen = (socklen_t)(2 + n);
         return;
