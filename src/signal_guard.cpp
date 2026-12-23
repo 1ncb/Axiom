@@ -192,7 +192,8 @@ void handler(int sig, siginfo_t *info, void *uctx)
             write_all(tmp, (size_t)(p - tmp));
             write_str(")\n");
             emit("SIGNAL: rsp=", nullptr, nullptr, rsp, " rbp=", rbp);
-            emit("SIGNAL: rax=", nullptr, nullptr, rax, " rdi=", rdi, " rsi=", rsi);
+            emit("SIGNAL: rax=", nullptr, nullptr, rax, " rdi=", rdi);
+            emit("SIGNAL: rsi=", nullptr, nullptr, rsi);
         }
     }
 
@@ -234,7 +235,12 @@ bool signal_guard_install(const char *log_path, const char *tag)
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
+#if defined(AXIOM_ORBIS)
+    // OpenOrbis's musl-derived <signal.h> names the union member __sa_sigaction.
+    sa.__sa_sigaction = handler;
+#else
     sa.sa_sigaction = handler;
+#endif
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigemptyset(&sa.sa_mask);
 
