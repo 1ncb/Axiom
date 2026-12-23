@@ -88,22 +88,38 @@ guessed.
 
 ## 4. `ls_rbx_dyninit*` and `.init_array`
 
-Verified on the user's own 2.750.2046 `libroblox.so` (PC, 2026-12-23; sha256
+Verified on the user's own 2.750.2046 `libroblox.so` (2026-12-23; sha256
 `606787840e852fcaf8d5707cb1c882246d66036a776ed616841c75f75233343d`):
 
-- `DT_INIT_ARRAY` = `0x7367940`, `DT_INIT_ARRAYSZ` = 19024 (2378 entries), and
-  the whole section is **zero in the file** (`readelf -x .init_array`).
-- Decoding `DT_ANDROID_RELA` (593998 relocations, header count matches) gives
-  **0** relocations whose offset lies in `[0x7367940, 0x736c390)`: nothing fills
-  the array at load time. `DT_RELR`/`DT_RELA` are absent.
-- `ls_rbx_dyninit2/3/5/6` are also all zero in the file.
+- `DT_INIT_ARRAY` = `0x7367940`, `DT_INIT_ARRAYSZ` = 19024 (2378 entries). The
+  section is **zero in the file** (`readelf -x .init_array`), as are the three
+  `.fini_array` entries and `ls_rbx_dyninit2/3/5/6`.
+- `DT_INIT` and `DT_PREINIT_ARRAY` are **absent**. A 5-byte `.init` section
+  exists (`call 0x2861810`) but nothing in the dynamic table invokes it.
+- `DT_ANDROID_RELA` (`.rela.dyn`, SHT_ANDROID_RELA, APS2, 593998 relocations)
+  **does** fill them at load time: `readelf -r` shows **2378**
+  `R_X86_64_RELATIVE` entries targeting `[0x7367940, 0x736c390)`, 3 targeting
+  `.fini_array`, and 869 targeting the dyninit sections. This is the same as on
+  Android: the linker applies the packed relocations; the array is not empty at
+  runtime.
+- A full disassembly scan found **no** RIP-relative operand pointing into
+  `.init_array`, `.fini_array` or the dyninit sections - they are consumed by
+  the dynamic linker through relocations, not read by engine code.
+- Other libraries in the APK: only `libbacktrace-native.so` has a nonempty
+  `.init_array` (2 entries); the rest have none.
 
-So P4 run 1's 2378 `fn=0` lines were 2378 **null skips**, not attempts: no
-constructor ran, and none could. Roblox's real initialization is driven from
-its runtime (the Java-driven calls above), not from `.init_array`. The loader
-now reports only entries that actually run (as module + offset) and logs
-`entries/called/skipped`; `tests/loader_host_test.cpp` is the regression test.
-The dyninit sections stay an open question until the engine reads or fills them.
+**Correction (2026-12-23, after P4 run 2).** The earlier note here said that no
+relocation covered `.init_array`. That was wrong: the analysis and
+`src/loader.cpp` shared the same APS2 decoding bug. bionic applies a group's
+offset/addend delta for **every** relocation in the group; the decoder added it
+once per group, so every element after the first wrote to the same address.
+With per-element deltas a standalone decoder reproduces `readelf` exactly for
+all 593998 relocations (offset and addend), and all 2378 constructor slots are
+non-null. P4 run 2 therefore logged `entries=2378 called=0 skipped=2378` not
+because the library has no constructors but because the loader mis-applied
+their relocations. `src/loader.cpp` is fixed and
+`tests/loader_host_test.cpp` (test C) fails on the old decoder and passes on
+the fixed one.
 
 ## 5. Files on the console
 
@@ -137,4 +153,22 @@ Run 2 adds, so the stop can be classified:
 - a 1 Hz heartbeat in a separate file: lines keep coming on a hang, stop on an
   exit or crash, and carry the current step plus how many of the 5 guard
   handlers are still ours.
+
+### Run 2 (console, 2026-12-23) - classification
+
+- Guard installed for all five signals (`handler_ours=yes`); the alternate
+  stack failed (`sigaltstack` rc != 0).
+- Constructors: `entries=2378 called=0 skipped=2378` (the APS2 bug above).
+- Last line: `STEP: entering JNI_OnLoad fn=0x2097fa853 libroblox.so+0x204e853`.
+- No `SIGNAL:` block, no `exit`/`abort`/`pthread_exit` shim line, no guest
+  `sigaction`/`signal` line, no `JNI:` line, and the heartbeat file is
+  **0 bytes**. So the stop is unclassified: an exit through a path that
+  bypassed the shims, a kill, or a hang all fit; the heartbeat did not
+  distinguish them.
+- Static follow-up in `JNI_OnLoad` (`0x204e853`): its first call
+  (`0x204f23a`) installs Roblox's **own** `JNIInvokeInterface` over the JavaVM
+  object (`vm->functions` is rewritten), so the run-2 `GetEnv`/`Attach` logging
+  cannot fire after that point. The first logged JNI action would be
+  `FindClass(com/roblox/universalapp/logging/LoggingProtocol)` at
+  `0x204e8a8`; no such line exists, so the stop is before it.
 
