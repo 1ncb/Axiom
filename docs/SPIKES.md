@@ -155,14 +155,32 @@ From the pivot brief — each with a status and how it gets resolved:
   it), and (b) make `__cxa_thread_atexit_impl` registrations run at thread exit and at
   main exit. **Phase 1 was not started.** A repeat console run (S3b) decides the gate.
 
-## S3b — TLS/C++ probe re-run (fixes for S3's two failures) (pkg built 2026-12-23; console run PENDING)
+## S3b — TLS/C++ probe re-run (fixes for S3's two failures) — **PASSED on console 2026-12-23**
 
 - Question: Same as S3, after fixing the two run-1 failures: is a real per-thread canary present at `%fs:0x28`, and do `thread_local` destructors run at thread exit and at main exit?
 - Diagnosis (2026-12-23, from the run-1 artifact, no console): run 1's guest had **no `.init_array`** and `axiom_s3_tls_dtors` was compiled to `return 0`. The `CtorProbe` store was constant-folded, and `tls_probe` (the only object with a destructor) was never odr-used, so no destructor was ever registered — the destructor check could not pass. The API-21 guest also imported no `__cxa_thread_atexit_impl`; its runtime fallback registers TLS destructors at process exit, not thread exit.
 - Method (fixes): (a) the host installs a nonzero per-thread canary at `%fs:0x28` around the guest run (restored before the enclosing frame returns) and runs each worker's TLS destructors before restoring it; worker canaries now gate the verdict; (b) the guest odr-uses `tls_probe` and the constructor value is `volatile`, so `-O3` cannot drop the `.init_array` entry or the destructor registration; (c) the guest targets **android-23** (first bionic with `__cxa_thread_atexit_impl`) instead of android-21; (d) host shims added for the new imports `__register_atfork` (`pthread_atfork`) and `syscall` (`SYS_gettid`=186 via `pthread_self`).
 - Built (2026-12-23): CI run **51354429746** on `ed25477`, all three jobs success; artifact `Axiom-S3` (pkg `IV0000-AXIS00003_00-TLSANDCPP0000000.pkg`, sha256 `1c75971e25eec4ed8f39f1ac2666d946faa55dc85f8e74c549de6e25c8460585`, 6,619,136 bytes). Verified from the artifact: the guest's 45 undefined names are all covered by host shims; `__cxa_thread_atexit_impl` is now a weak import and the loader resolves it to the host shim (the guest's own `__cxa_thread_atexit` calls it when resolved); guest `PT_TLS` memsz=13 and `.init_array` has 1 entry (both checks are non-vacuous now).
-- Result: pending (console run)
-- Decision: pending — this run decides the S3 gate. S3's run-1 FAIL and no-go stand until it passes.
+- Result (2026-12-23, console run 2): **PASS.** Raw log banked at
+  `docs/logs/S3-run2-20261223.log` (36 lines, `dropped=0`, `file=ok udp=off`). Guest
+  blob 253,128 bytes mapped at `0x200368000` (size `0x4c000`, span `0x45f30`); dynsym
+  351; `PT_TLS` filesz=0 memsz=13 align=4; `PT_GNU_EH_FRAME` present; 1,688 relocations
+  (RELATIVE 1,210, GLOB_DAT 23, JUMP_SLOT 80, 64 374, DTPMOD64 1, unsupported 0);
+  `.init_array` **1 entry**; ctor `0x53433354`.
+  - Canary: main `host=guest1=guest2=0xc36c8f75bdb8d200` (**STABLE**); workers
+    `a=0xa7492dc0801a9a00 b=0xc2f54ad2a156c100` (**STABLE**, distinct per thread).
+  - TLS: main `bump(3)=3004` `bump(1)=4006`; workers `a=5006 b=2003 main=4006`
+    (INDEPENDENT). `thread_local` destructors `after phase1=2 after phase2=3 after
+    main=4` (**OK**, expected 2/3/4).
+  - Mutex 10000/10000, condvar ping-pong 200/200, exceptions 14/14 on main and worker;
+    `unresolved=0 trap_calls=0`.
+  - Verdict: `PASS`; `ctor=ok canary=ok worker_canary=ok main_tls=ok worker_tls=ok
+    mutex=ok cond=ok exc_main=ok exc_worker=ok tls_dtors=ok unresolved=0 trap_calls=0`.
+- Decision: **GO for Phase 1.** The S3 gate is lifted: a guest canary at `%fs:0x28`
+  is nonzero and stable per Orbis thread when the loader installs it, and
+  `thread_local` destructors run at thread exit and main exit through
+  `__cxa_thread_atexit_impl` + the pthread-key shim. Phase 1 (the full ELF loader)
+  starts from this PASS.
 
 ## S4 — PC-side inventory, no console — **COMPLETE (2026-12-23)**
 

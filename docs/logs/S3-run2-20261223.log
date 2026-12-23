@@ -1,0 +1,36 @@
+axiom_log: file=ok udp=off target=n/a screen=off cap=300 lines
+S3 guest blob: 253128 bytes
+STEP: 1 elf header
+STEP: 2 map guest image
+S3 guest: map=0x200368000 size=0x4c000 bias=0x200368000 min_vaddr=0x0 span=0x45f30
+STEP: 3 dynamic section
+S3 dynsym=351 entries strtab ok
+S3 PT_TLS: filesz=0 memsz=13 align=4; PT_GNU_EH_FRAME=yes
+STEP: 4 relocations
+S3 relocations: total=1688 RELATIVE=1210 GLOB_DAT=23 JUMP_SLOT=80 64=374 DTPMOD64=1 DTPOFF64=0 TPOFF64=0 TLSDESC=0 unsupported=0
+STEP: 5 constructors
+S3 .init_array ran 1 entries
+STEP: 6 resolve exports
+S3 guest ABI version 1
+STEP: 7 static constructor
+S3 ctor value=0x53433354 (EXPECTED)
+STEP: 8 stack canary
+S3 main canary: host=0xc36c8f75bdb8d200 guest1=0xc36c8f75bdb8d200 guest2=0xc36c8f75bdb8d200 (STABLE)
+STEP: 9 thread_local main
+S3 main TLS bump(3)=3004 bump(1)=4006 (EXPECTED 3 then 4)
+STEP: 10 worker threads
+S3 pthread_create: a=0 b=0
+S3 worker TLS: a=5006 b=2003 main=4006 (INDEPENDENT)
+S3 worker canary: a=0xa7492dc0801a9a00 b=0xc2f54ad2a156c100 (STABLE)
+S3 mutex: counter=10000 expected=10000 rc a=0 b=0 (OK)
+S3 condvar ping-pong: done=200 expected=200 rc a=0 b=0 (OK)
+STEP: 11 C++ exceptions
+S3 exception main: throw/catch(7)=14 expected=14 (OK)
+S3 pthread_create (exception worker): 0
+S3 exception worker thread: throw/catch(7)=14 expected=14 (OK)
+S3 thread_local destructors: after phase1=2 after phase2=3 after main=4 expected 2/3/4 (OK)
+=== AXIOM RESULT: S3 ===
+PASS
+ctor=ok canary=ok worker_canary=ok main_tls=ok worker_tls=ok mutex=ok cond=ok exc_main=ok exc_worker=ok tls_dtors=ok unresolved=0 trap_calls=0
+=== END ===
+axiom_log: done. lines=35 dropped=0 file=ok udp=off sent=0 err=0
