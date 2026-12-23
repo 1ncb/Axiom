@@ -25,6 +25,14 @@
 
 #include "loader.h"
 
+// Older glibc <elf.h> does not name the Android packed-relocation tags.
+#ifndef DT_ANDROID_RELA
+#define DT_ANDROID_RELA 0x60000011
+#endif
+#ifndef DT_ANDROID_RELASZ
+#define DT_ANDROID_RELASZ 0x60000012
+#endif
+
 namespace {
 
 struct Recorder {
