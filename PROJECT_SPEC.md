@@ -8,7 +8,7 @@ You are the lead engineer on Axiom. Read this whole document before writing any 
 3. Do not redo finished work. Do not skip a gating spike.
 
 ## 1. Objective
-Axiom is an experimental homebrew runtime for a jailbroken PS4 (GoldHEN, Orbis OS) built with the OpenOrbis PS4 Toolchain. It loads a user-supplied Roblox Android x86_64 build (`libroblox.so` plus companion libraries) using a ported Android linker, Bionic compatibility shims, a fake JavaVM, and Sony's Piglet OpenGL ES module.
+Axiom is an experimental homebrew runtime for a jailbroken PS4 (GoldHEN, Orbis OS) built with the OpenOrbis PS4 Toolchain. It loads a user-supplied Roblox Android x86_64 build (`libroblox.so` plus companion libraries) using a ported Android linker, Bionic compatibility shims, a fake JavaVM, and a Vulkan renderer built on Mesa RADV ported to the PS4 (the orbis-ports stack; see `docs/GRAPHICS.md` — the graphics authority). Piglet/GLES was the original graphics plan and is SUPERSEDED (spike S1; docs/SPIKES.md).
 
 - It is NOT a port of the official PS4 Roblox package.
 - It does NOT boot Linux.
@@ -38,7 +38,9 @@ You have the GitHub plugin connected to the user's account. All work is committe
 - **minecraft-linux** (MIT): `mcpelauncher-linker` (Android linker ported to Linux), `libjnivm`, `fake-jni`. Primary candidates to PORT for the loader and JNI layers.
 - **AOSP bionic** (Apache-2.0) for libc behavior and header layouts.
 - **AGDK GameActivity** (Apache-2.0) defines the activity, surface and input contract Roblox uses.
-- **OpenOrbis PS4 Toolchain**, **SDL-PS4** (OpenOrbis/SDL-PS4, port by znullptr; its GLES2 renderer is backed by Piglet), and **orbisdev/liborbis** (GLES 2.0 plus Piglet samples).
+- **OpenOrbis PS4 Toolchain**, **SDL-PS4** (OpenOrbis/SDL-PS4, port by znullptr; its GLES2 renderer is backed by Piglet — superseded path, kept as reference only), and **orbisdev/liborbis** (GLES 2.0 plus Piglet samples — superseded path).
+- **orbis-ports stack (CHOSEN graphics path)**: `orbis-ports/mesa-ps4` (Mesa fork, branch `orbis`: RADV on `CHIP_LIVERPOOL`, no-DRM winsys, `wsi_orbis.c` video-out swapchain), `orbis-ports/orbis-compat` (platform overlay on top of the SAME OpenOrbis v0.5.4 SDK: corrected pthread types, stat/mmap interposers, working futex, clock fix, thread-stack floor), `orbis-ports/orbis-porting-kit` (CMake toolchain file, the **vkloader** Vulkan C ABI shim, make-pkg/deploy scripts, `examples/triangle`), and `orbis-ports/ps4-mesa-docs` (the written record of the RADV port: CTS results, research, measurements). MIT (one GPL-3.0-only linker script, fine for Axiom). Pins and full evaluation: `docs/GRAPHICS.md`.
+- **iHaiDeeZ/ps4-kit** (runner-up, not used): integrated kit with PacBrew OpenOrbis + clang 21, Mesa 26.0.8 + RADV as 35 patches, vkd3d, packaging. Documented fallback if the orbis-ports overlay fails on 13.52 in a diagnosable way.
 - **Moonlight-ps4** (JaimeJimenezG/Moonlight-ps4): a recent third-party homebrew that builds against OpenOrbis v0.5.4 with scripts for dependencies and `.pkg` packaging, validated on FW 9.00 with GoldHEN. Use it as a reference for packaging and CI patterns, not as authority.
 - **Sober**: conceptual reference only (closed source).
 
@@ -48,7 +50,7 @@ Key difference: Sober and Cordial run on Linux, where Android's syscalls, errno 
 - Roblox for Android ships as split APKs. `base.apk` has no native code. `split_config.x86_64.apk` has `lib/x86_64/` with about 11 objects, including `libroblox.so` (about 116 MB, stripped, NDK r28c).
 - The x86_64 build runs natively on an x86-64 host. No binary translation.
 - 13 Android libraries appear in DT_NEEDED, with 644 unique undefined symbols (490 from libc/libm/libdl). Regenerate for the user's exact APK version (S4).
-- Vulkan is loaded with `dlopen`, not linked. GLES2 + EGL is the mandatory graphics path (17 `egl*` and 74 `gl*` imports). Audio is OpenSL ES, not AAudio.
+- Vulkan is loaded with `dlopen`, not linked. The official help page (verified 2026-12-22) requires **Android OS 8.0+ and OpenGL ES 3.0 at minimum** — GLES2 is NOT a mandatory path for current builds; the client has shipped a **Vulkan renderer since 2018** (Kapoulkine, "Optimizing Roblox with Vulkan", 2020). Which backend a given device gets is UNVERIFIED (see section 7). Graphics plan: provide a `libvulkan.so` shim that forwards to RADV (Phase 3). Audio is OpenSL ES, not AAudio.
 - JNI registration is static (693 `Java_*` exports, 518 in `libroblox.so`). There is no `RegisterNatives` table to recover. FastFlags are delivered through the JNI interface `com.roblox.client.flags.FlagJniInterface`, not a config file.
 - The game surface is AGDK `GameActivity`. Entry: `long initializeNativeCode(String internalDataPath, String obbPath, String externalDataPath, AssetManager assetMgr, byte[] savedState, Configuration config)`, returning a handle passed to every later call. Surface callbacks: `onSurfaceCreatedNative(handle, Surface)`, `onSurfaceChangedNative(handle, Surface, format, width, height)`, `onSurfaceRedrawNeededNative`, `onSurfaceDestroyedNative`. Input: `onKeyDownNative`, `onKeyUpNative`, `onTouchEventNative` (17 parameters), `setInputConnectionNative`.
 - `JNI_OnLoad` cannot run in isolation. Pre-existing Roblox threads call back through the JNI invocation interface and need globals the Java startup sequence normally sets. Reproduce that sequence (Phase 4).
@@ -68,7 +70,7 @@ Key difference: Sober and Cordial run on Linux, where Android's syscalls, errno 
 - Layout: `bin/{windows,linux,macos}`, `include/` (PS4-specific headers plus EGL/GLES and freetype headers), `lib/`, `samples/` (including `hello_world` and an SDL2 sample), `scripts/`, `extra/` (including `setup-project.sh`, which creates a project from `hello_world` on Linux and macOS).
 - Samples link against a statically compiled **musl** fork. C++ samples link a statically compiled **libc++** from an OpenOrbis llvm-project fork. C++ exception support is credited in the README.
 - Tools: `create-fself` (eboot.bin and PRX), `create-gp4`, `orbis-lib-gen` (stubs), `readoelf`, and maxton's LibOrbisPkg (param.sfo and the final .pkg). The README notes Windows needs the .NET runtime for LibOrbisPkg. **Linux requirements for the pkg step are unverified.**
-- The roadmap lists "finalize GPU rendering support" for v0.7, so the GPU/Piglet path is not finalized in the toolchain. Expect rough edges.
+- The roadmap lists "finalize GPU rendering support" for v0.7, so the GPU path was never finalized in the toolchain; Axiom's graphics no longer depend on the toolchain's GPU story (RADV is supplied by the orbis-ports stack).
 - The repo has a `Dockerfile`, `DOCKER.md`, and a "Build and Push to Docker Hub" workflow that ran on the v0.5.4 release.
 
 ### NOT confirmed (do not assume; resolve with the discovery step in Phase 0)
@@ -80,16 +82,18 @@ Key difference: Sober and Cordial run on Linux, where Android's syscalls, errno 
 ## 6. Constraints
 - Host: PS4, AMD Jaguar x86_64 (SysV AMD64 ABI, same as the guest), Orbis OS based on FreeBSD 9, jailbroken with GoldHEN. Plan for roughly 5 GB of usable app memory.
 - Memory: SDK mapping granularity is 16 KB (`0x4000`). Align every host mapping and size to `0x4000`. Adjacent `PT_LOAD` segments can share a 16 KB page, making per-segment RX/RW impossible. Map the guest image RWX as one block unless proven safe otherwise.
-- Never bundle Sony modules (`libScePigletv2VSH.sprx`, `libSceShaccVSH.sprx`). Load them at runtime from the console. Do not list them in `pkg.gp4`. The expected location is `/system/common/lib/`; S1 must enumerate the directory and report the real paths.
+- Never bundle Sony modules. The Piglet-era constraint is moot (Piglet is not loaded anymore) but the rule stands: no Sony binary of any kind enters the repo or the pkg beyond the toolchain's standard `sce_module` prx files.
+- Graphics stack binaries: RADV is consumed as the pinned orbis-mesa bundle (headers + static archives + manifest) or rebuilt from mesa-ps4 source; never redistribute Roblox or Sony binaries in the same package.
 - Never commit the APK, any `.so` from it, or any Roblox asset. The user extracts libraries on a PC and uploads them by FTP to `/data/axiom/lib/` and `/data/axiom/assets/`.
 - Host code uses only OpenOrbis SDK and musl headers. No Linux-only headers (`<sys/epoll.h>`, `<linux/futex.h>`, `<sys/prctl.h>`). Guest-ABI structures with Linux or Bionic layouts live in generated headers.
 - Account and legal: an unofficial client may violate Roblox's terms and could risk the user's account. Session cookies are credentials: memory only, never logged. State this in the README.
 
 ## 7. Unverified assumptions (hypotheses; each has a spike)
-- Piglet is ES 2.0-class (SDL-PS4 and liborbis use it that way). Whether Roblox's GL backend runs on ES2 or calls ES3-only functions is unknown (S1, S4).
-- Whether Piglet on PS4 accepts GLSL or needs another shader path via `libSceShaccVSH`, and why liborbis patches Piglet after loading it (S1).
-- Jaguar (SSE4.2, AVX1, BMI1, F16C, MOVBE, POPCNT, LZCNT; no AVX2, BMI2, FMA3) can run the Roblox binary without instruction emulation (S4).
-- How guest thread-local storage and the stack-protector canary (x86_64 reads `%fs:0x28`) behave on Orbis threads (S3).
+- The orbis-ports RADV stack runs on FW 13.52: UNPROVEN. No candidate documents a firmware version; the console evidence (CTS runs, OpenGothic 45-60 fps, `examples/triangle`) comes from a GoldHEN console of unstated FW. Only spike **S1v** on the user's console answers this; nothing may claim 13.52 support before it passes (S1v, docs/GRAPHICS.md section 4).
+- Which checks make Roblox's Android client choose Vulkan over GLES (reported Android version, GPU/driver detection, extension checks, server-side flags): UNVERIFIED — `tools/inventory.sh` (S4) greps the user's APK for Vulkan-related strings and entry-point names; no assumption may be encoded before that data.
+- Roblox's Vulkan feature requirements on a Liverpool-class GPU (GCN 1.1, GFX7): RADV advertises Vulkan 1.3-class on Liverpool per the orbis-ports CTS record, but Roblox's actual feature usage is unknown until the engine runs.
+- Jaguar (SSE4.2, AVX1, BMI1, F16C, MOVBE, POPCNT, LZCNT; no AVX2, BMI2, FMA3) can run the Roblox binary without instruction emulation (S4, `tools/inventory.sh`).
+- How guest thread-local storage and the stack-protector canary (x86_64 reads `%fs:0x28`) behave on Orbis threads (S3). Note (measured by orbis-ports, to respect in our threads): Orbis default thread stack is 64 KiB and RADV pipeline compiles want ~72 KB.
 - Whether the MIT Android linker and JNI libraries build under OpenOrbis's musl and libc++ (S5).
 - Bionic `pthread_cond_t` size (sources disagree: 32 or 48). `pthread_mutex_t` is believed to be 40. Always generate sizes from NDK headers.
 - Any Roblox FastFlag name. Prefer the JNI flag interface.
@@ -107,6 +111,7 @@ axiom/
 ├── pkg.gp4
 ├── sce_sys/                 (from the hello_world sample)
 ├── docs/
+│   ├── GRAPHICS.md            (graphics authority: Vulkan pivot, candidate research, pins)
 │   ├── SPIKES.md
 │   └── handoff/             (archived handoffs, one per stage)
 ├── tools/
@@ -117,7 +122,7 @@ axiom/
 │   ├── main.cpp
 │   ├── loader/              (ported linker, TLS, relocations)
 │   ├── shims/               (bionic, pthread, futex, stdio, abi_tables)
-│   ├── gfx/                 (piglet, egl, anativewindow)
+│   ├── gfx/                 (vulkan shim: libvulkan.so forward, android surface translation, anativewindow)
 │   ├── android/             (jni vm, classes, asset manager, input)
 │   ├── audio/               (OpenSL ES to sceAudioOut)
 │   ├── net/
@@ -238,15 +243,16 @@ jobs:
 If you have web access, verify the `gh` and action versions and the asset list yourself and correct this file. If not, keep it as is, run it, and read the failure message, which prints the real asset names.
 
 ### Phase S: Feasibility spikes (write test programs; the user runs them and reports)
-- **S0, console profile**: gather the PS4 firmware version, GoldHEN version, and how the user runs homebrew (installing a `.pkg`, or an ELF-loader payload). Record in `HANDOFF.md`.
-- **S1, Piglet probe (gating)**: list `/system/common/lib/` (and any other plausible location), load the Piglet and Shacc modules (follow liborbis and SDL-PS4), create a context, print `GL_VERSION`, `GL_SHADING_LANGUAGE_VERSION`, `GL_EXTENSIONS`, `GL_MAX_TEXTURE_SIZE`; compile one GLSL ES 1.00 and one 3.00 shader and report each result; clear to four different channel values (for example 0x33, 0x66, 0x99, 0xFF) and `glReadPixels` them back to prove rasterization.
+- **S0, console profile**: gather the PS4 firmware version, GoldHEN version, and how the user runs homebrew (installing a `.pkg`, or an ELF-loader payload). Record in `HANDOFF.md`. — ANSWERED 2026-12-21.
+- **S1, Piglet probe — SUPERSEDED (was gating)**: results kept (module enumeration, the CE-32957-6 TITLE_ID lesson, attempt-4 first execution: modules load, `eglGetDisplay` → `EGL_NO_DISPLAY` on 13.52). Piglet is dropped; see `docs/GRAPHICS.md`.
+- **S1v, Vulkan probe (gating, replaces S1)**: the smallest program that, on FW 13.52: (1) creates a Vulkan instance and device; (2) logs API version, driver, all instance and device extensions, features, limits, presentation formats and memory heaps; (3) clears the screen to four known colors (0x33/0x66/0x99/0xFF gray) and reads the pixels back (offscreen image → host buffer, byte-verified); (4) draws one triangle with a SPIR-V shader; (5) exits cleanly. Reuses `src/axiom_log.h`. TITLE_ID `AXIS00002` (`[A-Z]{4}[0-9]{5}` — CE-32957-6 lesson). Built in CI (`s1v-vulkan` job, artifact `Axiom-S1v`). GO rule: all five steps pass on the console; any failure reports the exact `VkResult` and stops — no fallbacks. Built on the pinned orbis-ports stack (`docs/GRAPHICS.md` §2).
 - **S2, RWX**: map executable memory with `sceKernelMmap`, copy in a tiny function, call it.
-- **S3, TLS and C++ (gating)**: build a small x86_64 `.so` with the Android NDK using a C++ exception, `thread_local`, a stack-protected function, `pthread_mutex`/`pthread_cond`, and static constructors. Load and run it on Orbis threads. Report the contents of `%fs:0x28` and whether it stays stable.
-- **S4, PC-side inventory (no console)**: `tools/inventory.sh` takes the extracted APK libraries and outputs DT_NEEDED, undefined symbols, `gl*` symbols checked against the ES2 function list (flag every ES3-only function), and an `objdump` scan for BMI2, AVX2 and FMA3 instructions. Save results in `docs/`.
+- **S3, TLS and C++ (gating)**: build a small x86_64 `.so` with the Android NDK using a C++ exception, `thread_local`, a stack-protected function, `pthread_mutex`/`pthread_cond`, and static constructors. Load and run it on Orbis threads. Report the contents of `%fs:0x28` and whether it stays stable. Still gating for Phase 1 regardless of graphics results.
+- **S4, PC-side inventory (no console)**: `tools/inventory.sh` over the extracted APK libraries: DT_NEEDED, undefined dynamic symbols, `gl*` symbols checked against the ES2 function list (flag every ES3-only function), Vulkan-related strings (dlopen targets, `VK_*` extension names, `vk*` function-name strings — Vulkan is dlopen'd so imports alone will not show it), entry-point names (Java_* exports and the known engine-driving natives), and an `objdump` scan for BMI2, AVX2 and FMA3 instructions. Save results in `docs/`.
 - **S5, port feasibility**: determine whether `mcpelauncher-linker`, `libjnivm` and `fake-jni` compile under OpenOrbis (musl, libc++, exceptions, RTTI). Decide port versus rewrite and record it.
-- **S6, toolchain Linux pkg step**: confirm what the pkg tool needs to run on Ubuntu CI (for example a .NET runtime) and document it.
+- **S6, toolchain Linux pkg step**: confirm what the pkg tool needs to run on Ubuntu CI (for example a .NET runtime) and document it. — ANSWERED (Makefile workarounds; note the orbis-porting-kit `make-pkg.sh` carries its own OpenSSL 1.1 resolution).
 
-AC: `docs/SPIKES.md` has results for S0 to S6 and a written go/no-go decision. If S1 or S3 fail, stop and present options to the user.
+AC: `docs/SPIKES.md` has results for the current spike set and a written go/no-go decision. If S1v or S3 fail, stop and present options to the user.
 
 ### Phase 1: Loader
 Port the Android linker (or write a minimal one if S5 says so):
@@ -270,13 +276,13 @@ AC: the S3 test library runs (exception throw/catch and TLS). Then `libroblox.so
 
 AC: Roblox constructors run under trace with no unexpected aborts; the unresolved-symbol list is documented.
 
-### Phase 3: Graphics and window
-- Bring-up through SDL-PS4 (or direct `sceVideoOut`, per S1). Create the EGL context and a 1920x1080 or 1280x720 surface.
-- Implement `ANativeWindow_*` over that surface. `eglCreatePbufferSurface` must also work.
-- Intercept `eglGetProcAddress` and `dlsym` for `egl*`/`gl*`. Make `dlopen("libvulkan.so")` fail so the engine uses GLES.
-- Wrap `gl*` calls so missing ES3 entry points found in S4 can be emulated (for example VAOs via state tracking). Handle shaders as determined in S1.
+### Phase 3: Graphics and window (Vulkan through RADV)
+- Bring-up through the pinned orbis-ports stack: RADV (`libvulkan_radeon.a` via the kit's **vkloader** C ABI shim) + a `VK_EXT_headless_surface` whose presents mesa-ps4's `wsi_orbis.c` flips onto `sceVideoOut` (1920x1080 or 1280x720). No EGL, no Piglet, no SDL.
+- Implement `ANativeWindow_*` over that swapchain. Buffer semantics follow the WSI (FIFO present mode, `minImageCount` from the surface caps).
+- Provide `libvulkan.so` as a shim the guest can `dlopen`: it must SUCCEED (the reverse of the old GLES-era plan, which wanted dlopen to fail), forward every `vk*` entry point to RADV (the vkloader pattern, extended to a loadable module), and translate `VK_KHR_android_surface`/`VK_ANDROID_native_buffer` creation to the PS4 presenter. Guest `VK_KHR_swapchain` operates on translated images.
+- GLES leftovers: the engine's `egl*` imports must still bind (an EGL surface shim over the same swapchain is the fallback if the client picks GLES — treat as contingency, not the plan; see section 7 for what S4's inventory says about ES3-only functions).
 
-AC: the S1 clear-and-readback test passes through the engine-facing symbol table.
+AC: the S1v clear-and-readback and triangle steps pass through the engine-facing symbol table (vkloader thunks), and a `dlopen("libvulkan.so")` from guest code returns a working instance.
 
 ### Phase 4: Android framework layer (act as the Java caller; no ART or dex)
 Build a fake JavaVM/JNIEnv with every table entry populated (unimplemented entries log and return safe defaults). Add requirements one at a time as the engine asks:
