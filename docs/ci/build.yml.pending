@@ -1,0 +1,203 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      toolchain_tag:
+        description: "OpenOrbis release tag (blank = repo variable OO_TOOLCHAIN_TAG, then default)"
+        required: false
+        default: ""
+
+env:
+  OO_REPO: OpenOrbis/OpenOrbis-PS4-Toolchain
+  OO_DEFAULT_TAG: v0.5.4
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld make python3 unzip curl jq
+
+      - name: Resolve toolchain tag
+        run: |
+          TAG="${{ github.event.inputs.toolchain_tag }}"
+          if [ -z "$TAG" ]; then TAG="${{ vars.OO_TOOLCHAIN_TAG }}"; fi
+          if [ -z "$TAG" ]; then TAG="$OO_DEFAULT_TAG"; fi
+          echo "OO_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Using OpenOrbis tag: $TAG"
+
+      - name: Download OpenOrbis toolchain (asset discovered at run time)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$OO_REPO/releases/tags/$OO_TAG" --jq '.assets[] | "\(.name)\t\(.size)"' | tee assets.txt
+          names() { gh api "repos/$OO_REPO/releases/tags/$OO_TAG" --jq '.assets[].name'; }
+          # Verified for v0.5.4 (2026-12-21): the only release asset is
+          # toolchain-llvm-18.tar.gz (~152 MB). Keep the generic fallbacks so
+          # other tags keep working.
+          ASSET="$(names | grep -Ei '^toolchain.*\.(tar\.gz|tgz|zip)$' | head -n1 || true)"
+          if [ -z "$ASSET" ]; then ASSET="$(names | grep -Ei 'linux.*\.(tar\.gz|tgz|zip)$' | head -n1 || true)"; fi
+          if [ -z "$ASSET" ]; then ASSET="$(names | grep -Ei '\.(tar\.gz|tgz|zip)$' | grep -Eiv 'win|mac|osx' | head -n1 || true)"; fi
+          if [ -z "$ASSET" ]; then
+            echo "::error::No suitable toolchain archive found for $OO_TAG. Assets were:"
+            cat assets.txt
+            exit 1
+          fi
+          echo "Selected asset: $ASSET"
+          mkdir -p dl toolchain
+          gh release download "$OO_TAG" -R "$OO_REPO" -p "$ASSET" -D dl
+          case "$ASSET" in
+            *.zip) unzip -q "dl/$ASSET" -d toolchain ;;
+            *)     tar -xzf "dl/$ASSET" -C toolchain ;;
+          esac
+          BIN="$(find toolchain -type d -path '*bin/linux' -print -quit)"
+          if [ -z "$BIN" ]; then
+            echo "::error::bin/linux not found in the archive. Layout:"
+            find toolchain -maxdepth 3 -type d
+            exit 1
+          fi
+          ROOT="$(cd "$(dirname "$BIN")/.." && pwd)"
+          chmod +x "$ROOT"/bin/linux/* || true
+          if [ -f "$ROOT/extra/setup-toolchain.sh" ]; then bash "$ROOT/extra/setup-toolchain.sh" || true; fi
+          echo "OO_PS4_TOOLCHAIN=$ROOT" >> "$GITHUB_ENV"
+          echo "Toolchain root: $ROOT"
+          ls "$ROOT" "$ROOT/samples" || true
+
+      - name: Sanity-check toolchain
+        run: |
+          test -d "$OO_PS4_TOOLCHAIN/samples/hello_world"
+          test -f "$OO_PS4_TOOLCHAIN/link.x"
+          test -f "$OO_PS4_TOOLCHAIN/lib/crt1.o"
+          test -f "$OO_PS4_TOOLCHAIN/bin/linux/create-gp4"
+          test -f "$OO_PS4_TOOLCHAIN/bin/linux/create-fself"
+          test -f "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
+          clang --version
+          ld.lld --version
+
+      # Verified 2026-12-21: PkgTool.Core in the v0.5.4 archive is a
+      # self-contained .NET tool whose bundled crypto shim probes only
+      # OpenSSL 1.1/1.0 (never libssl.so.3). Ubuntu 22.04 ships OpenSSL 3
+      # only, so pkg_build aborts with "No usable version of libssl was
+      # found". Install libssl 1.1 from the pinned Ubuntu focal pool URL
+      # (verified reachable) and put it on LD_LIBRARY_PATH.
+      - name: Install libssl 1.1 (required by PkgTool.Core)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/libssl11.deb \
+            "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb"
+          mkdir -p "$HOME/ssl11"
+          dpkg-deb -x /tmp/libssl11.deb "$HOME/ssl11"
+          test -f "$HOME/ssl11/usr/lib/x86_64-linux-gnu/libssl.so.1.1"
+          echo "LD_LIBRARY_PATH=$HOME/ssl11/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
+      - name: Require HANDOFF.md
+        run: |
+          test -f HANDOFF.md
+          grep -q '^## Stage' HANDOFF.md
+
+      - name: Build
+        run: make -j"$(nproc)"
+
+      # If a future toolchain changes PkgTool.Core's runtime needs, adjust
+      # here and record the fix in HANDOFF.md and docs/SPIKES.md (S6).
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Axiom
+          path: |
+            build/*.pkg
+            build/eboot.bin
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # S1v — the Vulkan probe (gating spike after the Piglet pivot, see
+  # docs/GRAPHICS.md). Separate job on purpose: a failure here must never
+  # break the proven Phase 0 artifact above, and vice versa.
+  #
+  # Third-party stack, pinned in docs/GRAPHICS.md section 2:
+  #   - OpenOrbis SDK v0.5.4 (same as the build job)
+  #   - orbis-compat 6922a7b6f4291a28edd239f1a4db50ed7aa00359 (overlay, built
+  #     from source here with its own checks)
+  #   - orbis-porting-kit 213b0c38ff25ea7ca402c8844a6494086d0f1cae (toolchain
+  #     file + vkloader + make-pkg.sh)
+  #   - mesa-ps4 prebuilt bundle release orbis-mesa-1a59cc147b54
+  #     (= commit 1a59cc147b54e3970814b37313e2f27357672e9d, headers +
+  #     archives + manifest in one asset)
+  # The setup-orbis action installs all of it and asserts Mesa's recorded
+  # orbis-compat imports are still defined by the overlay being linked.
+  # ---------------------------------------------------------------------------
+  s1v-vulkan:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm cmake ninja-build glslang-tools python3 curl jq
+
+      - name: Install libssl 1.1 (PkgTool.Core fallback; make-pkg.sh also self-resolves)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/libssl11.deb \
+            "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb"
+          mkdir -p "$HOME/ssl11"
+          dpkg-deb -x /tmp/libssl11.deb "$HOME/ssl11"
+          test -f "$HOME/ssl11/usr/lib/x86_64-linux-gnu/libssl.so.1.1"
+          echo "LD_LIBRARY_PATH=$HOME/ssl11/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          # PkgTool.Core aborts without ICU otherwise (SPIKES S6).
+          echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
+
+      - name: Install the orbis-ports stack (SDK v0.5.4 + overlay + Mesa bundle)
+        uses: orbis-ports/orbis-porting-kit/.github/actions/setup-orbis@v1.0.0
+        with:
+          orbis-compat-ref: 6922a7b6f4291a28edd239f1a4db50ed7aa00359
+          mesa-release: orbis-mesa-1a59cc147b54
+          sdk-tag: v0.5.4
+
+      - name: Checkout orbis-porting-kit (toolchain file + vkloader + make-pkg.sh)
+        uses: actions/checkout@v4
+        with:
+          repository: orbis-ports/orbis-porting-kit
+          ref: 213b0c38ff25ea7ca402c8844a6494086d0f1cae
+          path: .orbis/porting-kit
+
+      - name: Require HANDOFF.md
+        run: |
+          test -f HANDOFF.md
+          grep -q '^## Stage' HANDOFF.md
+
+      - name: Configure and build S1v
+        run: |
+          set -euo pipefail
+          test -n "$OO_PS4_TOOLCHAIN" -a -n "$ORBIS_COMPAT_DIR" -a -n "$ORBIS_MESA_SRC" -a -n "$ORBIS_MESA_BUILD"
+          echo "OO_PS4_TOOLCHAIN=$OO_PS4_TOOLCHAIN"
+          echo "ORBIS_COMPAT_DIR=$ORBIS_COMPAT_DIR"
+          echo "ORBIS_MESA_SRC=$ORBIS_MESA_SRC"
+          echo "ORBIS_MESA_BUILD=$ORBIS_MESA_BUILD"
+          cmake -S spikes/S1v -B build/s1v -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/.orbis/porting-kit/cmake/ps4-openorbis.cmake" \
+            -DORBIS_KIT_DIR="$PWD/.orbis/porting-kit" \
+            -DORBIS_MESA_SRC="$ORBIS_MESA_SRC" \
+            -DORBIS_MESA_BUILD="$ORBIS_MESA_BUILD"
+          cmake --build build/s1v
+          test -f build/s1v/eboot.bin
+          ls -la build/s1v/*.pkg
+
+      - name: Upload S1v artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Axiom-S1v
+          path: |
+            build/s1v/*.pkg
+            build/s1v/eboot.bin
+          if-no-files-found: error
