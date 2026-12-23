@@ -23,9 +23,9 @@ installed. The heartbeat also records how long the current step has been stuck.
 - GitHub account and repo: 1ncb/Axiom, branch `main`
 - Commits: `d45b686` (loader APS2 fix + host test), `f74c766` (test tags for old
   glibc), `41aafc6` (run-2 handoff), `6331c90` (README), and this run-3 commit.
-- CI: was **GREEN** on `f74c766` (run `51440652069`, jobs `build` incl. the
-  OpenOrbis v0.5.4 P4 cross-build, `s1v-vulkan`, `s3-tls`). This push's run is
-  checked after pushing.
+- CI: **GREEN** - run `51446541109` on `395912b`; jobs `build` (includes the
+  OpenOrbis v0.5.4 P4 cross-build and the host shim tests), `s1v-vulkan` and
+  `s3-tls` all success. The commit that records this line is docs-only.
 - Toolchain: OpenOrbis SDK v0.5.4 (P4 cross-builds); Android NDK r28c for
   guest-side ABI facts.
 
