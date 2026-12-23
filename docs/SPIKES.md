@@ -117,14 +117,43 @@ From the pivot brief — each with a status and how it gets resolved:
 - Result: pending
 - Decision: pending
 
-## S3 — TLS and C++ (gating) (pkg authored 2026-12-23; NOT yet run on console)
+## S3 — TLS and C++ (gating) (console run 2026-12-23: **FAIL**; no-go for Phase 1 until re-run)
 
 - Question: Do guest-thread TLS access (`%fs:0x28` stack canary), C++ exceptions, `thread_local`, pthread primitives and static constructors survive when an NDK-built x86_64 `.so` is loaded and run on Orbis threads?
 - Method: Build a small NDK `.so` with a C++ exception, `thread_local`, stack-protected function, `pthread_mutex`/`pthread_cond`, static constructors; load and run it on Orbis threads; report `%fs:0x28` contents and stability.
 - Prepared (2026-12-23): `spikes/S3/` — `guest_s3.cpp` is built by the NDK as an Android x86_64 `.so` with `c++_static` (the shape of `libroblox.so`: S4 found no `libc++_shared.so` in its DT_NEEDED). `spike_s3.cpp` is the Orbis host: a minimal ELF loader (`sceKernelMmap` RWX, RELATIVE/GLOB_DAT/JUMP_SLOT/64/DTPMOD64/DTPOFF64 relocations, `.init_array`), general-dynamic TLS via `__tls_get_addr` + a per-thread block and `__cxa_thread_atexit_impl`, a `dl_iterate_phdr` shim that reports the guest module to the guest's own libunwind, and a bionic→Orbis pthread side table (the Phase 2 plan). The guest `.so` is embedded in the eboot (`tools/bin2c.py`), so the pkg is self-contained. TITLE_ID `AXIS00003`, content id `IV0000-AXIS00003_00-TLSANDCPP0000000`; CI job `s3-tls` (NDK download + guest build + host build) uploads artifact `Axiom-S3`. Log `/data/axiom/logs/S3.log`; the probe prints the `%fs:0x28` values, per-thread TLS counters, mutex counter (2×5000), condvar ping-pong (200 rounds), throw/catch on main and a worker thread, TLS destructor counts (2 then 3), and the unresolved-import count. `PASS` requires every check; `INCONCLUSIVE` = all checks pass but an unresolved import was trapped; `FAIL` otherwise.
 - Built (2026-12-23): CI run **51328598650** on `ae76a62`, job `s3-tls` success; artifact `Axiom-S3` (pkg `IV0000-AXIS00003_00-TLSANDCPP0000000.pkg`, sha256 `381a1e66727abce4f8500f4b94294a6d33ccfc963b5fd2e4deda33fbc5dea71f`, 6,619,136 bytes). The guest uses **native ELF TLS** (PT_TLS, `__tls_get_addr`, one `R_X86_64_DTPMOD64`; no TPOFF/TLSDESC), and every one of its 40 undefined imports has a host shim (list in the artifact's `guest-undef.txt`).
-- Result: pending (pkg not yet run on the console)
-- Decision: pending — go/no-go for the loader design (Phase 1).
+- Result (2026-12-23, console run 1): **FAIL.** Raw log banked at
+  `docs/logs/S3-run1-20261223.log` (36 lines, `dropped=0`, `file=ok udp=off`). The pkg
+  installed and launched and the probe ran all 11 steps to its own result block (no
+  trap, no crash). Guest blob 252,664 bytes mapped at `0x200368000` (size `0x4c000`,
+  `min_vaddr=0`, span `0x45cf0`); dynsym 343 entries; `PT_TLS` filesz=0 memsz=8 align=4;
+  `PT_GNU_EH_FRAME` present; 1,678 relocations (RELATIVE 1,208, GLOB_DAT 22, JUMP_SLOT
+  73, 64 374, DTPMOD64 1, DTPOFF64/TPOFF64/TLSDESC 0, unsupported 0); `.init_array` 0
+  entries; guest ABI version 1.
+  - Passing checks: static constructor `0x53433354` (expected); main-thread TLS
+    `bump(3)=3003` then `bump(1)=4004`; worker TLS independent (`a=5005 b=2002
+    main=4004`); mutex counter 10000/10000 (rc 0/0); condvar ping-pong 200/200 (rc
+    0/0); C++ throw/catch 14/14 on main and on a worker thread.
+  - Failure 1 — **canary zero**: `%fs:0x28` reads 0 on the main thread (both the host
+    read and the guest's own reads) and 0 on both worker threads. The slot is readable
+    and stable but zero, so no per-thread stack canary is installed at `%fs:0x28` on
+    Orbis threads; the guest's stack-protector check compares against a predictable
+    value.
+  - Failure 2 — **`thread_local` destructors never ran**: counts 0/0/0 after the
+    workers exited, after the next phase and after main, expected 2/3/4. TLS values
+    were correct and per-thread independent, so this is the atexit/key-destructor
+    bookkeeping, not TLS addressing.
+  - Verdict line: `FAIL`; `ctor=ok canary=BAD main_tls=ok worker_tls=ok mutex=ok cond=ok exc_main=ok exc_worker=ok tls_dtors=BAD unresolved=0 trap_calls=0`.
+    Every guest import resolved to a host shim (`unresolved=0`, `trap_calls=0`); the
+    failures are in the TLS/atexit model, not missing shims.
+- Decision: **NO-GO for Phase 1 as designed** (S3 is gating and `PASS` requires every
+  check). The loader core works on the console — mapping, relocations, general-dynamic
+  TLS, C++ exceptions, pthread primitives and constructors all passed. Two host-side
+  gaps must be fixed and re-run before the loader is built: (a) install a nonzero
+  per-thread canary at `%fs:0x28` for guest threads (or prove the guest never reads
+  it), and (b) make `__cxa_thread_atexit_impl` registrations run at thread exit and at
+  main exit. **Phase 1 was not started.** A repeat console run (S3b) decides the gate.
 
 ## S4 — PC-side inventory, no console — **COMPLETE (2026-12-23)**
 
