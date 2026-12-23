@@ -4,9 +4,9 @@
 
 The original graphics plan — Sony's Piglet OpenGL ES module — is **dropped**: Roblox's official Android minimum spec is OpenGL ES 3.0 (not GLES2), Piglet is ES 2.0-class and failed at display acquisition on this console (spike S1, `docs/SPIKES.md`), and the client ships a Vulkan renderer. The pivot rationale, candidate evaluation and exact third-party pins: **[docs/GRAPHICS.md](docs/GRAPHICS.md)**.
 
-## Status: Phase 2 (Bionic shims) **VERIFIED / COMPLETE** — batches 1 & 2 landed in `src/shims/` (all 505 non-weak P1 imports resolve, console-verified in P1 run 4; see [docs/PHASE2-SHIMS.md](docs/PHASE2-SHIMS.md)); **S3 TLS/C++ gate PASSED on console (2026-12-23)**; the P1 harness loads the real `libroblox.so` (APK **2.750.2046**) and applies all its relocations on console with 0 strong unresolved symbols; **S1v Vulkan PASSED**; **S4 inventory COMPLETE**
+## Status: Phase 2 (Bionic shims) **VERIFIED / COMPLETE** — batches 1 & 2 landed in `src/shims/` (all 505 non-weak P1 imports resolve, console-verified in P1 run 4; see [docs/PHASE2-SHIMS.md](docs/PHASE2-SHIMS.md)); **S3 TLS/C++ gate PASSED on console (2026-12-23)**; the P1 harness loads the real `libroblox.so` (APK **2.750.2046**) and applies all its relocations on console with 0 strong unresolved symbols; **S1v Vulkan PASSED**; **S4 inventory COMPLETE**; **Phase 4 (fake JavaVM/JNIEnv) IN PROGRESS** — P4 run 2 reached `JNI_OnLoad`, and its silent stop exposed a packed-relocation decoder bug that left all 2378 `.init_array` constructors unrun; that is fixed and a run 3 is pending ([docs/PHASE4-JNI.md](docs/PHASE4-JNI.md))
 
-A clear-to-readback and a SPIR-V triangle already render through RADV on the target console (spike S1v, 2026-12-23), and the TLS/C++ loader gate is passed (S3/S3b). `src/loader.cpp` is now the reusable guest ELF loader; the P1 harness (`spikes/P1`, `AXIS00004`) loads the user's Roblox libraries from `/data/axiom/lib/`. Playable performance is not promised; the next milestone is Roblox's own runtime initialization on screen. Current state: [HANDOFF.md](HANDOFF.md) (always start there in a new session). Open questions and spike results: [docs/SPIKES.md](docs/SPIKES.md). Full plan, phases and working rules: [PROJECT_SPEC.md](PROJECT_SPEC.md).
+A clear-to-readback and a SPIR-V triangle already render through RADV on the target console (spike S1v, 2026-12-23), and the TLS/C++ loader gate is passed (S3/S3b). `src/loader.cpp` is now the reusable guest ELF loader; the P1 harness (`spikes/P1`, `AXIS00004`) loads the user's Roblox libraries from `/data/axiom/lib/`, and the P4 harness (`spikes/P4`, `AXIS00005`) drives the fake JNI bring-up. Playable performance is not promised; the next milestone is Roblox's own runtime initialization on screen. Current state: [HANDOFF.md](HANDOFF.md) (always start there in a new session). Open questions and spike results: [docs/SPIKES.md](docs/SPIKES.md). Full plan, phases and working rules: [PROJECT_SPEC.md](PROJECT_SPEC.md).
 
 ## What this is / is not
 
@@ -106,13 +106,13 @@ Outputs `spikes/P1/build/IV0000-AXIS00004_00-ROBLOXLOAD000000.pkg` (TITLE_ID `AX
 
 ### Host shim tests (no toolchain or console needed)
 
-The Bionic compatibility shims in `src/shims/` build and run on the development host, and the test checks that every non-weak P1 import has a shim:
+The Bionic compatibility shims, the fake JNI layer and the guest loader build and run on the development host:
 
 ```bash
 make -C tests run
 ```
 
-Expected: `coverage: 505/505 P1 imports have a shim` and `RESULT: PASS`. The four weak `ls_rbx_dyninit` names are intentionally not shimmed (they bind to 0). Architecture notes: [docs/PHASE2-SHIMS.md](docs/PHASE2-SHIMS.md).
+Expected: `coverage: 505/505 P1 imports have a shim`, `fake_jni_host_test: PASS`, `loader_host_test: PASS`. The loader test covers `.init_array` accounting and APS2 (Android packed relocation) group decoding. The four weak `ls_rbx_dyninit` names are intentionally not shimmed (they bind to 0). Architecture notes: [docs/PHASE2-SHIMS.md](docs/PHASE2-SHIMS.md).
 
 ## Runtime data layout (FTP to console)
 
@@ -148,6 +148,7 @@ axiom/
 │   ├── SPIKES.md          (S0-S7 records)
 │   ├── S4-inventory-*.txt (APK inventory report)
 │   ├── S4-avx2-dispatch-20261223.md
+│   ├── PHASE4-JNI.md       (fake JNI bring-up, .init_array findings, P4 runs)
 │   ├── phase4-jni-inventory.md
 │   ├── logs/              (raw console logs banked per run)
 │   └── handoff/           (archived handoffs, one per stage)
@@ -166,7 +167,8 @@ axiom/
     ├── S1/                (Piglet probe — SUPERSEDED, results kept)
     ├── S1v/               (Vulkan probe — PASSED on console; CMake + orbis-ports stack)
     ├── S3/                (TLS/C++ probe — PASSED on console (S3b); AXIS00003)
-    └── P1/                (Phase 1 Roblox loader harness; AXIS00004)
+    ├── P1/                (Phase 1 Roblox loader harness; AXIS00004)
+    └── P4/                (Phase 4 fake-JNI bring-up harness; AXIS00005)
 ```
 
 ## Docs
