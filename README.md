@@ -4,9 +4,9 @@
 
 The original graphics plan — Sony's Piglet OpenGL ES module — is **dropped**: Roblox's official Android minimum spec is OpenGL ES 3.0 (not GLES2), Piglet is ES 2.0-class and failed at display acquisition on this console (spike S1, `docs/SPIKES.md`), and the client ships a Vulkan renderer. The pivot rationale, candidate evaluation and exact third-party pins: **[docs/GRAPHICS.md](docs/GRAPHICS.md)**.
 
-## Status: Phase S (feasibility spikes) — **S1v Vulkan probe PASSED on console (2026-12-23): RADV proven on FW 13.52**; **S4 APK inventory COMPLETE**; remaining gate: **S3 (TLS/C++)** - pkg `AXIS00003` authored, waiting for a console run
+## Status: Phase 1 (loader) **IN PROGRESS** — **S3 TLS/C++ gate PASSED on console (2026-12-23)**; the P1 harness loads the real `libroblox.so` (APK **2.750.2046**) and applies all its relocations on console (verdict INCONCLUSIVE: 509 imports still need shims, and Roblox's init is runtime-driven); **S1v Vulkan PASSED**; **S4 inventory COMPLETE**
 
-A clear-to-readback and a SPIR-V triangle already render through RADV on the target console (spike S1v, 2026-12-23 — the graphics path is proven; nothing else is yet). Playable performance is not promised; the next realistic milestone is the Roblox app shell rendering on screen, which needs the Android loader (Phase 1, gated by spike S3). Current state: [HANDOFF.md](HANDOFF.md) (always start there in a new session). Open questions and spike results: [docs/SPIKES.md](docs/SPIKES.md). Full plan, phases and working rules: [PROJECT_SPEC.md](PROJECT_SPEC.md).
+A clear-to-readback and a SPIR-V triangle already render through RADV on the target console (spike S1v, 2026-12-23), and the TLS/C++ loader gate is passed (S3/S3b). `src/loader.cpp` is now the reusable guest ELF loader; the P1 harness (`spikes/P1`, `AXIS00004`) loads the user's Roblox libraries from `/data/axiom/lib/`. Playable performance is not promised; the next milestone is Roblox's own runtime initialization on screen. Current state: [HANDOFF.md](HANDOFF.md) (always start there in a new session). Open questions and spike results: [docs/SPIKES.md](docs/SPIKES.md). Full plan, phases and working rules: [PROJECT_SPEC.md](PROJECT_SPEC.md).
 
 ## What this is / is not
 
@@ -38,7 +38,7 @@ RADV on the PS4's GPU (GCN 1.1, Liverpool), via the pinned orbis-ports stack: `o
 
 ## Building (Linux)
 
-### Main app + S1 Piglet probe (Phase 0 path, unchanged)
+### Main app + S1/P1 probes (Phase 0 path)
 
 clang and lld are NOT bundled with the OpenOrbis release archive; install them plus make:
 
@@ -59,7 +59,8 @@ Build and package:
 make -j$(nproc)
 ```
 
-Outputs: `build/eboot.bin` and `build/IV0000-AXIM00001_00-AXIOMPS400000000.pkg`.
+Outputs: `build/eboot.bin`, `build/IV0000-AXIM00001_00-AXIOMPS400000000.pkg`, plus the
+S1 and P1 probe pkgs copied into `build/` (artifact `Axiom` in CI).
 
 Host dependency notes (verified with v0.5.4 on Debian 13; see HANDOFF.md):
 
@@ -91,7 +92,17 @@ cmake --build build/s3-guest
 make -C spikes/S3 GUEST_SO="$PWD/build/s3-guest/libaxiom_s3_guest.so"
 ```
 
-Outputs `spikes/S3/build/IV0000-AXIS00003_00-TLSANDCPP0000000.pkg` (the guest `.so` is embedded, so the pkg is self-contained). CI job `s3-tls`, artifact `Axiom-S3`.
+Outputs `spikes/S3/build/IV0000-AXIS00003_00-TLSANDCPP0000000.pkg` (the guest `.so` is embedded, so the pkg is self-contained). CI job `s3-tls`, artifact `Axiom-S3`. S3 run 1 failed (canary zero, TLS destructors); S3b passed on console 2026-12-23.
+
+### P1 Roblox loader harness (Phase 1, built by the root `make`)
+
+`spikes/P1` loads the user's `libroblox.so` and any `DT_NEEDED` companions from `/data/axiom/lib/` on the console, logs every module, NEEDED entry, relocation summary, unresolved symbol and constructor, runs initializers and exits cleanly. It reads the APK libraries at runtime; nothing from the APK is committed.
+
+```bash
+make -C spikes/P1        # or just: make
+```
+
+Outputs `spikes/P1/build/IV0000-AXIS00004_00-ROBLOXLOAD000000.pkg` (TITLE_ID `AXIS00004`). CI builds it in the `build` job, artifact `Axiom`. Full staging/run notes: [spikes/P1/README.md](spikes/P1/README.md).
 
 ## Runtime data layout (FTP to console)
 
@@ -104,7 +115,7 @@ Outputs `spikes/S3/build/IV0000-AXIS00003_00-TLSANDCPP0000000.pkg` (the guest `.
 
 `.github/workflows/build.yml` runs three jobs on every push:
 
-- **`build`** (Phase 0, unchanged): discovers the toolchain release asset at run time (loud failure printing the real asset list if none matches), sanity-checks the archive layout, installs host deps, runs `make`, and uploads `build/eboot.bin` + `build/*.pkg` as artifact `Axiom`.
+- **`build`** (main app + S1/P1 probes): discovers the toolchain release asset at run time (loud failure printing the real asset list if none matches), sanity-checks the archive layout, installs host deps, runs `make`, and uploads `build/eboot.bin` + `build/*.pkg` (main app, S1, P1) as artifact `Axiom`.
 - **`s1v-vulkan`**: installs the pinned orbis-ports stack (SDK v0.5.4 + orbis-compat overlay built from source + the pinned prebuilt Mesa bundle with its import-list assertion), builds the S1v probe, and uploads it as artifact `Axiom-S1v`.
 - **`s3-tls`**: downloads the Android NDK, builds the guest Android x86_64 `.so`, prints its undefined-symbol list, builds the Orbis host probe with v0.5.4, and uploads artifact `Axiom-S3` (pkg + eboot + guest `.so` + `guest-undef.txt`).
 
@@ -123,10 +134,17 @@ axiom/
 ├── sce_sys/               (README only; binaries copied from toolchain at build time)
 ├── docs/
 │   ├── GRAPHICS.md        (graphics authority: Vulkan pivot research + pins)
-│   ├── SPIKES.md
+│   ├── SPIKES.md          (S0-S7 records)
+│   ├── S4-inventory-*.txt (APK inventory report)
+│   ├── S4-avx2-dispatch-20261223.md
+│   ├── phase4-jni-inventory.md
+│   ├── logs/              (raw console logs banked per run)
 │   └── handoff/           (archived handoffs, one per stage)
-├── src/main.cpp           (phase 0 bring-up binary)
-├── src/axiom_log.h        (shared console logging header: file + UDP + last_step + screen hook)
+├── src/
+│   ├── main.cpp           (phase 0 bring-up binary)
+│   ├── loader.h           (guest ELF loader API - Phase 1)
+│   ├── loader.cpp         (mapping, hashes, relocations incl. RELR/APS2, TLS, RELRO)
+│   └── axiom_log.h        (shared console logging header: file + UDP + last_step + screen hook)
 ├── tools/
 │   ├── inventory.sh       (S4: PC-side APK inventory — DT_NEEDED, symbols, Vulkan strings, entry points, BMI2/AVX2/FMA3)
 │   ├── dex_methods.py     (stdlib DEX parser used for the Phase 4 JNI inventory)
@@ -134,7 +152,8 @@ axiom/
 └── spikes/
     ├── S1/                (Piglet probe — SUPERSEDED, results kept)
     ├── S1v/               (Vulkan probe — PASSED on console; CMake + orbis-ports stack)
-    └── S3/                (TLS/C++ probe — NDK guest .so + Orbis host loader; AXIS00003)
+    ├── S3/                (TLS/C++ probe — PASSED on console (S3b); AXIS00003)
+    └── P1/                (Phase 1 Roblox loader harness; AXIS00004)
 ```
 
 ## Docs
@@ -142,7 +161,7 @@ axiom/
 - [PROJECT_SPEC.md](PROJECT_SPEC.md) — objectives, constraints, phases, working rules, handoff protocol.
 - [docs/GRAPHICS.md](docs/GRAPHICS.md) — the Vulkan pivot: verified Roblox claims, candidate evaluation, exact pins, risk table.
 - [HANDOFF.md](HANDOFF.md) — current stage, repo state, verified/unverified table, next steps.
-- [docs/SPIKES.md](docs/SPIKES.md) — spike S0–S7 question/method/result/decision records (S1 SUPERSEDED, S1v passed, S3 pending).
+- [docs/SPIKES.md](docs/SPIKES.md) — spike S0–S7 question/method/result/decision records (S1 SUPERSEDED, S1v passed, S3/S3b passed).
 - [docs/phase4-jni-inventory.md](docs/phase4-jni-inventory.md) — exact JNI signatures from the user's APK (NativeGLInterface, AGDK GameActivity, callbacks) for Phase 4.
 - [docs/handoff/](docs/handoff/) — archived handoffs.
 - [THIRD_PARTY.md](THIRD_PARTY.md) — license inventory; Axiom's own license is GPL-3.0.

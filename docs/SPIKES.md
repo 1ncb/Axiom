@@ -1,8 +1,8 @@
 # SPIKES
 
-Every spike is recorded as **Question / Method / Result / Decision**. S1 and S3
-are gating: do not continue past them without console results. Results are
-filled in from user-provided console output only — never invented.
+Every spike is recorded as **Question / Method / Result / Decision**. S1v and
+S3 were the gates; both passed on console (S1v 2026-12-23, S3b 2026-12-23).
+Results are filled in from user-provided console output only — never invented.
 
 ## S0 — Console profile (answered 2026-12-21, user report; several items UNVERIFIED)
 
@@ -117,7 +117,7 @@ From the pivot brief — each with a status and how it gets resolved:
 - Result: pending
 - Decision: pending
 
-## S3 — TLS and C++ (gating) (console run 2026-12-23: **FAIL**; no-go for Phase 1 until re-run)
+## S3 — TLS and C++ (gating) — run 1 **FAIL**, run 2 (S3b) **PASSED on console 2026-12-23**
 
 - Question: Do guest-thread TLS access (`%fs:0x28` stack canary), C++ exceptions, `thread_local`, pthread primitives and static constructors survive when an NDK-built x86_64 `.so` is loaded and run on Orbis threads?
 - Method: Build a small NDK `.so` with a C++ exception, `thread_local`, stack-protected function, `pthread_mutex`/`pthread_cond`, static constructors; load and run it on Orbis threads; report `%fs:0x28` contents and stability.
@@ -154,6 +154,7 @@ From the pivot brief — each with a status and how it gets resolved:
   per-thread canary at `%fs:0x28` for guest threads (or prove the guest never reads
   it), and (b) make `__cxa_thread_atexit_impl` registrations run at thread exit and at
   main exit. **Phase 1 was not started.** A repeat console run (S3b) decides the gate.
+  Superseded: S3b passed on console (below).
 
 ## S3b — TLS/C++ probe re-run (fixes for S3's two failures) — **PASSED on console 2026-12-23**
 

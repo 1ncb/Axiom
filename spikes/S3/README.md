@@ -4,21 +4,22 @@
 x86_64 shared object can run on Orbis threads: `%fs:0x28` stack canary,
 `thread_local` init/destruction, C++ exceptions (`.eh_frame` unwinding),
 bionic-sized `pthread_mutex_t`/`pthread_cond_t`, and `.init_array` static
-constructors. Record: [docs/SPIKES.md](../../docs/SPIKES.md) S3.
+constructors. **PASSED on console 2026-12-23 (S3b).** Record:
+[docs/SPIKES.md](../../docs/SPIKES.md) S3/S3b.
 
 **Shape.** Two halves:
 
 - `guest_s3.cpp` - the Android library. Built by the NDK (x86_64,
   `c++_static`, the same shape as `libroblox.so`: S4 found no
   `libc++_shared.so` in its DT_NEEDED list).
-- `spike_s3.cpp` - the Orbis host. A minimal ELF loader maps the guest image,
-  applies relocations (RELATIVE, GLOB_DAT, JUMP_SLOT, 64, DTPMOD64, DTPOFF64),
-  implements `__tls_get_addr` + `__cxa_thread_atexit_impl` for general-dynamic
-  TLS, resolves the guest's undefined libc symbols against shims (bionic
-  pthread structs are translated through a side table), reports the guest
-  module through a `dl_iterate_phdr` shim so the guest's own libunwind can find
-  its `.eh_frame`, runs `.init_array`, then runs the tests on the main thread
-  and on two Orbis pthreads.
+- `spike_s3.cpp` - the Orbis host. It uses the Phase 1 loader
+  (`src/loader.cpp`) to map the guest image and apply its relocations,
+  provides `__tls_get_addr` (loader TLS) + `__cxa_thread_atexit_impl`, resolves
+  the guest's undefined libc symbols against shims (bionic pthread structs are
+  translated through a side table), reports the guest modules through a
+  `dl_iterate_phdr` shim so the guest's own libunwind can find its `.eh_frame`,
+  installs a per-thread stack canary, then runs the tests on the main thread
+  and on Orbis pthreads.
 
 The guest `.so` is embedded into the eboot (`tools/bin2c.py`), so the `.pkg`
 is self-contained - one file to install.
@@ -72,7 +73,8 @@ menu, launch "Axiom S3 TLS C++ Probe", wait for it to exit by itself, then
 fetch `/data/axiom/logs/S3.log` and paste back the `=== AXIOM RESULT: S3 ===`
 block plus `last_step.txt` if it died).
 
-## Do NOT continue past this spike
+## Gate status
 
-S3 is gating for Phase 1 (PROJECT_SPEC.md section 9): the loader design
-depends on these results.
+S3 passed on console 2026-12-23 (S3b), so Phase 1 is unblocked. This probe is
+kept as the console test harness for the loader (`src/loader.cpp`); the
+Roblox-specific harness is `spikes/P1`.

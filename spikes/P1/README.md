@@ -40,6 +40,14 @@ Full per-relocation tracing: create `/data/axiom/trace_relocs` before launch
 imports bound to the trap stub; `FAIL` = loading failed. A crash inside a
 constructor shows the last `STEP: init ...` line in `last_step.txt`.
 
+## Run 1 (2026-12-23, console): INCONCLUSIVE
+
+`libroblox.so` mapped and all relocations applied (593,998 Android-packed +
+560 PLT, `unsupported=0`), clean exit. 509 unique imports had no shim yet.
+`.init_array` holds 2,378 **NULL** entries in this library, so no Roblox
+constructor ran: its real init is driven at runtime from the `ls_rbx_dyninit*`
+sections. Raw log: `docs/logs/P1-run1-20261223.log`.
+
 ## Build
 
 CI builds it in the `build` job through the root Makefile (`spike-P1`), and it
