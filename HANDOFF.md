@@ -21,9 +21,9 @@ decision; this handoff replaces the S1v one (archived as
 - GitHub account and repo: 1ncb/Axiom, branch `main` (not protected)
 - Last commit before this handoff: 657e941 (inventory.sh shebang restore /
   archive wording). This handoff and the S4 report are the next commit.
-- CI: the push triggers `.github/workflows/build.yml` (`build` +
-  `s1v-vulkan`). Status for this commit is checked after the push; the
-  previous landed-workflow run (32, on 0da7b0b) was green for both jobs.
+- CI: run 51316422762 on baffe1b (S4) — **both jobs success** (`build`,
+  `s1v-vulkan`), https://github.com/1ncb/Axiom/actions/runs/51316422762 ;
+  previous landed-workflow run (32, on 0da7b0b) was also green.
 - Toolchain: OpenOrbis SDK v0.5.4 unchanged (S4 is a host-side analysis and
   needs no toolchain). Graphics pins unchanged: orbis-compat 6922a7b6,
   kit 213b0c38, bundle orbis-mesa-1a59cc147b54 (docs/GRAPHICS.md §2).
