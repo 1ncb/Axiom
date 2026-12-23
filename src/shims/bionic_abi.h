@@ -72,10 +72,10 @@ struct AddrInfo {
 
 // Bionic struct sigaction (32 bytes on x86_64).
 struct SigAction {
-    int sa_flags;
-    void (*sa_handler)(int);
-    uint64_t sa_mask;
-    void (*sa_restorer)(void);
+    int sa_flags_bits;
+    void (*sa_handler_fn)(int);
+    uint64_t sa_mask_bits;
+    void (*sa_restorer_fn)(void);
 };
 
 // Bionic stack_t.
@@ -165,9 +165,9 @@ static_assert(offsetof(AddrInfo, ai_addr) == AX_OFF_ADDRINFO_AI_ADDR, "addrinfo.
 static_assert(offsetof(AddrInfo, ai_next) == AX_OFF_ADDRINFO_AI_NEXT, "addrinfo.ai_next");
 
 static_assert(sizeof(SigAction) == AX_SIZEOF_SIGACTION, "bionic struct sigaction size");
-static_assert(offsetof(SigAction, sa_flags) == AX_OFF_SIGACTION_SA_FLAGS, "sigaction.sa_flags");
-static_assert(offsetof(SigAction, sa_handler) == AX_OFF_SIGACTION_SA_HANDLER, "sigaction.sa_handler");
-static_assert(offsetof(SigAction, sa_mask) == AX_OFF_SIGACTION_SA_MASK, "sigaction.sa_mask");
+static_assert(offsetof(SigAction, sa_flags_bits) == AX_OFF_SIGACTION_SA_FLAGS, "sigaction.sa_flags");
+static_assert(offsetof(SigAction, sa_handler_fn) == AX_OFF_SIGACTION_SA_HANDLER, "sigaction.sa_handler");
+static_assert(offsetof(SigAction, sa_mask_bits) == AX_OFF_SIGACTION_SA_MASK, "sigaction.sa_mask");
 
 static_assert(sizeof(Stack) == AX_SIZEOF_STACK_T, "bionic stack_t size");
 static_assert(offsetof(Stack, ss_size) == AX_OFF_STACK_T_SS_SIZE, "stack_t.ss_size");

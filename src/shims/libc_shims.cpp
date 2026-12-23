@@ -46,6 +46,8 @@
 #include <wchar.h>
 #include <wctype.h>
 
+extern "C" char **environ;
+
 namespace axiom {
 namespace shim {
 
@@ -368,9 +370,14 @@ bionic::Dirent *axiom_readdir(DIR *d)
     struct dirent *e = readdir(d);
     if (!e) return nullptr;
     memset(&out, 0, sizeof(out));
+#if defined(AXIOM_ORBIS)
+    out.d_ino = (uint64_t)e->d_fileno;
+    out.d_off = (int64_t)e->d_off;
+#else
     out.d_ino = (uint64_t)e->d_ino;
 #ifdef _DIRENT_HAVE_D_OFF
     out.d_off = (int64_t)e->d_off;
+#endif
 #endif
     out.d_reclen = (uint16_t)sizeof(out);
     out.d_type = (uint8_t)e->d_type;
@@ -660,7 +667,13 @@ const struct in6_addr axiom_in6addr_any = IN6ADDR_ANY_INIT;
 const struct in6_addr axiom_in6addr_loopback = IN6ADDR_LOOPBACK_INIT;
 
 void *axiom_memchr(const void *s, int c, size_t n) { return (void *)memchr(s, c, n); }
-void *axiom_memrchr(const void *s, int c, size_t n) { return (void *)memrchr(s, c, n); }
+void *axiom_memrchr(const void *s, int c, size_t n)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    for (size_t i = n; i > 0; --i)
+        if (p[i - 1] == (unsigned char)c) return (void *)(p + i - 1);
+    return nullptr;
+}
 char *axiom_strchr(const char *s, int c) { return (char *)strchr(s, c); }
 char *axiom_strrchr(const char *s, int c) { return (char *)strrchr(s, c); }
 char *axiom_strstr(const char *h, const char *n) { return (char *)strstr(h, n); }

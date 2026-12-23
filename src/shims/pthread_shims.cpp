@@ -278,10 +278,10 @@ int axiom_sem_post(void *g)
 // ---- attributes --------------------------------------------------------
 struct HostAttr {
     size_t stacksize;
-    size_t guardsize;
     int detachstate;
     int policy;
-    struct sched_param param;
+    int sched_priority;
+    int guardsize;
 };
 
 static_assert(sizeof(HostAttr) <= AX_SIZEOF_PTHREAD_ATTR_T, "pthread_attr_t too small");
@@ -347,14 +347,15 @@ int axiom_attr_setschedparam(void *g, const struct sched_param *p)
 {
     HostAttr *a = attr_for(g);
     if (!a || !p) return EINVAL;
-    a->param = *p;
+    a->sched_priority = p->sched_priority;
     return 0;
 }
 int axiom_attr_getschedparam(const void *g, struct sched_param *p)
 {
     HostAttr *a = attr_for((void *)g);
     if (!a || !p) return EINVAL;
-    *p = a->param;
+    memset(p, 0, sizeof(*p));
+    p->sched_priority = a->sched_priority;
     return 0;
 }
 int axiom_attr_getstack(const void *g, void **addr, size_t *size)
@@ -398,8 +399,12 @@ int axiom_pthread_create(uintptr_t *thread, const void *attr, void *(*fn)(void *
         pthread_attr_setdetachstate(&ha,
                                    a->detachstate ? PTHREAD_CREATE_DETACHED
                                                   : PTHREAD_CREATE_JOINABLE);
-        if (a->policy || a->param.sched_priority)
-            pthread_attr_setschedparam(&ha, &a->param);
+        if (a->policy || a->sched_priority) {
+            struct sched_param sp;
+            memset(&sp, 0, sizeof(sp));
+            sp.sched_priority = a->sched_priority;
+            pthread_attr_setschedparam(&ha, &sp);
+        }
     }
     pthread_t h;
     int rc = pthread_create(&h, &ha, thread_trampoline, t);
@@ -422,7 +427,13 @@ int axiom_pthread_detach(uintptr_t t) { return pthread_detach((pthread_t)t); }
 
 int axiom_pthread_setname_np(uintptr_t t, const char *name)
 {
+#if defined(AXIOM_ORBIS)
+    (void)t;
+    (void)name;
+    return ENOSYS;  // not declared by the OpenOrbis musl headers
+#else
     return pthread_setname_np((pthread_t)t, name);
+#endif
 }
 
 int axiom_pthread_getattr_np(uintptr_t t, void *gattr)
@@ -430,6 +441,11 @@ int axiom_pthread_getattr_np(uintptr_t t, void *gattr)
     if (!gattr) return EINVAL;
     if (axiom_attr_init(gattr) != 0) return ENOMEM;
     HostAttr *a = attr_for(gattr);
+#if defined(AXIOM_ORBIS)
+    (void)t;
+    if (a) a->stacksize = 1024 * 1024;  // default until musl exposes getattr_np
+    return 0;
+#else
     pthread_attr_t ha;
     if (pthread_getattr_np((pthread_t)t, &ha) != 0) return 0;  // keep defaults
     size_t stacksize = 0;
@@ -441,6 +457,7 @@ int axiom_pthread_getattr_np(uintptr_t t, void *gattr)
     if (a) a->detachstate = (detach == PTHREAD_CREATE_DETACHED) ? 1 : 0;
     pthread_attr_destroy(&ha);
     return 0;
+#endif
 }
 
 int axiom_pthread_getschedparam(uintptr_t t, int *policy, struct sched_param *p)

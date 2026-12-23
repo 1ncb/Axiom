@@ -225,11 +225,11 @@ void sigaction_to_host(const bionic::SigAction *in, axiom_host_sigaction *out)
 {
     memset(out, 0, sizeof(*out));
     if (!in) return;
-    out->sa_handler = in->sa_handler;
-    out->sa_flags = sa_flags_to_host(in->sa_flags);
+    out->sa_handler = in->sa_handler_fn;
+    out->sa_flags = sa_flags_to_host(in->sa_flags_bits);
     sigemptyset(&out->sa_mask);
     for (int s = 1; s <= 64; ++s) {
-        if (!(in->sa_mask & (1ull << (s - 1)))) continue;
+        if (!(in->sa_mask_bits & (1ull << (s - 1)))) continue;
         int hs = signal_to_host_impl(s);
         if (hs > 0) sigaddset(&out->sa_mask, hs);
     }
@@ -239,9 +239,9 @@ void sigaction_to_guest(const axiom_host_sigaction &in, bionic::SigAction *out)
 {
     if (!out) return;
     memset(out, 0, sizeof(*out));
-    out->sa_handler = in.sa_handler;
-    out->sa_flags = sa_flags_to_guest(in.sa_flags);
-    out->sa_mask = sigset_from_host_mask(&in.sa_mask);
+    out->sa_handler_fn = in.sa_handler;
+    out->sa_flags_bits = sa_flags_to_guest(in.sa_flags);
+    out->sa_mask_bits = sigset_from_host_mask(&in.sa_mask);
 }
 
 void stack_to_host(const bionic::Stack *in, axiom_host_stack_t *out)
