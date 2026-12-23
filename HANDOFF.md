@@ -26,9 +26,15 @@ until run 2.
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
-- Previous commit: `22a6777` (handoff: CI green for Phase 4 bring-up); CI on it
-  was run `51429806139`, green. This handoff follows the new commits.
-- Toolchain: OpenOrbis SDK v0.5.4; Android NDK r28c for guest-side ABI facts.
+- Commits: `729284f` (log JavaVM GetEnv/Attach), `5517afd` (handoff: run 1
+  analysed), `2a75d82` (loader init-array accounting + host test), `1cb34f1`
+  (guard status, exit/abort/sigaction logging), `34bd634` (P4 heartbeat,
+  JNI_OnLoad entry/return).
+- CI: **GREEN** - run `51434985233` on `5517afd` and run `51435334898` on
+  `729284f` (jobs build, s1v-vulkan, s3-tls all success). This handoff commit
+  follows them.
+- Toolchain: OpenOrbis SDK v0.5.4 (P4 cross-builds); Android NDK r28c for
+  guest-side ABI facts.
 
 ## Files created or changed
 - 2026-12-23 - `src/loader.h`, `src/loader.cpp` - `InitStats {entries, called,
