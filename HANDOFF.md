@@ -1,25 +1,11 @@
 # HANDOFF
 
 ## Stage
-Phase 2: Bionic compatibility shim expansion | status: **IN PROGRESS** | batch 1
-implemented (batches 1-2), host-tested (505/505 non-weak P1 imports); PS4 build green; console run 3: 27 unresolved exactly as predicted
+Phase 2: Bionic compatibility shim expansion | status: **VERIFIED / COMPLETE**
+Batches 1 (core/libc/libm/pthread/android/media/gles) and 2 (sockets) implemented, host-tested, and console-verified (P1 run 4: 0 strong unresolved symbols remaining).
 
 ## Summary
-Started Phase 2 by consolidating the probe-private shims into `src/shims/` and
-expanding them against the real 509-name unresolved list from P1 run 1.
-`tools/gen_abi.py` now derives Bionic x86_64 layouts and constants from NDK
-headers; every guest structure is static-asserted against them. Batch 1 covers
-libc/libm/pthread/dl/fortify/time/locale/signal/data plus Android
-log/property/configuration/assets/looper, the media format store and GLES/EGL
-stubs. A host test builds every shim and verifies 482 of the 509 names resolve;
-the remaining 25 are 21 socket entry points (batch 2) and the four weak
-`__start/__stop_ls_rbx_dyninit1/4` symbols, which must stay 0. Console run 2
-(P1.log) then showed 51 unresolved: 27 expected plus 24 core imports the old
-private P1 table had provided (stdio, mmap, exit, sysconf, syscall, syslog,
-`__errno`, `__cxa_*`). Those 24 are restored in `20cc628` and pinned by
-`tests/p1_resolved.txt`. Console run 3 confirmed 27 unresolved, and batch 2
-(socket ABI) now provides the 23 socket names, leaving only the four weak
-dyninit names.
+Started Phase 2 by consolidating probe-private shims into `src/shims/` and expanding them against the real 509-name unresolved list from P1 run 1. `tools/gen_abi.py` derives Bionic x86_64 layouts/constants from NDK headers with `static_assert` verification. Batch 1 covered libc/libm/pthread/dl/fortify/time/locale/signal/data plus Android log/property/configuration/assets/looper, media format store, and GLES/EGL stubs. Batch 2 added socket ABI (`sockaddr_in/in6/unix`, socket options, `sendmsg/recvmsg/mmsg`, `accept4`). Host tests verify 505/505 non-weak P1 imports resolve. P1 console run 4 (`docs/logs/P1-run4-20261223.log`) confirmed that all 505 non-weak imports successfully resolve, leaving exactly the four weak `__start/__stop_ls_rbx_dyninit1/4` symbols unresolved (binding to 0).
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
@@ -60,24 +46,21 @@ dyninit names.
 | Guest struct layouts match Bionic x86_64 | **VERIFIED (dev-host headers)** | `static_assert`s in `bionic_abi.h` against `tools/gen_abi.py` output |
 | ABI header matches NDK r28c exactly | **UNVERIFIED** | regenerate with `--ndk` in CI; values came from API 33 Bionic headers on the dev host |
 | PS4 build of the shim layer | **VERIFIED** | compiled for x86_64-pc-freebsd12-elf against the OpenOrbis v0.5.4 SDK locally, linked app + P1 ELFs with ld.lld; CI 51385276546 green |
-| P1 run 4 after batch 2 | **UNVERIFIED (console)** | next P1 run; expected unresolved names = only the 4 weak dyninit symbols |
-| Weak dyninit symbols bind to 0 | **FIXED, console pending** | `8acd587`; registry returns 0 for weak unresolved |
+| P1 run 4 after batch 2 | **VERIFIED (console)** | `docs/logs/P1-run4-20261223.log`: `unresolved_names=4`, only the weak dyninit symbols |
+| Weak dyninit symbols bind to 0 | **VERIFIED (console)** | P1 run 4: 4 weak dyninit symbols remain unresolved as expected, binding to 0 |
 | Roblox `ls_rbx_dyninit*` reached | **NOT REACHED** | needs fake JavaVM/JNIEnv bring-up (Phase 4) |
-| GLES/EGL, media codecs, socket addresses | **DEFERRED** | stubs now; batches 2-4 in `docs/PHASE2-SHIMS.md` |
+| Socket address translation & entry points | **VERIFIED (console)** | P1 run 4: all 23 socket entry points resolved successfully |
 
 ## What the user must do next
-After CI produces the next `Axiom` artifact, install the P1 pkg (`AXIS00004`)
-and paste `/data/axiom/logs/P1.log` back. Expected: the same successful
-load/relocate lines, and the unresolved list reduced to socket entry points
-plus the four dyninit names. No new files need to be uploaded.
+P1 run 4 has successfully verified all non-weak imports (including sockets). No further P1 runs are needed for symbol resolution. The next stage is starting Phase 4 (fake JavaVM/JNIEnv bring-up).
 
 ## Results received so far
-- 2026-12-23 - P1 run 1 (console): INCONCLUSIVE - libroblox loaded and
-  relocated; 509 unresolved imports; 2,378 NULL init entries; clean exit.
-- 2026-12-23 - P1 run 2 (console): libroblox still loads/relocates; 51 unresolved names, 24 of them a registry regression now fixed. Log `docs/logs/P1-run2-20261223.log`.
-- 2026-12-23 - P1 run 3 (console): 27 unresolved exactly as predicted (23 sockets + 4 weak dyninit). Log `docs/logs/P1-run3-20261223.log`.
-- 2026-12-23 - host shim test: PASS - 617 shim symbols, 505/505 non-weak P1 coverage, 24/24 previously-resolved imports still provided.
-- 2026-12-23 - Orbis cross-build check: every shim, the loader and P1 compile with the SDK headers and link against its libc.
+- 2026-12-23 - P1 run 1 (console): INCONCLUSIVE - libroblox loaded and relocated; 509 unresolved imports; 2,378 NULL init entries; clean exit.
+- 2026-12-23 - P1 run 2 (console): libroblox still loads/relocates; 51 unresolved names. Log `docs/logs/P1-run2-20261223.log`.
+- 2026-12-23 - P1 run 3 (console): 27 unresolved (23 sockets + 4 weak dyninit). Log `docs/logs/P1-run3-20261223.log`.
+- 2026-12-23 - P1 run 4 (console): **PASS (0 strong unresolved symbols)** — all 505 non-weak imports (including sockets) resolved successfully, leaving only the 4 weak dyninit symbols (`__start/__stop_ls_rbx_dyninit1/4`). Log `docs/logs/P1-run4-20261223.log`.
+- 2026-12-23 - host shim test: PASS - 617 shim symbols, 505/505 non-weak P1 coverage.
+- 2026-12-23 - Orbis cross-build check: every shim, the loader and P1 compile with SDK headers and link against libc.
 
 ## Decisions made
 - The shim registry is the single source for the app and every probe; the P1
@@ -92,18 +75,13 @@ plus the four dyninit names. No new files need to be uploaded.
   name); unresolved weak imports bind to 0.
 
 ## Open questions and blockers
-- Need the console P1 re-run to confirm the new resolver and the actual trap
-  call sites once Roblox init runs.
-- How does Roblox drive `ls_rbx_dyninit1..6`? Still needs the runtime/JNI
-  bring-up; the missing 1/4 sections are expected to be 0.
+- How does Roblox drive `ls_rbx_dyninit1..6`? Needs the runtime/JNI bring-up (Phase 4).
 - AVX2 dispatch still unproven.
 - Exact GoldHEN version string (user item).
 
 ## Next stage plan
-1. Console P1 re-run after `2fcab1e`; expected unresolved names: only the 4 weak dyninit symbols.
-2. Begin the fake JavaVM/JNIEnv path so the engine can actually reach
-   `ls_rbx_dyninit*` and the trap log shows which imports execute.
-3. Use that trap log to order the remaining platform batches (window/GL, media).
+1. Begin Phase 4: fake JavaVM/JNIEnv bring-up so the engine can reach `ls_rbx_dyninit*` and execute imported code.
+2. Order remaining platform batches (window/GL, media) based on execution feedback.
 
 ## Console profile
 Firmware: 13.52 (PS4 Slim, codename Belize) | GoldHEN: "b19" (UNVERIFIED - exact string pending) | Launch method: browser exploit, semi-untethered (re-run after every reboot); homebrew as .pkg installed from /data/pkg via GoldHEN's menu | Graphics: RADV Vulkan 1.3.359 proven on this console (S1v, 2026-12-23) | Roblox APK: **2.750.2046** (x86_64 split; `libroblox.so` sha256 `606787840e852fcaf8d5707cb1c882246d66036a776ed616841c75f75233343d`)

@@ -40,13 +40,14 @@ Full per-relocation tracing: create `/data/axiom/trace_relocs` before launch
 imports bound to the trap stub; `FAIL` = loading failed. A crash inside a
 constructor shows the last `STEP: init ...` line in `last_step.txt`.
 
-## Run 1 (2026-12-23, console): INCONCLUSIVE
+## Run Results (2026-12-23, console)
 
-`libroblox.so` mapped and all relocations applied (593,998 Android-packed +
-560 PLT, `unsupported=0`), clean exit. 509 unique imports had no shim yet.
-`.init_array` holds 2,378 **NULL** entries in this library, so no Roblox
-constructor ran: its real init is driven at runtime from the `ls_rbx_dyninit*`
-sections. Raw log: `docs/logs/P1-run1-20261223.log`.
+- **Run 1:** INCONCLUSIVE - `libroblox.so` mapped and relocations applied (593,998 APS2 + 560 PLT); 509 unresolved imports. Raw log: `docs/logs/P1-run1-20261223.log`.
+- **Run 2:** 51 unresolved (27 expected + 24 core restored). Raw log: `docs/logs/P1-run2-20261223.log`.
+- **Run 3:** 27 unresolved (23 socket entry points + 4 weak dyninit). Raw log: `docs/logs/P1-run3-20261223.log`.
+- **Run 4 (Console PASS):** **4 unresolved** (only the four weak `__start/__stop_ls_rbx_dyninit1/4` symbols, which correctly bind to 0). All 505 non-weak P1 imports—including all socket entry points and Bionic shims—successfully resolved. Raw log: `docs/logs/P1-run4-20261223.log`.
+
+.init_array holds 2,378 **NULL** entries; Roblox's real initialization is driven at runtime from its `ls_rbx_dyninit*` sections, which is the objective of Phase 4 (fake JNI/JavaVM bring-up).
 
 ## Build
 

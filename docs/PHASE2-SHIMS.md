@@ -1,7 +1,8 @@
 # Phase 2 - Bionic compatibility shims
 
-Status: **batches 1-2 implemented** (2026-12-23). Source of truth for the shim
-architecture; the per-batch code lives in `src/shims/`.
+Status: **batches 1-2 implemented and console-verified** (2026-12-23; P1 run 4
+leaves only the four weak dyninit names unresolved). Source of truth for the
+shim architecture; the per-batch code lives in `src/shims/`.
 
 ## 1. Inputs and method
 
@@ -131,8 +132,9 @@ header change fails the build instead of silently corrupting memory.
 - errno translation assumes the host reports its own header's errno values;
   on Orbis the FreeBSD kernel numbers are handled by the same name-based table
   but this needs a console check.
-- GLES/EGL, media codecs and socket address translation are stubs or deferred,
-  by design; they are the later batches above.
+- GLES/EGL and media codecs are stubs or deferred, by design; they are the
+  later batches above. Socket address translation is implemented (batch 2)
+  and console-verified (P1 run 4).
 - `setjmp/longjmp` is x86_64-only; the host test takes the abort fallback.
 
 ## Appendix - the 509 P1 unresolved names by category
