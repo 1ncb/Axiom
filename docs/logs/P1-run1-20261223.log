@@ -1,0 +1,3447 @@
+axiom_log: file=ok udp=off target=n/a screen=off cap=6000 lines
+P1 Roblox loader harness (Phase 1) - APK 2.750.2046 x86_64 split
+P1 file: /data/axiom/lib/libbacktrace-native.so (11584 bytes)
+P1 file: /data/axiom/lib/libdatastore_shared_counter.so (16 bytes)
+P1 file: /data/axiom/lib/libimage_processing_util_jni.so (104 bytes)
+P1 file: /data/axiom/lib/librenderscript-toolkit.so (752 bytes)
+P1 file: /data/axiom/lib/libroblox.so (238208 bytes)
+P1 file: /data/axiom/lib/libsurface_util_jni.so (16 bytes)
+P1 file: /data/axiom/lib/libtrampoline.so (16 bytes)
+P1 file: /data/axiom/lib/libzstd-jni-1.5.7-6.so (1536 bytes)
+P1 /data/axiom/lib: 8 files
+P1 file: /data/axiom/assets/PublicSuffixDatabase.list (264 bytes)
+P1 file: /data/axiom/assets/sentry-debug-meta.properties (8 bytes)
+P1 /data/axiom/assets: 2 files
+STEP: 1 load libroblox.so
+P1 loading /data/axiom/lib/libroblox.so (121905560 bytes)
+libroblox.so: mapped at 0x2077ac000 size=0x841c000 bias=0x2077ac000 span=0x8416438
+libroblox.so: dynsym=1214 PT_TLS: filesz=0 memsz=0 align=0; PT_GNU_EH_FRAME=yes
+P1 NEEDED libandroid.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED libandroid.so (provided)
+P1 NEEDED liblog.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED liblog.so (provided)
+P1 NEEDED libOpenMAXAL.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED libOpenMAXAL.so (provided)
+P1 NEEDED libmediandk.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED libmediandk.so (provided)
+P1 NEEDED libGLESv2.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED libGLESv2.so (provided)
+P1 NEEDED libEGL.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED libEGL.so (provided)
+P1 NEEDED libOpenSLES.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED libOpenSLES.so (provided)
+P1 NEEDED libdl.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED libdl.so (provided)
+P1 NEEDED libm.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED libm.so (provided)
+P1 NEEDED libc.so -> no file in /data/axiom/lib; Orbis/built-in shim
+libroblox.so: DT_NEEDED libc.so (provided)
+P1 unresolved symbol: ALooper_acquire -> trap stub
+P1 unresolved symbol: ANativeWindow_release -> trap stub
+P1 unresolved symbol: AConfiguration_getScreenSize -> trap stub
+P1 unresolved symbol: AAssetManager_fromJava -> trap stub
+P1 unresolved symbol: AConfiguration_fromAssetManager -> trap stub
+P1 unresolved symbol: ALooper_prepare -> trap stub
+P1 unresolved symbol: AAssetManager_open -> trap stub
+P1 unresolved symbol: AAsset_getBuffer -> trap stub
+P1 unresolved symbol: ALooper_removeFd -> trap stub
+P1 unresolved symbol: ANativeWindow_acquire -> trap stub
+P1 unresolved symbol: ANativeWindow_getHeight -> trap stub
+P1 unresolved symbol: AConfiguration_getLanguage -> trap stub
+P1 unresolved symbol: ANativeWindow_fromSurface -> trap stub
+P1 unresolved symbol: AConfiguration_delete -> trap stub
+P1 unresolved symbol: ANativeWindow_getWidth -> trap stub
+P1 unresolved symbol: AConfiguration_getScreenWidthDp -> trap stub
+P1 unresolved symbol: AHardwareBuffer_release -> trap stub
+P1 unresolved symbol: AAsset_getLength -> trap stub
+P1 unresolved symbol: AAsset_close -> trap stub
+P1 unresolved symbol: ALooper_forThread -> trap stub
+P1 unresolved symbol: AConfiguration_getScreenHeightDp -> trap stub
+P1 unresolved symbol: ALooper_release -> trap stub
+P1 unresolved symbol: AConfiguration_getCountry -> trap stub
+P1 unresolved symbol: AAsset_openFileDescriptor -> trap stub
+P1 unresolved symbol: AHardwareBuffer_acquire -> trap stub
+P1 unresolved symbol: ALooper_addFd -> trap stub
+P1 unresolved symbol: AConfiguration_getNavHidden -> trap stub
+P1 unresolved symbol: ALooper_pollOnce -> trap stub
+P1 unresolved symbol: ALooper_wake -> trap stub
+P1 unresolved symbol: AConfiguration_new -> trap stub
+P1 unresolved symbol: __android_log_assert -> trap stub
+P1 unresolved symbol: __android_log_buf_write -> trap stub
+P1 unresolved symbol: __memcpy_chk -> trap stub
+P1 unresolved symbol: __memset_chk -> trap stub
+P1 unresolved symbol: remove -> trap stub
+P1 unresolved symbol: mkdir -> trap stub
+P1 unresolved symbol: rename -> trap stub
+P1 unresolved symbol: system -> trap stub
+P1 unresolved symbol: __strlen_chk -> trap stub
+P1 unresolved symbol: dladdr -> trap stub
+P1 unresolved symbol: dlerror -> trap stub
+P1 unresolved symbol: dlopen -> trap stub
+P1 unresolved symbol: dlsym -> trap stub
+P1 unresolved symbol: __assert -> trap stub
+P1 unresolved symbol: pthread_create -> trap stub
+P1 unresolved symbol: AImage_getTimestamp -> trap stub
+P1 unresolved symbol: AImageReader_newWithUsage -> trap stub
+P1 unresolved symbol: AMediaFormat_setInt32 -> trap stub
+P1 unresolved symbol: AMediaCodec_createEncoderByType -> trap stub
+P1 unresolved symbol: AMediaFormat_getBuffer -> trap stub
+P1 unresolved symbol: AMediaCodec_createCodecByName -> trap stub
+P1 unresolved symbol: AMediaCodec_getInputBuffer -> trap stub
+P1 unresolved symbol: AMediaCodec_getOutputFormat -> trap stub
+P1 unresolved symbol: AMediaCodec_dequeueOutputBuffer -> trap stub
+P1 unresolved symbol: AMediaCodec_configure -> trap stub
+P1 unresolved symbol: AMediaFormat_setString -> trap stub
+P1 unresolved symbol: AMediaFormat_getInt32 -> trap stub
+P1 unresolved symbol: AImage_delete -> trap stub
+P1 unresolved symbol: AMediaCodec_dequeueInputBuffer -> trap stub
+P1 unresolved symbol: AImage_getHardwareBuffer -> trap stub
+P1 unresolved symbol: AMediaCodec_start -> trap stub
+P1 unresolved symbol: AMediaCodec_getOutputBuffer -> trap stub
+P1 unresolved symbol: AMediaCodec_releaseOutputBuffer -> trap stub
+P1 unresolved symbol: AMediaFormat_setBuffer -> trap stub
+P1 unresolved symbol: AMediaFormat_setFloat -> trap stub
+P1 unresolved symbol: AImageReader_acquireNextImage -> trap stub
+P1 unresolved symbol: AMediaFormat_toString -> trap stub
+P1 unresolved symbol: AMediaFormat_new -> trap stub
+P1 unresolved symbol: AMediaCodec_flush -> trap stub
+P1 unresolved symbol: AMediaCodec_createDecoderByType -> trap stub
+P1 unresolved symbol: AMediaCodec_queueInputBuffer -> trap stub
+P1 unresolved symbol: AImageReader_getWindow -> trap stub
+P1 unresolved symbol: AMediaCodec_stop -> trap stub
+P1 unresolved symbol: AMediaCodec_delete -> trap stub
+P1 unresolved symbol: rand -> trap stub
+P1 unresolved symbol: __strncpy_chk -> trap stub
+P1 unresolved symbol: __strncpy_chk2 -> trap stub
+P1 unresolved symbol: feof -> trap stub
+P1 unresolved symbol: setpriority -> trap stub
+P1 unresolved symbol: fseeko -> trap stub
+P1 unresolved symbol: ftello -> trap stub
+P1 unresolved symbol: __fread_chk -> trap stub
+P1 unresolved symbol: fread -> trap stub
+P1 unresolved symbol: __fwrite_chk -> trap stub
+P1 unresolved symbol: __memmove_chk -> trap stub
+P1 unresolved symbol: acos -> trap stub
+P1 unresolved symbol: acosf -> trap stub
+P1 unresolved symbol: asinf -> trap stub
+P1 unresolved symbol: __vsprintf_chk -> trap stub
+P1 unresolved symbol: qsort -> trap stub
+P1 unresolved symbol: __vsnprintf_chk -> trap stub
+P1 unresolved symbol: fseek -> trap stub
+P1 unresolved symbol: tanf -> trap stub
+P1 unresolved symbol: atan2f -> trap stub
+P1 unresolved symbol: ftell -> trap stub
+P1 unresolved symbol: pthread_attr_init -> trap stub
+P1 unresolved symbol: pthread_attr_setdetachstate -> trap stub
+P1 unresolved symbol: pthread_attr_setstacksize -> trap stub
+P1 unresolved symbol: pthread_attr_destroy -> trap stub
+P1 unresolved symbol: pthread_mutexattr_init -> trap stub
+P1 unresolved symbol: pthread_mutexattr_settype -> trap stub
+P1 unresolved symbol: pthread_mutexattr_destroy -> trap stub
+P1 unresolved symbol: sem_init -> trap stub
+P1 unresolved symbol: sem_destroy -> trap stub
+P1 unresolved symbol: sem_wait -> trap stub
+P1 unresolved symbol: sem_post -> trap stub
+P1 unresolved symbol: dlclose -> trap stub
+P1 unresolved symbol: ldexp -> trap stub
+P1 unresolved symbol: __strcpy_chk -> trap stub
+P1 unresolved symbol: __strcat_chk -> trap stub
+P1 unresolved symbol: nextafterf -> trap stub
+P1 unresolved symbol: stat -> trap stub
+P1 unresolved symbol: utime -> trap stub
+P1 unresolved symbol: lstat -> trap stub
+P1 unresolved symbol: getenv -> trap stub
+P1 unresolved symbol: closedir -> trap stub
+P1 unresolved symbol: close -> trap stub
+P1 unresolved symbol: __open_2 -> trap stub
+P1 unresolved symbol: open -> trap stub
+P1 unresolved symbol: read -> trap stub
+P1 unresolved symbol: __write_chk -> trap stub
+P1 unresolved symbol: write -> trap stub
+P1 unresolved symbol: getcwd -> trap stub
+P1 unresolved symbol: __readlink_chk -> trap stub
+P1 unresolved symbol: readlink -> trap stub
+P1 unresolved symbol: rmdir -> trap stub
+P1 unresolved symbol: unlink -> trap stub
+P1 unresolved symbol: opendir -> trap stub
+P1 unresolved symbol: readdir -> trap stub
+P1 unresolved symbol: __strchr_chk -> trap stub
+P1 unresolved symbol: access -> trap stub
+P1 unresolved symbol: fstat -> trap stub
+P1 unresolved symbol: ftruncate -> trap stub
+P1 unresolved symbol: fcntl -> trap stub
+P1 unresolved symbol: pread -> trap stub
+P1 unresolved symbol: pwrite -> trap stub
+P1 unresolved symbol: geteuid -> trap stub
+P1 unresolved symbol: fsync -> trap stub
+P1 unresolved symbol: getpid -> trap stub
+P1 unresolved symbol: utimes -> trap stub
+P1 unresolved symbol: time -> trap stub
+P1 unresolved symbol: strcspn -> trap stub
+P1 unresolved symbol: localtime -> trap stub
+P1 unresolved symbol: strspn -> trap stub
+P1 unresolved symbol: setvbuf -> trap stub
+P1 unresolved symbol: atoi -> trap stub
+P1 unresolved symbol: gmtime -> trap stub
+P1 unresolved symbol: strftime -> trap stub
+P1 unresolved symbol: ZSTD_trace_compress_end -> trap stub
+P1 unresolved symbol: ZSTD_trace_compress_begin -> trap stub
+P1 unresolved symbol: ZSTD_trace_decompress_begin -> trap stub
+P1 unresolved symbol: ZSTD_trace_decompress_end -> trap stub
+P1 unresolved symbol: wmemchr -> trap stub
+P1 unresolved symbol: gethostbyname -> trap stub
+P1 unresolved symbol: getsockname -> trap stub
+P1 unresolved symbol: getsockopt -> trap stub
+P1 unresolved symbol: ioctl -> trap stub
+P1 unresolved symbol: poll -> trap stub
+P1 unresolved symbol: setsockopt -> trap stub
+P1 unresolved symbol: freeaddrinfo -> trap stub
+P1 unresolved symbol: gai_strerror -> trap stub
+P1 unresolved symbol: getaddrinfo -> trap stub
+P1 unresolved symbol: getnameinfo -> trap stub
+P1 unresolved symbol: strtoul -> trap stub
+P1 unresolved symbol: accept -> trap stub
+P1 unresolved symbol: bind -> trap stub
+P1 unresolved symbol: connect -> trap stub
+P1 unresolved symbol: listen -> trap stub
+P1 unresolved symbol: socket -> trap stub
+P1 unresolved symbol: isspace -> trap stub
+P1 unresolved symbol: madvise -> trap stub
+P1 unresolved symbol: mlock -> trap stub
+P1 unresolved symbol: strtol -> trap stub
+P1 unresolved symbol: ferror -> trap stub
+P1 unresolved symbol: fgets -> trap stub
+P1 unresolved symbol: tolower -> trap stub
+P1 unresolved symbol: getentropy -> trap stub
+P1 unresolved symbol: gmtime_r -> trap stub
+P1 unresolved symbol: sscanf -> trap stub
+P1 unresolved symbol: fileno -> trap stub
+P1 unresolved symbol: sigaction -> trap stub
+P1 unresolved symbol: signal -> trap stub
+P1 unresolved symbol: tcgetattr -> trap stub
+P1 unresolved symbol: tcsetattr -> trap stub
+P1 unresolved symbol: shutdown -> trap stub
+P1 unresolved symbol: __cmsg_nxthdr -> trap stub
+P1 unresolved symbol: getpeername -> trap stub
+P1 unresolved symbol: recvfrom -> trap stub
+P1 unresolved symbol: recvmmsg -> trap stub
+P1 unresolved symbol: sendmmsg -> trap stub
+P1 unresolved symbol: sendto -> trap stub
+P1 unresolved symbol: socketpair -> trap stub
+P1 unresolved symbol: lseek -> trap stub
+P1 unresolved symbol: inet_pton -> trap stub
+P1 unresolved symbol: inet_ntop -> trap stub
+P1 unresolved symbol: memrchr -> trap stub
+P1 unresolved symbol: fdopen -> trap stub
+P1 unresolved symbol: __sendto_chk -> trap stub
+P1 unresolved symbol: accept4 -> trap stub
+P1 unresolved symbol: __FD_SET_chk -> trap stub
+P1 unresolved symbol: strerror_r -> trap stub
+P1 unresolved symbol: select -> trap stub
+P1 unresolved symbol: eventfd -> trap stub
+P1 unresolved symbol: if_nametoindex -> trap stub
+P1 unresolved symbol: strpbrk -> trap stub
+P1 unresolved symbol: sendmsg -> trap stub
+P1 unresolved symbol: realpath -> trap stub
+P1 unresolved symbol: strtoll -> trap stub
+P1 unresolved symbol: nan -> trap stub
+P1 unresolved symbol: frexp -> trap stub
+P1 unresolved symbol: modf -> trap stub
+P1 unresolved symbol: localtime_r -> trap stub
+P1 unresolved symbol: mktime -> trap stub
+P1 unresolved symbol: wcslen -> trap stub
+P1 unresolved symbol: sigfillset -> trap stub
+P1 unresolved symbol: pthread_sigmask -> trap stub
+P1 unresolved symbol: prctl -> trap stub
+P1 unresolved symbol: pthread_getschedparam -> trap stub
+P1 unresolved symbol: __gcov_dump -> trap stub
+P1 unresolved symbol: __gcov_flush -> trap stub
+P1 unresolved symbol: __gnu_strerror_r -> trap stub
+P1 unresolved symbol: strcasecmp -> trap stub
+P1 unresolved symbol: __read_chk -> trap stub
+P1 unresolved symbol: strtof -> trap stub
+P1 unresolved symbol: strtoull -> trap stub
+P1 unresolved symbol: strtod -> trap stub
+P1 unresolved symbol: setjmp -> trap stub
+P1 unresolved symbol: longjmp -> trap stub
+P1 unresolved symbol: atof -> trap stub
+P1 unresolved symbol: bsearch -> trap stub
+P1 unresolved symbol: epoll_create1 -> trap stub
+P1 unresolved symbol: epoll_ctl -> trap stub
+P1 unresolved symbol: epoll_wait -> trap stub
+P1 unresolved symbol: timerfd_create -> trap stub
+P1 unresolved symbol: timerfd_settime -> trap stub
+P1 unresolved symbol: recvmsg -> trap stub
+P1 unresolved symbol: atan -> trap stub
+P1 unresolved symbol: glBindRenderbuffer -> trap stub
+P1 unresolved symbol: glTexParameteri -> trap stub
+P1 unresolved symbol: glVertexAttribPointer -> trap stub
+P1 unresolved symbol: glDrawArrays -> trap stub
+P1 unresolved symbol: glRenderbufferStorage -> trap stub
+P1 unresolved symbol: glBindFramebuffer -> trap stub
+P1 unresolved symbol: glBufferData -> trap stub
+P1 unresolved symbol: glLinkProgram -> trap stub
+P1 unresolved symbol: glBlendFuncSeparate -> trap stub
+P1 unresolved symbol: glClearDepthf -> trap stub
+P1 unresolved symbol: glGetActiveUniform -> trap stub
+P1 unresolved symbol: glGetShaderiv -> trap stub
+P1 unresolved symbol: glClearStencil -> trap stub
+P1 unresolved symbol: glFramebufferTexture2D -> trap stub
+P1 unresolved symbol: glGenFramebuffers -> trap stub
+P1 unresolved symbol: glGetIntegerv -> trap stub
+P1 unresolved symbol: glViewport -> trap stub
+P1 unresolved symbol: glDeleteProgram -> trap stub
+P1 unresolved symbol: glDisableVertexAttribArray -> trap stub
+P1 unresolved symbol: glAttachShader -> trap stub
+P1 unresolved symbol: glEnableVertexAttribArray -> trap stub
+P1 unresolved symbol: glGetError -> trap stub
+P1 unresolved symbol: glShaderSource -> trap stub
+P1 unresolved symbol: glCopyTexSubImage2D -> trap stub
+P1 unresolved symbol: glBindTexture -> trap stub
+P1 unresolved symbol: glUniform1i -> trap stub
+P1 unresolved symbol: glCompressedTexImage2D -> trap stub
+P1 unresolved symbol: glEnable -> trap stub
+P1 unresolved symbol: glGetString -> trap stub
+P1 unresolved symbol: glCreateProgram -> trap stub
+P1 unresolved symbol: glBindBuffer -> trap stub
+P1 unresolved symbol: glColorMask -> trap stub
+P1 unresolved symbol: glGenerateMipmap -> trap stub
+P1 unresolved symbol: glBufferSubData -> trap stub
+P1 unresolved symbol: glCompileShader -> trap stub
+P1 unresolved symbol: glScissor -> trap stub
+P1 unresolved symbol: glGenRenderbuffers -> trap stub
+P1 unresolved symbol: glTexImage2D -> trap stub
+P1 unresolved symbol: glDeleteFramebuffers -> trap stub
+P1 unresolved symbol: glBindAttribLocation -> trap stub
+P1 unresolved symbol: glTexParameterfv -> trap stub
+P1 unresolved symbol: glActiveTexture -> trap stub
+P1 unresolved symbol: glGenBuffers -> trap stub
+P1 unresolved symbol: glGetProgramiv -> trap stub
+P1 unresolved symbol: glGetUniformLocation -> trap stub
+P1 unresolved symbol: glTexSubImage2D -> trap stub
+P1 unresolved symbol: glCreateShader -> trap stub
+P1 unresolved symbol: glDeleteTextures -> trap stub
+P1 unresolved symbol: glReleaseShaderCompiler -> trap stub
+P1 unresolved symbol: glGenTextures -> trap stub
+P1 unresolved symbol: glBlendFunc -> trap stub
+P1 unresolved symbol: glDepthFunc -> trap stub
+P1 unresolved symbol: glDrawElements -> trap stub
+P1 unresolved symbol: glReadPixels -> trap stub
+P1 unresolved symbol: glDeleteShader -> trap stub
+P1 unresolved symbol: glCompressedTexSubImage2D -> trap stub
+P1 unresolved symbol: glDepthMask -> trap stub
+P1 unresolved symbol: glDeleteBuffers -> trap stub
+P1 unresolved symbol: glDisable -> trap stub
+P1 unresolved symbol: glPixelStorei -> trap stub
+P1 unresolved symbol: glStencilFunc -> trap stub
+P1 unresolved symbol: glUseProgram -> trap stub
+P1 unresolved symbol: glDeleteRenderbuffers -> trap stub
+P1 unresolved symbol: glStencilMask -> trap stub
+P1 unresolved symbol: glCheckFramebufferStatus -> trap stub
+P1 unresolved symbol: glPolygonOffset -> trap stub
+P1 unresolved symbol: glClearColor -> trap stub
+P1 unresolved symbol: glTexParameterf -> trap stub
+P1 unresolved symbol: glClear -> trap stub
+P1 unresolved symbol: glCullFace -> trap stub
+P1 unresolved symbol: glFramebufferRenderbuffer -> trap stub
+P1 unresolved symbol: glStencilOp -> trap stub
+P1 unresolved symbol: eglCreateContext -> trap stub
+P1 unresolved symbol: eglDestroyContext -> trap stub
+P1 unresolved symbol: eglGetProcAddress -> trap stub
+P1 unresolved symbol: eglCreateWindowSurface -> trap stub
+P1 unresolved symbol: eglGetConfigAttrib -> trap stub
+P1 unresolved symbol: eglSwapBuffers -> trap stub
+P1 unresolved symbol: eglDestroySurface -> trap stub
+P1 unresolved symbol: eglGetDisplay -> trap stub
+P1 unresolved symbol: eglGetError -> trap stub
+P1 unresolved symbol: eglChooseConfig -> trap stub
+P1 unresolved symbol: eglQuerySurface -> trap stub
+P1 unresolved symbol: eglGetCurrentContext -> trap stub
+P1 unresolved symbol: eglCreatePbufferSurface -> trap stub
+P1 unresolved symbol: eglMakeCurrent -> trap stub
+P1 unresolved symbol: eglTerminate -> trap stub
+P1 unresolved symbol: eglInitialize -> trap stub
+P1 unresolved symbol: eglSwapInterval -> trap stub
+P1 unresolved symbol: clock -> trap stub
+P1 unresolved symbol: atan2 -> trap stub
+P1 unresolved symbol: wmemcmp -> trap stub
+P1 unresolved symbol: atoll -> trap stub
+P1 unresolved symbol: atanf -> trap stub
+P1 unresolved symbol: asin -> trap stub
+P1 unresolved symbol: cosh -> trap stub
+P1 unresolved symbol: sinh -> trap stub
+P1 unresolved symbol: tanh -> trap stub
+P1 unresolved symbol: tan -> trap stub
+P1 unresolved symbol: remquof -> trap stub
+P1 unresolved symbol: cbrtf -> trap stub
+P1 unresolved symbol: modff -> trap stub
+P1 unresolved symbol: scalbn -> trap stub
+P1 unresolved symbol: hypotf -> trap stub
+P1 unresolved symbol: coshf -> trap stub
+P1 unresolved symbol: sinhf -> trap stub
+P1 unresolved symbol: tanhf -> trap stub
+P1 unresolved symbol: atol -> trap stub
+P1 unresolved symbol: localeconv -> trap stub
+P1 unresolved symbol: fscanf -> trap stub
+P1 unresolved symbol: gettid -> trap stub
+P1 unresolved symbol: erfcf -> trap stub
+P1 unresolved symbol: raise -> trap stub
+P1 unresolved symbol: clearerr -> trap stub
+P1 unresolved symbol: strncasecmp -> trap stub
+P1 unresolved symbol: __FD_ISSET_chk -> trap stub
+P1 unresolved symbol: gethostname -> trap stub
+P1 unresolved symbol: puts -> trap stub
+P1 unresolved symbol: pthread_attr_setschedparam -> trap stub
+P1 unresolved symbol: difftime -> trap stub
+P1 unresolved symbol: exp -> trap stub
+P1 unresolved symbol: pow -> trap stub
+P1 unresolved symbol: fmod -> trap stub
+P1 unresolved symbol: log -> trap stub
+P1 unresolved symbol: log2 -> trap stub
+P1 unresolved symbol: log10 -> trap stub
+P1 unresolved symbol: sin -> trap stub
+P1 unresolved symbol: cos -> trap stub
+P1 unresolved symbol: frexpf -> trap stub
+P1 unresolved symbol: remainderf -> trap stub
+P1 unresolved symbol: getppid -> trap stub
+P1 unresolved symbol: ldexpf -> trap stub
+P1 unresolved symbol: finitef -> trap stub
+P1 unresolved symbol: srand -> trap stub
+P1 unresolved symbol: nextafter -> trap stub
+P1 unresolved symbol: erff -> trap stub
+P1 unresolved symbol: cbrt -> trap stub
+P1 unresolved symbol: ilogb -> trap stub
+P1 unresolved symbol: posix_fallocate -> trap stub
+P1 unresolved symbol: sched_get_priority_max -> trap stub
+P1 unresolved symbol: sched_setscheduler -> trap stub
+P1 unresolved symbol: __pread_chk -> trap stub
+P1 unresolved symbol: sigaltstack -> trap stub
+P1 unresolved symbol: getpagesize -> trap stub
+P1 unresolved symbol: fork -> trap stub
+P1 unresolved symbol: waitpid -> trap stub
+P1 unresolved symbol: execv -> trap stub
+P1 unresolved symbol: execve -> trap stub
+P1 unresolved symbol: getopt_long -> trap stub
+P1 unresolved symbol: getuid -> trap stub
+P1 unresolved symbol: sched_getscheduler -> trap stub
+P1 unresolved symbol: sched_getparam -> trap stub
+P1 unresolved symbol: getpriority -> trap stub
+P1 unresolved symbol: uname -> trap stub
+P1 unresolved symbol: tzset -> trap stub
+P1 unresolved symbol: writev -> trap stub
+P1 unresolved symbol: sigemptyset -> trap stub
+P1 unresolved symbol: pread64 -> trap stub
+P1 unresolved symbol: ptrace -> trap stub
+P1 unresolved symbol: pipe -> trap stub
+P1 unresolved symbol: pthread_condattr_init -> trap stub
+P1 unresolved symbol: pthread_condattr_setclock -> trap stub
+P1 unresolved symbol: pthread_condattr_destroy -> trap stub
+P1 unresolved symbol: ldiv -> trap stub
+P1 unresolved symbol: sched_get_priority_min -> trap stub
+P1 unresolved symbol: pthread_setschedparam -> trap stub
+P1 unresolved symbol: epoll_create -> trap stub
+P1 unresolved symbol: __FD_CLR_chk -> trap stub
+P1 unresolved symbol: expm1 -> trap stub
+P1 unresolved symbol: if_indextoname -> trap stub
+P1 unresolved symbol: _Exit -> trap stub
+P1 unresolved symbol: sched_getcpu -> trap stub
+P1 unresolved symbol: statvfs -> trap stub
+P1 unresolved symbol: mallinfo -> trap stub
+P1 unresolved symbol: msync -> trap stub
+P1 unresolved symbol: fgetc -> trap stub
+P1 unresolved symbol: ungetc -> trap stub
+P1 unresolved symbol: pthread_setname_np -> trap stub
+P1 unresolved symbol: pthread_getattr_np -> trap stub
+P1 unresolved symbol: pthread_attr_getstack -> trap stub
+P1 unresolved symbol: arc4random_buf -> trap stub
+P1 unresolved symbol: sysinfo -> trap stub
+P1 unresolved symbol: getc -> trap stub
+P1 unresolved symbol: ungetwc -> trap stub
+P1 unresolved symbol: getwc -> trap stub
+P1 unresolved symbol: fputwc -> trap stub
+P1 unresolved symbol: newlocale -> trap stub
+P1 unresolved symbol: uselocale -> trap stub
+P1 unresolved symbol: vsscanf -> trap stub
+P1 unresolved symbol: strftime_l -> trap stub
+P1 unresolved symbol: mbsrtowcs -> trap stub
+P1 unresolved symbol: freelocale -> trap stub
+P1 unresolved symbol: strcoll_l -> trap stub
+P1 unresolved symbol: strxfrm_l -> trap stub
+P1 unresolved symbol: wcscoll_l -> trap stub
+P1 unresolved symbol: wcsxfrm_l -> trap stub
+P1 unresolved symbol: iswlower_l -> trap stub
+P1 unresolved symbol: iswspace_l -> trap stub
+P1 unresolved symbol: iswprint_l -> trap stub
+P1 unresolved symbol: iswblank_l -> trap stub
+P1 unresolved symbol: iswcntrl_l -> trap stub
+P1 unresolved symbol: iswupper_l -> trap stub
+P1 unresolved symbol: iswalpha_l -> trap stub
+P1 unresolved symbol: iswdigit_l -> trap stub
+P1 unresolved symbol: iswpunct_l -> trap stub
+P1 unresolved symbol: iswxdigit_l -> trap stub
+P1 unresolved symbol: towupper_l -> trap stub
+P1 unresolved symbol: towlower_l -> trap stub
+P1 unresolved symbol: btowc -> trap stub
+P1 unresolved symbol: wctob -> trap stub
+P1 unresolved symbol: wcsnrtombs -> trap stub
+P1 unresolved symbol: wcrtomb -> trap stub
+P1 unresolved symbol: mbsnrtowcs -> trap stub
+P1 unresolved symbol: mbrtowc -> trap stub
+P1 unresolved symbol: mbtowc -> trap stub
+P1 unresolved symbol: __ctype_get_mb_cur_max -> trap stub
+P1 unresolved symbol: mbrlen -> trap stub
+P1 unresolved symbol: strtoll_l -> trap stub
+P1 unresolved symbol: strtoull_l -> trap stub
+P1 unresolved symbol: strtold_l -> trap stub
+P1 unresolved symbol: sinf -> trap stub
+P1 unresolved symbol: sincosf -> trap stub
+P1 unresolved symbol: exp2 -> trap stub
+P1 unresolved symbol: sincos -> trap stub
+P1 unresolved symbol: llroundf -> trap stub
+P1 unresolved symbol: llroundl -> trap stub
+P1 unresolved symbol: exp2f -> trap stub
+P1 unresolved symbol: lroundf -> trap stub
+P1 unresolved symbol: log10f -> trap stub
+P1 unresolved symbol: llround -> trap stub
+P1 unresolved symbol: logf -> trap stub
+P1 unresolved symbol: powf -> trap stub
+P1 unresolved symbol: fmodf -> trap stub
+P1 unresolved symbol: log2f -> trap stub
+P1 unresolved symbol: expf -> trap stub
+P1 unresolved symbol: floorf -> trap stub
+P1 unresolved symbol: lround -> trap stub
+P1 unresolved symbol: roundl -> trap stub
+P1 unresolved symbol: cosf -> trap stub
+P1 unresolved symbol: ceilf -> trap stub
+P1 unresolved symbol: strncat -> trap stub
+P1 unresolved symbol: AMediaFormat_delete -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_I_FRAME_INTERVAL -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_HEIGHT -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_BIT_RATE -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_SAMPLE_RATE -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_COLOR_FORMAT -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_STRIDE -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_CHANNEL_COUNT -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_FRAME_RATE -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_MIME -> trap stub
+P1 unresolved symbol: AImageReader_delete -> trap stub
+P1 unresolved symbol: AMEDIAFORMAT_KEY_WIDTH -> trap stub
+P1 unresolved symbol: glGetProgramInfoLog -> trap stub
+P1 unresolved symbol: glGetShaderInfoLog -> trap stub
+P1 unresolved symbol: in6addr_any -> trap stub
+P1 unresolved symbol: round -> trap stub
+P1 unresolved symbol: optarg -> trap stub
+P1 unresolved symbol: optind -> trap stub
+P1 unresolved symbol: tzname -> trap stub
+P1 unresolved symbol: daylight -> trap stub
+P1 unresolved symbol: timezone -> trap stub
+P1 unresolved symbol: environ -> trap stub
+P1 unresolved symbol: in6addr_loopback -> trap stub
+P1 unresolved symbol: __start_ls_rbx_dyninit1 -> trap stub
+P1 unresolved symbol: __stop_ls_rbx_dyninit1 -> trap stub
+P1 unresolved symbol: __start_ls_rbx_dyninit4 -> trap stub
+P1 unresolved symbol: __stop_ls_rbx_dyninit4 -> trap stub
+P1 unresolved symbol: __stack_chk_guard -> trap stub
+P1 unresolved symbol: fchmod -> trap stub
+P1 unresolved symbol: fchown -> trap stub
+P1 unresolved symbol: mremap -> trap stub
+libroblox.so: DT_ANDROID_RELA: 593998 relocations decoded (header count 593998)
+libroblox.so: relocations: RELA=0 JMPREL=560 RELR=0 android=2172773 unsupported=0
+libroblox.so: relocations by type: RELATIVE=593911 GLOB_DAT=65 JUMP_SLOT=560 64=22 DTPMOD64=0 DTPOFF64=0 IRELATIVE=0
+P1 loaded modules=1 unresolved_names=509 trap_calls=0
+P1 unresolved[0]: ALooper_acquire (x1)
+P1 unresolved[1]: ANativeWindow_release (x1)
+P1 unresolved[2]: AConfiguration_getScreenSize (x1)
+P1 unresolved[3]: AAssetManager_fromJava (x1)
+P1 unresolved[4]: AConfiguration_fromAssetManager (x1)
+P1 unresolved[5]: ALooper_prepare (x1)
+P1 unresolved[6]: AAssetManager_open (x1)
+P1 unresolved[7]: AAsset_getBuffer (x1)
+P1 unresolved[8]: ALooper_removeFd (x1)
+P1 unresolved[9]: ANativeWindow_acquire (x1)
+P1 unresolved[10]: ANativeWindow_getHeight (x1)
+P1 unresolved[11]: AConfiguration_getLanguage (x1)
+P1 unresolved[12]: ANativeWindow_fromSurface (x1)
+P1 unresolved[13]: AConfiguration_delete (x1)
+P1 unresolved[14]: ANativeWindow_getWidth (x1)
+P1 unresolved[15]: AConfiguration_getScreenWidthDp (x1)
+P1 unresolved[16]: AHardwareBuffer_release (x1)
+P1 unresolved[17]: AAsset_getLength (x1)
+P1 unresolved[18]: AAsset_close (x1)
+P1 unresolved[19]: ALooper_forThread (x1)
+P1 unresolved[20]: AConfiguration_getScreenHeightDp (x1)
+P1 unresolved[21]: ALooper_release (x1)
+P1 unresolved[22]: AConfiguration_getCountry (x1)
+P1 unresolved[23]: AAsset_openFileDescriptor (x1)
+P1 unresolved[24]: AHardwareBuffer_acquire (x1)
+P1 unresolved[25]: ALooper_addFd (x1)
+P1 unresolved[26]: AConfiguration_getNavHidden (x1)
+P1 unresolved[27]: ALooper_pollOnce (x1)
+P1 unresolved[28]: ALooper_wake (x1)
+P1 unresolved[29]: AConfiguration_new (x1)
+P1 unresolved[30]: __android_log_assert (x1)
+P1 unresolved[31]: __android_log_buf_write (x1)
+P1 unresolved[32]: __memcpy_chk (x1)
+P1 unresolved[33]: __memset_chk (x1)
+P1 unresolved[34]: remove (x1)
+P1 unresolved[35]: mkdir (x2)
+P1 unresolved[36]: rename (x1)
+P1 unresolved[37]: system (x1)
+P1 unresolved[38]: __strlen_chk (x1)
+P1 unresolved[39]: dladdr (x1)
+P1 unresolved[40]: dlerror (x1)
+P1 unresolved[41]: dlopen (x1)
+P1 unresolved[42]: dlsym (x1)
+P1 unresolved[43]: __assert (x1)
+P1 unresolved[44]: pthread_create (x1)
+P1 unresolved[45]: AImage_getTimestamp (x1)
+P1 unresolved[46]: AImageReader_newWithUsage (x1)
+P1 unresolved[47]: AMediaFormat_setInt32 (x1)
+P1 unresolved[48]: AMediaCodec_createEncoderByType (x1)
+P1 unresolved[49]: AMediaFormat_getBuffer (x1)
+P1 unresolved[50]: AMediaCodec_createCodecByName (x1)
+P1 unresolved[51]: AMediaCodec_getInputBuffer (x1)
+P1 unresolved[52]: AMediaCodec_getOutputFormat (x1)
+P1 unresolved[53]: AMediaCodec_dequeueOutputBuffer (x1)
+P1 unresolved[54]: AMediaCodec_configure (x1)
+P1 unresolved[55]: AMediaFormat_setString (x1)
+P1 unresolved[56]: AMediaFormat_getInt32 (x1)
+P1 unresolved[57]: AImage_delete (x1)
+P1 unresolved[58]: AMediaCodec_dequeueInputBuffer (x1)
+P1 unresolved[59]: AImage_getHardwareBuffer (x1)
+P1 unresolved[60]: AMediaCodec_start (x1)
+P1 unresolved[61]: AMediaCodec_getOutputBuffer (x1)
+P1 unresolved[62]: AMediaCodec_releaseOutputBuffer (x1)
+P1 unresolved[63]: AMediaFormat_setBuffer (x1)
+P1 unresolved[64]: AMediaFormat_setFloat (x1)
+P1 unresolved[65]: AImageReader_acquireNextImage (x1)
+P1 unresolved[66]: AMediaFormat_toString (x1)
+P1 unresolved[67]: AMediaFormat_new (x1)
+P1 unresolved[68]: AMediaCodec_flush (x1)
+P1 unresolved[69]: AMediaCodec_createDecoderByType (x1)
+P1 unresolved[70]: AMediaCodec_queueInputBuffer (x1)
+P1 unresolved[71]: AImageReader_getWindow (x1)
+P1 unresolved[72]: AMediaCodec_stop (x1)
+P1 unresolved[73]: AMediaCodec_delete (x2)
+P1 unresolved[74]: rand (x1)
+P1 unresolved[75]: __strncpy_chk (x1)
+P1 unresolved[76]: __strncpy_chk2 (x1)
+P1 unresolved[77]: feof (x1)
+P1 unresolved[78]: setpriority (x1)
+P1 unresolved[79]: fseeko (x1)
+P1 unresolved[80]: ftello (x1)
+P1 unresolved[81]: __fread_chk (x1)
+P1 unresolved[82]: fread (x2)
+P1 unresolved[83]: __fwrite_chk (x1)
+P1 unresolved[84]: __memmove_chk (x1)
+P1 unresolved[85]: acos (x2)
+P1 unresolved[86]: acosf (x1)
+P1 unresolved[87]: asinf (x1)
+P1 unresolved[88]: __vsprintf_chk (x1)
+P1 unresolved[89]: qsort (x1)
+P1 unresolved[90]: __vsnprintf_chk (x1)
+P1 unresolved[91]: fseek (x1)
+P1 unresolved[92]: tanf (x1)
+P1 unresolved[93]: atan2f (x1)
+P1 unresolved[94]: ftell (x1)
+P1 unresolved[95]: pthread_attr_init (x1)
+P1 unresolved[96]: pthread_attr_setdetachstate (x1)
+P1 unresolved[97]: pthread_attr_setstacksize (x1)
+P1 unresolved[98]: pthread_attr_destroy (x1)
+P1 unresolved[99]: pthread_mutexattr_init (x1)
+P1 unresolved[100]: pthread_mutexattr_settype (x1)
+P1 unresolved[101]: pthread_mutexattr_destroy (x1)
+P1 unresolved[102]: sem_init (x1)
+P1 unresolved[103]: sem_destroy (x1)
+P1 unresolved[104]: sem_wait (x1)
+P1 unresolved[105]: sem_post (x1)
+P1 unresolved[106]: dlclose (x1)
+P1 unresolved[107]: ldexp (x2)
+P1 unresolved[108]: __strcpy_chk (x1)
+P1 unresolved[109]: __strcat_chk (x1)
+P1 unresolved[110]: nextafterf (x1)
+P1 unresolved[111]: stat (x2)
+P1 unresolved[112]: utime (x1)
+P1 unresolved[113]: lstat (x2)
+P1 unresolved[114]: getenv (x1)
+P1 unresolved[115]: closedir (x1)
+P1 unresolved[116]: close (x2)
+P1 unresolved[117]: __open_2 (x1)
+P1 unresolved[118]: open (x1)
+P1 unresolved[119]: read (x2)
+P1 unresolved[120]: __write_chk (x1)
+P1 unresolved[121]: write (x2)
+P1 unresolved[122]: getcwd (x2)
+P1 unresolved[123]: __readlink_chk (x1)
+P1 unresolved[124]: readlink (x2)
+P1 unresolved[125]: rmdir (x2)
+P1 unresolved[126]: unlink (x2)
+P1 unresolved[127]: opendir (x1)
+P1 unresolved[128]: readdir (x1)
+P1 unresolved[129]: __strchr_chk (x1)
+P1 unresolved[130]: access (x2)
+P1 unresolved[131]: fstat (x2)
+P1 unresolved[132]: ftruncate (x2)
+P1 unresolved[133]: fcntl (x2)
+P1 unresolved[134]: pread (x2)
+P1 unresolved[135]: pwrite (x2)
+P1 unresolved[136]: geteuid (x2)
+P1 unresolved[137]: fsync (x1)
+P1 unresolved[138]: getpid (x1)
+P1 unresolved[139]: utimes (x1)
+P1 unresolved[140]: time (x1)
+P1 unresolved[141]: strcspn (x1)
+P1 unresolved[142]: localtime (x1)
+P1 unresolved[143]: strspn (x1)
+P1 unresolved[144]: setvbuf (x1)
+P1 unresolved[145]: atoi (x1)
+P1 unresolved[146]: gmtime (x1)
+P1 unresolved[147]: strftime (x1)
+P1 unresolved[148]: ZSTD_trace_compress_end (x2)
+P1 unresolved[149]: ZSTD_trace_compress_begin (x2)
+P1 unresolved[150]: ZSTD_trace_decompress_begin (x2)
+P1 unresolved[151]: ZSTD_trace_decompress_end (x2)
+P1 unresolved[152]: wmemchr (x1)
+P1 unresolved[153]: gethostbyname (x1)
+P1 unresolved[154]: getsockname (x1)
+P1 unresolved[155]: getsockopt (x1)
+P1 unresolved[156]: ioctl (x1)
+P1 unresolved[157]: poll (x1)
+P1 unresolved[158]: setsockopt (x1)
+P1 unresolved[159]: freeaddrinfo (x1)
+P1 unresolved[160]: gai_strerror (x1)
+P1 unresolved[161]: getaddrinfo (x1)
+P1 unresolved[162]: getnameinfo (x1)
+P1 unresolved[163]: strtoul (x1)
+P1 unresolved[164]: accept (x1)
+P1 unresolved[165]: bind (x1)
+P1 unresolved[166]: connect (x1)
+P1 unresolved[167]: listen (x1)
+P1 unresolved[168]: socket (x1)
+P1 unresolved[169]: isspace (x1)
+P1 unresolved[170]: madvise (x1)
+P1 unresolved[171]: mlock (x1)
+P1 unresolved[172]: strtol (x1)
+P1 unresolved[173]: ferror (x1)
+P1 unresolved[174]: fgets (x1)
+P1 unresolved[175]: tolower (x1)
+P1 unresolved[176]: getentropy (x2)
+P1 unresolved[177]: gmtime_r (x1)
+P1 unresolved[178]: sscanf (x1)
+P1 unresolved[179]: fileno (x1)
+P1 unresolved[180]: sigaction (x1)
+P1 unresolved[181]: signal (x1)
+P1 unresolved[182]: tcgetattr (x1)
+P1 unresolved[183]: tcsetattr (x1)
+P1 unresolved[184]: shutdown (x1)
+P1 unresolved[185]: __cmsg_nxthdr (x1)
+P1 unresolved[186]: getpeername (x1)
+P1 unresolved[187]: recvfrom (x1)
+P1 unresolved[188]: recvmmsg (x1)
+P1 unresolved[189]: sendmmsg (x1)
+P1 unresolved[190]: sendto (x1)
+P1 unresolved[191]: socketpair (x1)
+P1 unresolved[192]: lseek (x1)
+P1 unresolved[193]: inet_pton (x1)
+P1 unresolved[194]: inet_ntop (x1)
+P1 unresolved[195]: memrchr (x1)
+P1 unresolved[196]: fdopen (x1)
+P1 unresolved[197]: __sendto_chk (x1)
+P1 unresolved[198]: accept4 (x1)
+P1 unresolved[199]: __FD_SET_chk (x1)
+P1 unresolved[200]: strerror_r (x1)
+P1 unresolved[201]: select (x1)
+P1 unresolved[202]: eventfd (x1)
+P1 unresolved[203]: if_nametoindex (x1)
+P1 unresolved[204]: strpbrk (x1)
+P1 unresolved[205]: sendmsg (x1)
+P1 unresolved[206]: realpath (x1)
+P1 unresolved[207]: strtoll (x1)
+P1 unresolved[208]: nan (x1)
+P1 unresolved[209]: frexp (x2)
+P1 unresolved[210]: modf (x2)
+P1 unresolved[211]: localtime_r (x1)
+P1 unresolved[212]: mktime (x1)
+P1 unresolved[213]: wcslen (x1)
+P1 unresolved[214]: sigfillset (x1)
+P1 unresolved[215]: pthread_sigmask (x1)
+P1 unresolved[216]: prctl (x1)
+P1 unresolved[217]: pthread_getschedparam (x1)
+P1 unresolved[218]: __gcov_dump (x2)
+P1 unresolved[219]: __gcov_flush (x2)
+P1 unresolved[220]: __gnu_strerror_r (x1)
+P1 unresolved[221]: strcasecmp (x1)
+P1 unresolved[222]: __read_chk (x1)
+P1 unresolved[223]: strtof (x1)
+P1 unresolved[224]: strtoull (x1)
+P1 unresolved[225]: strtod (x1)
+P1 unresolved[226]: setjmp (x1)
+P1 unresolved[227]: longjmp (x2)
+P1 unresolved[228]: atof (x1)
+P1 unresolved[229]: bsearch (x1)
+P1 unresolved[230]: epoll_create1 (x1)
+P1 unresolved[231]: epoll_ctl (x1)
+P1 unresolved[232]: epoll_wait (x1)
+P1 unresolved[233]: timerfd_create (x1)
+P1 unresolved[234]: timerfd_settime (x1)
+P1 unresolved[235]: recvmsg (x1)
+P1 unresolved[236]: atan (x2)
+P1 unresolved[237]: glBindRenderbuffer (x1)
+P1 unresolved[238]: glTexParameteri (x1)
+P1 unresolved[239]: glVertexAttribPointer (x1)
+P1 unresolved[240]: glDrawArrays (x1)
+P1 unresolved[241]: glRenderbufferStorage (x1)
+P1 unresolved[242]: glBindFramebuffer (x1)
+P1 unresolved[243]: glBufferData (x1)
+P1 unresolved[244]: glLinkProgram (x1)
+P1 unresolved[245]: glBlendFuncSeparate (x1)
+P1 unresolved[246]: glClearDepthf (x1)
+P1 unresolved[247]: glGetActiveUniform (x1)
+P1 unresolved[248]: glGetShaderiv (x1)
+P1 unresolved[249]: glClearStencil (x1)
+P1 unresolved[250]: glFramebufferTexture2D (x1)
+P1 unresolved[251]: glGenFramebuffers (x1)
+P1 unresolved[252]: glGetIntegerv (x1)
+P1 unresolved[253]: glViewport (x1)
+P1 unresolved[254]: glDeleteProgram (x1)
+P1 unresolved[255]: glDisableVertexAttribArray (x1)
+P1 unresolved[256]: glAttachShader (x1)
+P1 unresolved[257]: glEnableVertexAttribArray (x1)
+P1 unresolved[258]: glGetError (x1)
+P1 unresolved[259]: glShaderSource (x1)
+P1 unresolved[260]: glCopyTexSubImage2D (x1)
+P1 unresolved[261]: glBindTexture (x1)
+P1 unresolved[262]: glUniform1i (x1)
+P1 unresolved[263]: glCompressedTexImage2D (x1)
+P1 unresolved[264]: glEnable (x1)
+P1 unresolved[265]: glGetString (x1)
+P1 unresolved[266]: glCreateProgram (x1)
+P1 unresolved[267]: glBindBuffer (x1)
+P1 unresolved[268]: glColorMask (x1)
+P1 unresolved[269]: glGenerateMipmap (x1)
+P1 unresolved[270]: glBufferSubData (x1)
+P1 unresolved[271]: glCompileShader (x1)
+P1 unresolved[272]: glScissor (x1)
+P1 unresolved[273]: glGenRenderbuffers (x1)
+P1 unresolved[274]: glTexImage2D (x1)
+P1 unresolved[275]: glDeleteFramebuffers (x1)
+P1 unresolved[276]: glBindAttribLocation (x1)
+P1 unresolved[277]: glTexParameterfv (x1)
+P1 unresolved[278]: glActiveTexture (x1)
+P1 unresolved[279]: glGenBuffers (x1)
+P1 unresolved[280]: glGetProgramiv (x1)
+P1 unresolved[281]: glGetUniformLocation (x1)
+P1 unresolved[282]: glTexSubImage2D (x1)
+P1 unresolved[283]: glCreateShader (x1)
+P1 unresolved[284]: glDeleteTextures (x1)
+P1 unresolved[285]: glReleaseShaderCompiler (x1)
+P1 unresolved[286]: glGenTextures (x1)
+P1 unresolved[287]: glBlendFunc (x1)
+P1 unresolved[288]: glDepthFunc (x1)
+P1 unresolved[289]: glDrawElements (x1)
+P1 unresolved[290]: glReadPixels (x1)
+P1 unresolved[291]: glDeleteShader (x1)
+P1 unresolved[292]: glCompressedTexSubImage2D (x1)
+P1 unresolved[293]: glDepthMask (x1)
+P1 unresolved[294]: glDeleteBuffers (x1)
+P1 unresolved[295]: glDisable (x1)
+P1 unresolved[296]: glPixelStorei (x1)
+P1 unresolved[297]: glStencilFunc (x1)
+P1 unresolved[298]: glUseProgram (x1)
+P1 unresolved[299]: glDeleteRenderbuffers (x1)
+P1 unresolved[300]: glStencilMask (x1)
+P1 unresolved[301]: glCheckFramebufferStatus (x1)
+P1 unresolved[302]: glPolygonOffset (x1)
+P1 unresolved[303]: glClearColor (x1)
+P1 unresolved[304]: glTexParameterf (x1)
+P1 unresolved[305]: glClear (x1)
+P1 unresolved[306]: glCullFace (x1)
+P1 unresolved[307]: glFramebufferRenderbuffer (x1)
+P1 unresolved[308]: glStencilOp (x1)
+P1 unresolved[309]: eglCreateContext (x1)
+P1 unresolved[310]: eglDestroyContext (x1)
+P1 unresolved[311]: eglGetProcAddress (x1)
+P1 unresolved[312]: eglCreateWindowSurface (x1)
+P1 unresolved[313]: eglGetConfigAttrib (x1)
+P1 unresolved[314]: eglSwapBuffers (x1)
+P1 unresolved[315]: eglDestroySurface (x1)
+P1 unresolved[316]: eglGetDisplay (x1)
+P1 unresolved[317]: eglGetError (x1)
+P1 unresolved[318]: eglChooseConfig (x1)
+P1 unresolved[319]: eglQuerySurface (x1)
+P1 unresolved[320]: eglGetCurrentContext (x1)
+P1 unresolved[321]: eglCreatePbufferSurface (x1)
+P1 unresolved[322]: eglMakeCurrent (x1)
+P1 unresolved[323]: eglTerminate (x1)
+P1 unresolved[324]: eglInitialize (x1)
+P1 unresolved[325]: eglSwapInterval (x1)
+P1 unresolved[326]: clock (x1)
+P1 unresolved[327]: atan2 (x2)
+P1 unresolved[328]: wmemcmp (x1)
+P1 unresolved[329]: atoll (x1)
+P1 unresolved[330]: atanf (x1)
+P1 unresolved[331]: asin (x2)
+P1 unresolved[332]: cosh (x2)
+P1 unresolved[333]: sinh (x2)
+P1 unresolved[334]: tanh (x2)
+P1 unresolved[335]: tan (x2)
+P1 unresolved[336]: remquof (x1)
+P1 unresolved[337]: cbrtf (x1)
+P1 unresolved[338]: modff (x1)
+P1 unresolved[339]: scalbn (x1)
+P1 unresolved[340]: hypotf (x1)
+P1 unresolved[341]: coshf (x1)
+P1 unresolved[342]: sinhf (x1)
+P1 unresolved[343]: tanhf (x1)
+P1 unresolved[344]: atol (x1)
+P1 unresolved[345]: localeconv (x1)
+P1 unresolved[346]: fscanf (x1)
+P1 unresolved[347]: gettid (x1)
+P1 unresolved[348]: erfcf (x1)
+P1 unresolved[349]: raise (x1)
+P1 unresolved[350]: clearerr (x1)
+P1 unresolved[351]: strncasecmp (x1)
+P1 unresolved[352]: __FD_ISSET_chk (x1)
+P1 unresolved[353]: gethostname (x1)
+P1 unresolved[354]: puts (x1)
+P1 unresolved[355]: pthread_attr_setschedparam (x1)
+P1 unresolved[356]: difftime (x1)
+P1 unresolved[357]: exp (x2)
+P1 unresolved[358]: pow (x2)
+P1 unresolved[359]: fmod (x2)
+P1 unresolved[360]: log (x2)
+P1 unresolved[361]: log2 (x2)
+P1 unresolved[362]: log10 (x2)
+P1 unresolved[363]: sin (x2)
+P1 unresolved[364]: cos (x2)
+P1 unresolved[365]: frexpf (x1)
+P1 unresolved[366]: remainderf (x1)
+P1 unresolved[367]: getppid (x1)
+P1 unresolved[368]: ldexpf (x1)
+P1 unresolved[369]: finitef (x1)
+P1 unresolved[370]: srand (x1)
+P1 unresolved[371]: nextafter (x1)
+P1 unresolved[372]: erff (x1)
+P1 unresolved[373]: cbrt (x1)
+P1 unresolved[374]: ilogb (x1)
+P1 unresolved[375]: posix_fallocate (x1)
+P1 unresolved[376]: sched_get_priority_max (x1)
+P1 unresolved[377]: sched_setscheduler (x1)
+P1 unresolved[378]: __pread_chk (x1)
+P1 unresolved[379]: sigaltstack (x1)
+P1 unresolved[380]: getpagesize (x1)
+P1 unresolved[381]: fork (x1)
+P1 unresolved[382]: waitpid (x1)
+P1 unresolved[383]: execv (x1)
+P1 unresolved[384]: execve (x1)
+P1 unresolved[385]: getopt_long (x1)
+P1 unresolved[386]: getuid (x1)
+P1 unresolved[387]: sched_getscheduler (x1)
+P1 unresolved[388]: sched_getparam (x1)
+P1 unresolved[389]: getpriority (x1)
+P1 unresolved[390]: uname (x1)
+P1 unresolved[391]: tzset (x1)
+P1 unresolved[392]: writev (x1)
+P1 unresolved[393]: sigemptyset (x1)
+P1 unresolved[394]: pread64 (x1)
+P1 unresolved[395]: ptrace (x1)
+P1 unresolved[396]: pipe (x1)
+P1 unresolved[397]: pthread_condattr_init (x1)
+P1 unresolved[398]: pthread_condattr_setclock (x1)
+P1 unresolved[399]: pthread_condattr_destroy (x1)
+P1 unresolved[400]: ldiv (x1)
+P1 unresolved[401]: sched_get_priority_min (x1)
+P1 unresolved[402]: pthread_setschedparam (x1)
+P1 unresolved[403]: epoll_create (x1)
+P1 unresolved[404]: __FD_CLR_chk (x1)
+P1 unresolved[405]: expm1 (x1)
+P1 unresolved[406]: if_indextoname (x1)
+P1 unresolved[407]: _Exit (x1)
+P1 unresolved[408]: sched_getcpu (x1)
+P1 unresolved[409]: statvfs (x1)
+P1 unresolved[410]: mallinfo (x1)
+P1 unresolved[411]: msync (x1)
+P1 unresolved[412]: fgetc (x1)
+P1 unresolved[413]: ungetc (x1)
+P1 unresolved[414]: pthread_setname_np (x1)
+P1 unresolved[415]: pthread_getattr_np (x1)
+P1 unresolved[416]: pthread_attr_getstack (x1)
+P1 unresolved[417]: arc4random_buf (x1)
+P1 unresolved[418]: sysinfo (x1)
+P1 unresolved[419]: getc (x1)
+P1 unresolved[420]: ungetwc (x1)
+P1 unresolved[421]: getwc (x1)
+P1 unresolved[422]: fputwc (x1)
+P1 unresolved[423]: newlocale (x1)
+P1 unresolved[424]: uselocale (x1)
+P1 unresolved[425]: vsscanf (x1)
+P1 unresolved[426]: strftime_l (x1)
+P1 unresolved[427]: mbsrtowcs (x1)
+P1 unresolved[428]: freelocale (x1)
+P1 unresolved[429]: strcoll_l (x1)
+P1 unresolved[430]: strxfrm_l (x1)
+P1 unresolved[431]: wcscoll_l (x1)
+P1 unresolved[432]: wcsxfrm_l (x1)
+P1 unresolved[433]: iswlower_l (x1)
+P1 unresolved[434]: iswspace_l (x1)
+P1 unresolved[435]: iswprint_l (x1)
+P1 unresolved[436]: iswblank_l (x1)
+P1 unresolved[437]: iswcntrl_l (x1)
+P1 unresolved[438]: iswupper_l (x1)
+P1 unresolved[439]: iswalpha_l (x1)
+P1 unresolved[440]: iswdigit_l (x1)
+P1 unresolved[441]: iswpunct_l (x1)
+P1 unresolved[442]: iswxdigit_l (x1)
+P1 unresolved[443]: towupper_l (x1)
+P1 unresolved[444]: towlower_l (x1)
+P1 unresolved[445]: btowc (x1)
+P1 unresolved[446]: wctob (x1)
+P1 unresolved[447]: wcsnrtombs (x1)
+P1 unresolved[448]: wcrtomb (x1)
+P1 unresolved[449]: mbsnrtowcs (x1)
+P1 unresolved[450]: mbrtowc (x1)
+P1 unresolved[451]: mbtowc (x1)
+P1 unresolved[452]: __ctype_get_mb_cur_max (x1)
+P1 unresolved[453]: mbrlen (x1)
+P1 unresolved[454]: strtoll_l (x1)
+P1 unresolved[455]: strtoull_l (x1)
+P1 unresolved[456]: strtold_l (x1)
+P1 unresolved[457]: sinf (x1)
+P1 unresolved[458]: sincosf (x1)
+P1 unresolved[459]: exp2 (x1)
+P1 unresolved[460]: sincos (x1)
+P1 unresolved[461]: llroundf (x1)
+P1 unresolved[462]: llroundl (x1)
+P1 unresolved[463]: exp2f (x1)
+P1 unresolved[464]: lroundf (x1)
+P1 unresolved[465]: log10f (x1)
+P1 unresolved[466]: llround (x1)
+P1 unresolved[467]: logf (x1)
+P1 unresolved[468]: powf (x1)
+P1 unresolved[469]: fmodf (x1)
+P1 unresolved[470]: log2f (x1)
+P1 unresolved[471]: expf (x1)
+P1 unresolved[472]: floorf (x1)
+P1 unresolved[473]: lround (x1)
+P1 unresolved[474]: roundl (x1)
+P1 unresolved[475]: cosf (x1)
+P1 unresolved[476]: ceilf (x1)
+P1 unresolved[477]: strncat (x1)
+P1 unresolved[478]: AMediaFormat_delete (x1)
+P1 unresolved[479]: AMEDIAFORMAT_KEY_I_FRAME_INTERVAL (x1)
+P1 unresolved[480]: AMEDIAFORMAT_KEY_HEIGHT (x1)
+P1 unresolved[481]: AMEDIAFORMAT_KEY_BIT_RATE (x1)
+P1 unresolved[482]: AMEDIAFORMAT_KEY_SAMPLE_RATE (x1)
+P1 unresolved[483]: AMEDIAFORMAT_KEY_COLOR_FORMAT (x1)
+P1 unresolved[484]: AMEDIAFORMAT_KEY_STRIDE (x1)
+P1 unresolved[485]: AMEDIAFORMAT_KEY_CHANNEL_COUNT (x1)
+P1 unresolved[486]: AMEDIAFORMAT_KEY_FRAME_RATE (x1)
+P1 unresolved[487]: AMEDIAFORMAT_KEY_MIME (x1)
+P1 unresolved[488]: AImageReader_delete (x1)
+P1 unresolved[489]: AMEDIAFORMAT_KEY_WIDTH (x1)
+P1 unresolved[490]: glGetProgramInfoLog (x1)
+P1 unresolved[491]: glGetShaderInfoLog (x1)
+P1 unresolved[492]: in6addr_any (x1)
+P1 unresolved[493]: round (x1)
+P1 unresolved[494]: optarg (x1)
+P1 unresolved[495]: optind (x1)
+P1 unresolved[496]: tzname (x1)
+P1 unresolved[497]: daylight (x1)
+P1 unresolved[498]: timezone (x1)
+P1 unresolved[499]: environ (x1)
+P1 unresolved[500]: in6addr_loopback (x1)
+P1 unresolved[501]: __start_ls_rbx_dyninit1 (x1)
+P1 unresolved[502]: __stop_ls_rbx_dyninit1 (x1)
+P1 unresolved[503]: __start_ls_rbx_dyninit4 (x1)
+P1 unresolved[504]: __stop_ls_rbx_dyninit4 (x1)
+P1 unresolved[505]: __stack_chk_guard (x1)
+P1 unresolved[506]: fchmod (x1)
+P1 unresolved[507]: fchown (x1)
+P1 unresolved[508]: mremap (x1)
+STEP: 2 run initializers
+P1 initializers for libroblox.so
+STEP: init libroblox.so 1/2378 fn=0
+STEP: init libroblox.so 2/2378 fn=0
+STEP: init libroblox.so 3/2378 fn=0
+STEP: init libroblox.so 4/2378 fn=0
+STEP: init libroblox.so 5/2378 fn=0
+STEP: init libroblox.so 6/2378 fn=0
+STEP: init libroblox.so 7/2378 fn=0
+STEP: init libroblox.so 8/2378 fn=0
+STEP: init libroblox.so 9/2378 fn=0
+STEP: init libroblox.so 10/2378 fn=0
+STEP: init libroblox.so 11/2378 fn=0
+STEP: init libroblox.so 12/2378 fn=0
+STEP: init libroblox.so 13/2378 fn=0
+STEP: init libroblox.so 14/2378 fn=0
+STEP: init libroblox.so 15/2378 fn=0
+STEP: init libroblox.so 16/2378 fn=0
+STEP: init libroblox.so 17/2378 fn=0
+STEP: init libroblox.so 18/2378 fn=0
+STEP: init libroblox.so 19/2378 fn=0
+STEP: init libroblox.so 20/2378 fn=0
+STEP: init libroblox.so 21/2378 fn=0
+STEP: init libroblox.so 22/2378 fn=0
+STEP: init libroblox.so 23/2378 fn=0
+STEP: init libroblox.so 24/2378 fn=0
+STEP: init libroblox.so 25/2378 fn=0
+STEP: init libroblox.so 26/2378 fn=0
+STEP: init libroblox.so 27/2378 fn=0
+STEP: init libroblox.so 28/2378 fn=0
+STEP: init libroblox.so 29/2378 fn=0
+STEP: init libroblox.so 30/2378 fn=0
+STEP: init libroblox.so 31/2378 fn=0
+STEP: init libroblox.so 32/2378 fn=0
+STEP: init libroblox.so 33/2378 fn=0
+STEP: init libroblox.so 34/2378 fn=0
+STEP: init libroblox.so 35/2378 fn=0
+STEP: init libroblox.so 36/2378 fn=0
+STEP: init libroblox.so 37/2378 fn=0
+STEP: init libroblox.so 38/2378 fn=0
+STEP: init libroblox.so 39/2378 fn=0
+STEP: init libroblox.so 40/2378 fn=0
+STEP: init libroblox.so 41/2378 fn=0
+STEP: init libroblox.so 42/2378 fn=0
+STEP: init libroblox.so 43/2378 fn=0
+STEP: init libroblox.so 44/2378 fn=0
+STEP: init libroblox.so 45/2378 fn=0
+STEP: init libroblox.so 46/2378 fn=0
+STEP: init libroblox.so 47/2378 fn=0
+STEP: init libroblox.so 48/2378 fn=0
+STEP: init libroblox.so 49/2378 fn=0
+STEP: init libroblox.so 50/2378 fn=0
+STEP: init libroblox.so 51/2378 fn=0
+STEP: init libroblox.so 52/2378 fn=0
+STEP: init libroblox.so 53/2378 fn=0
+STEP: init libroblox.so 54/2378 fn=0
+STEP: init libroblox.so 55/2378 fn=0
+STEP: init libroblox.so 56/2378 fn=0
+STEP: init libroblox.so 57/2378 fn=0
+STEP: init libroblox.so 58/2378 fn=0
+STEP: init libroblox.so 59/2378 fn=0
+STEP: init libroblox.so 60/2378 fn=0
+STEP: init libroblox.so 61/2378 fn=0
+STEP: init libroblox.so 62/2378 fn=0
+STEP: init libroblox.so 63/2378 fn=0
+STEP: init libroblox.so 64/2378 fn=0
+STEP: init libroblox.so 65/2378 fn=0
+STEP: init libroblox.so 66/2378 fn=0
+STEP: init libroblox.so 67/2378 fn=0
+STEP: init libroblox.so 68/2378 fn=0
+STEP: init libroblox.so 69/2378 fn=0
+STEP: init libroblox.so 70/2378 fn=0
+STEP: init libroblox.so 71/2378 fn=0
+STEP: init libroblox.so 72/2378 fn=0
+STEP: init libroblox.so 73/2378 fn=0
+STEP: init libroblox.so 74/2378 fn=0
+STEP: init libroblox.so 75/2378 fn=0
+STEP: init libroblox.so 76/2378 fn=0
+STEP: init libroblox.so 77/2378 fn=0
+STEP: init libroblox.so 78/2378 fn=0
+STEP: init libroblox.so 79/2378 fn=0
+STEP: init libroblox.so 80/2378 fn=0
+STEP: init libroblox.so 81/2378 fn=0
+STEP: init libroblox.so 82/2378 fn=0
+STEP: init libroblox.so 83/2378 fn=0
+STEP: init libroblox.so 84/2378 fn=0
+STEP: init libroblox.so 85/2378 fn=0
+STEP: init libroblox.so 86/2378 fn=0
+STEP: init libroblox.so 87/2378 fn=0
+STEP: init libroblox.so 88/2378 fn=0
+STEP: init libroblox.so 89/2378 fn=0
+STEP: init libroblox.so 90/2378 fn=0
+STEP: init libroblox.so 91/2378 fn=0
+STEP: init libroblox.so 92/2378 fn=0
+STEP: init libroblox.so 93/2378 fn=0
+STEP: init libroblox.so 94/2378 fn=0
+STEP: init libroblox.so 95/2378 fn=0
+STEP: init libroblox.so 96/2378 fn=0
+STEP: init libroblox.so 97/2378 fn=0
+STEP: init libroblox.so 98/2378 fn=0
+STEP: init libroblox.so 99/2378 fn=0
+STEP: init libroblox.so 100/2378 fn=0
+STEP: init libroblox.so 101/2378 fn=0
+STEP: init libroblox.so 102/2378 fn=0
+STEP: init libroblox.so 103/2378 fn=0
+STEP: init libroblox.so 104/2378 fn=0
+STEP: init libroblox.so 105/2378 fn=0
+STEP: init libroblox.so 106/2378 fn=0
+STEP: init libroblox.so 107/2378 fn=0
+STEP: init libroblox.so 108/2378 fn=0
+STEP: init libroblox.so 109/2378 fn=0
+STEP: init libroblox.so 110/2378 fn=0
+STEP: init libroblox.so 111/2378 fn=0
+STEP: init libroblox.so 112/2378 fn=0
+STEP: init libroblox.so 113/2378 fn=0
+STEP: init libroblox.so 114/2378 fn=0
+STEP: init libroblox.so 115/2378 fn=0
+STEP: init libroblox.so 116/2378 fn=0
+STEP: init libroblox.so 117/2378 fn=0
+STEP: init libroblox.so 118/2378 fn=0
+STEP: init libroblox.so 119/2378 fn=0
+STEP: init libroblox.so 120/2378 fn=0
+STEP: init libroblox.so 121/2378 fn=0
+STEP: init libroblox.so 122/2378 fn=0
+STEP: init libroblox.so 123/2378 fn=0
+STEP: init libroblox.so 124/2378 fn=0
+STEP: init libroblox.so 125/2378 fn=0
+STEP: init libroblox.so 126/2378 fn=0
+STEP: init libroblox.so 127/2378 fn=0
+STEP: init libroblox.so 128/2378 fn=0
+STEP: init libroblox.so 129/2378 fn=0
+STEP: init libroblox.so 130/2378 fn=0
+STEP: init libroblox.so 131/2378 fn=0
+STEP: init libroblox.so 132/2378 fn=0
+STEP: init libroblox.so 133/2378 fn=0
+STEP: init libroblox.so 134/2378 fn=0
+STEP: init libroblox.so 135/2378 fn=0
+STEP: init libroblox.so 136/2378 fn=0
+STEP: init libroblox.so 137/2378 fn=0
+STEP: init libroblox.so 138/2378 fn=0
+STEP: init libroblox.so 139/2378 fn=0
+STEP: init libroblox.so 140/2378 fn=0
+STEP: init libroblox.so 141/2378 fn=0
+STEP: init libroblox.so 142/2378 fn=0
+STEP: init libroblox.so 143/2378 fn=0
+STEP: init libroblox.so 144/2378 fn=0
+STEP: init libroblox.so 145/2378 fn=0
+STEP: init libroblox.so 146/2378 fn=0
+STEP: init libroblox.so 147/2378 fn=0
+STEP: init libroblox.so 148/2378 fn=0
+STEP: init libroblox.so 149/2378 fn=0
+STEP: init libroblox.so 150/2378 fn=0
+STEP: init libroblox.so 151/2378 fn=0
+STEP: init libroblox.so 152/2378 fn=0
+STEP: init libroblox.so 153/2378 fn=0
+STEP: init libroblox.so 154/2378 fn=0
+STEP: init libroblox.so 155/2378 fn=0
+STEP: init libroblox.so 156/2378 fn=0
+STEP: init libroblox.so 157/2378 fn=0
+STEP: init libroblox.so 158/2378 fn=0
+STEP: init libroblox.so 159/2378 fn=0
+STEP: init libroblox.so 160/2378 fn=0
+STEP: init libroblox.so 161/2378 fn=0
+STEP: init libroblox.so 162/2378 fn=0
+STEP: init libroblox.so 163/2378 fn=0
+STEP: init libroblox.so 164/2378 fn=0
+STEP: init libroblox.so 165/2378 fn=0
+STEP: init libroblox.so 166/2378 fn=0
+STEP: init libroblox.so 167/2378 fn=0
+STEP: init libroblox.so 168/2378 fn=0
+STEP: init libroblox.so 169/2378 fn=0
+STEP: init libroblox.so 170/2378 fn=0
+STEP: init libroblox.so 171/2378 fn=0
+STEP: init libroblox.so 172/2378 fn=0
+STEP: init libroblox.so 173/2378 fn=0
+STEP: init libroblox.so 174/2378 fn=0
+STEP: init libroblox.so 175/2378 fn=0
+STEP: init libroblox.so 176/2378 fn=0
+STEP: init libroblox.so 177/2378 fn=0
+STEP: init libroblox.so 178/2378 fn=0
+STEP: init libroblox.so 179/2378 fn=0
+STEP: init libroblox.so 180/2378 fn=0
+STEP: init libroblox.so 181/2378 fn=0
+STEP: init libroblox.so 182/2378 fn=0
+STEP: init libroblox.so 183/2378 fn=0
+STEP: init libroblox.so 184/2378 fn=0
+STEP: init libroblox.so 185/2378 fn=0
+STEP: init libroblox.so 186/2378 fn=0
+STEP: init libroblox.so 187/2378 fn=0
+STEP: init libroblox.so 188/2378 fn=0
+STEP: init libroblox.so 189/2378 fn=0
+STEP: init libroblox.so 190/2378 fn=0
+STEP: init libroblox.so 191/2378 fn=0
+STEP: init libroblox.so 192/2378 fn=0
+STEP: init libroblox.so 193/2378 fn=0
+STEP: init libroblox.so 194/2378 fn=0
+STEP: init libroblox.so 195/2378 fn=0
+STEP: init libroblox.so 196/2378 fn=0
+STEP: init libroblox.so 197/2378 fn=0
+STEP: init libroblox.so 198/2378 fn=0
+STEP: init libroblox.so 199/2378 fn=0
+STEP: init libroblox.so 200/2378 fn=0
+STEP: init libroblox.so 201/2378 fn=0
+STEP: init libroblox.so 202/2378 fn=0
+STEP: init libroblox.so 203/2378 fn=0
+STEP: init libroblox.so 204/2378 fn=0
+STEP: init libroblox.so 205/2378 fn=0
+STEP: init libroblox.so 206/2378 fn=0
+STEP: init libroblox.so 207/2378 fn=0
+STEP: init libroblox.so 208/2378 fn=0
+STEP: init libroblox.so 209/2378 fn=0
+STEP: init libroblox.so 210/2378 fn=0
+STEP: init libroblox.so 211/2378 fn=0
+STEP: init libroblox.so 212/2378 fn=0
+STEP: init libroblox.so 213/2378 fn=0
+STEP: init libroblox.so 214/2378 fn=0
+STEP: init libroblox.so 215/2378 fn=0
+STEP: init libroblox.so 216/2378 fn=0
+STEP: init libroblox.so 217/2378 fn=0
+STEP: init libroblox.so 218/2378 fn=0
+STEP: init libroblox.so 219/2378 fn=0
+STEP: init libroblox.so 220/2378 fn=0
+STEP: init libroblox.so 221/2378 fn=0
+STEP: init libroblox.so 222/2378 fn=0
+STEP: init libroblox.so 223/2378 fn=0
+STEP: init libroblox.so 224/2378 fn=0
+STEP: init libroblox.so 225/2378 fn=0
+STEP: init libroblox.so 226/2378 fn=0
+STEP: init libroblox.so 227/2378 fn=0
+STEP: init libroblox.so 228/2378 fn=0
+STEP: init libroblox.so 229/2378 fn=0
+STEP: init libroblox.so 230/2378 fn=0
+STEP: init libroblox.so 231/2378 fn=0
+STEP: init libroblox.so 232/2378 fn=0
+STEP: init libroblox.so 233/2378 fn=0
+STEP: init libroblox.so 234/2378 fn=0
+STEP: init libroblox.so 235/2378 fn=0
+STEP: init libroblox.so 236/2378 fn=0
+STEP: init libroblox.so 237/2378 fn=0
+STEP: init libroblox.so 238/2378 fn=0
+STEP: init libroblox.so 239/2378 fn=0
+STEP: init libroblox.so 240/2378 fn=0
+STEP: init libroblox.so 241/2378 fn=0
+STEP: init libroblox.so 242/2378 fn=0
+STEP: init libroblox.so 243/2378 fn=0
+STEP: init libroblox.so 244/2378 fn=0
+STEP: init libroblox.so 245/2378 fn=0
+STEP: init libroblox.so 246/2378 fn=0
+STEP: init libroblox.so 247/2378 fn=0
+STEP: init libroblox.so 248/2378 fn=0
+STEP: init libroblox.so 249/2378 fn=0
+STEP: init libroblox.so 250/2378 fn=0
+STEP: init libroblox.so 251/2378 fn=0
+STEP: init libroblox.so 252/2378 fn=0
+STEP: init libroblox.so 253/2378 fn=0
+STEP: init libroblox.so 254/2378 fn=0
+STEP: init libroblox.so 255/2378 fn=0
+STEP: init libroblox.so 256/2378 fn=0
+STEP: init libroblox.so 257/2378 fn=0
+STEP: init libroblox.so 258/2378 fn=0
+STEP: init libroblox.so 259/2378 fn=0
+STEP: init libroblox.so 260/2378 fn=0
+STEP: init libroblox.so 261/2378 fn=0
+STEP: init libroblox.so 262/2378 fn=0
+STEP: init libroblox.so 263/2378 fn=0
+STEP: init libroblox.so 264/2378 fn=0
+STEP: init libroblox.so 265/2378 fn=0
+STEP: init libroblox.so 266/2378 fn=0
+STEP: init libroblox.so 267/2378 fn=0
+STEP: init libroblox.so 268/2378 fn=0
+STEP: init libroblox.so 269/2378 fn=0
+STEP: init libroblox.so 270/2378 fn=0
+STEP: init libroblox.so 271/2378 fn=0
+STEP: init libroblox.so 272/2378 fn=0
+STEP: init libroblox.so 273/2378 fn=0
+STEP: init libroblox.so 274/2378 fn=0
+STEP: init libroblox.so 275/2378 fn=0
+STEP: init libroblox.so 276/2378 fn=0
+STEP: init libroblox.so 277/2378 fn=0
+STEP: init libroblox.so 278/2378 fn=0
+STEP: init libroblox.so 279/2378 fn=0
+STEP: init libroblox.so 280/2378 fn=0
+STEP: init libroblox.so 281/2378 fn=0
+STEP: init libroblox.so 282/2378 fn=0
+STEP: init libroblox.so 283/2378 fn=0
+STEP: init libroblox.so 284/2378 fn=0
+STEP: init libroblox.so 285/2378 fn=0
+STEP: init libroblox.so 286/2378 fn=0
+STEP: init libroblox.so 287/2378 fn=0
+STEP: init libroblox.so 288/2378 fn=0
+STEP: init libroblox.so 289/2378 fn=0
+STEP: init libroblox.so 290/2378 fn=0
+STEP: init libroblox.so 291/2378 fn=0
+STEP: init libroblox.so 292/2378 fn=0
+STEP: init libroblox.so 293/2378 fn=0
+STEP: init libroblox.so 294/2378 fn=0
+STEP: init libroblox.so 295/2378 fn=0
+STEP: init libroblox.so 296/2378 fn=0
+STEP: init libroblox.so 297/2378 fn=0
+STEP: init libroblox.so 298/2378 fn=0
+STEP: init libroblox.so 299/2378 fn=0
+STEP: init libroblox.so 300/2378 fn=0
+STEP: init libroblox.so 301/2378 fn=0
+STEP: init libroblox.so 302/2378 fn=0
+STEP: init libroblox.so 303/2378 fn=0
+STEP: init libroblox.so 304/2378 fn=0
+STEP: init libroblox.so 305/2378 fn=0
+STEP: init libroblox.so 306/2378 fn=0
+STEP: init libroblox.so 307/2378 fn=0
+STEP: init libroblox.so 308/2378 fn=0
+STEP: init libroblox.so 309/2378 fn=0
+STEP: init libroblox.so 310/2378 fn=0
+STEP: init libroblox.so 311/2378 fn=0
+STEP: init libroblox.so 312/2378 fn=0
+STEP: init libroblox.so 313/2378 fn=0
+STEP: init libroblox.so 314/2378 fn=0
+STEP: init libroblox.so 315/2378 fn=0
+STEP: init libroblox.so 316/2378 fn=0
+STEP: init libroblox.so 317/2378 fn=0
+STEP: init libroblox.so 318/2378 fn=0
+STEP: init libroblox.so 319/2378 fn=0
+STEP: init libroblox.so 320/2378 fn=0
+STEP: init libroblox.so 321/2378 fn=0
+STEP: init libroblox.so 322/2378 fn=0
+STEP: init libroblox.so 323/2378 fn=0
+STEP: init libroblox.so 324/2378 fn=0
+STEP: init libroblox.so 325/2378 fn=0
+STEP: init libroblox.so 326/2378 fn=0
+STEP: init libroblox.so 327/2378 fn=0
+STEP: init libroblox.so 328/2378 fn=0
+STEP: init libroblox.so 329/2378 fn=0
+STEP: init libroblox.so 330/2378 fn=0
+STEP: init libroblox.so 331/2378 fn=0
+STEP: init libroblox.so 332/2378 fn=0
+STEP: init libroblox.so 333/2378 fn=0
+STEP: init libroblox.so 334/2378 fn=0
+STEP: init libroblox.so 335/2378 fn=0
+STEP: init libroblox.so 336/2378 fn=0
+STEP: init libroblox.so 337/2378 fn=0
+STEP: init libroblox.so 338/2378 fn=0
+STEP: init libroblox.so 339/2378 fn=0
+STEP: init libroblox.so 340/2378 fn=0
+STEP: init libroblox.so 341/2378 fn=0
+STEP: init libroblox.so 342/2378 fn=0
+STEP: init libroblox.so 343/2378 fn=0
+STEP: init libroblox.so 344/2378 fn=0
+STEP: init libroblox.so 345/2378 fn=0
+STEP: init libroblox.so 346/2378 fn=0
+STEP: init libroblox.so 347/2378 fn=0
+STEP: init libroblox.so 348/2378 fn=0
+STEP: init libroblox.so 349/2378 fn=0
+STEP: init libroblox.so 350/2378 fn=0
+STEP: init libroblox.so 351/2378 fn=0
+STEP: init libroblox.so 352/2378 fn=0
+STEP: init libroblox.so 353/2378 fn=0
+STEP: init libroblox.so 354/2378 fn=0
+STEP: init libroblox.so 355/2378 fn=0
+STEP: init libroblox.so 356/2378 fn=0
+STEP: init libroblox.so 357/2378 fn=0
+STEP: init libroblox.so 358/2378 fn=0
+STEP: init libroblox.so 359/2378 fn=0
+STEP: init libroblox.so 360/2378 fn=0
+STEP: init libroblox.so 361/2378 fn=0
+STEP: init libroblox.so 362/2378 fn=0
+STEP: init libroblox.so 363/2378 fn=0
+STEP: init libroblox.so 364/2378 fn=0
+STEP: init libroblox.so 365/2378 fn=0
+STEP: init libroblox.so 366/2378 fn=0
+STEP: init libroblox.so 367/2378 fn=0
+STEP: init libroblox.so 368/2378 fn=0
+STEP: init libroblox.so 369/2378 fn=0
+STEP: init libroblox.so 370/2378 fn=0
+STEP: init libroblox.so 371/2378 fn=0
+STEP: init libroblox.so 372/2378 fn=0
+STEP: init libroblox.so 373/2378 fn=0
+STEP: init libroblox.so 374/2378 fn=0
+STEP: init libroblox.so 375/2378 fn=0
+STEP: init libroblox.so 376/2378 fn=0
+STEP: init libroblox.so 377/2378 fn=0
+STEP: init libroblox.so 378/2378 fn=0
+STEP: init libroblox.so 379/2378 fn=0
+STEP: init libroblox.so 380/2378 fn=0
+STEP: init libroblox.so 381/2378 fn=0
+STEP: init libroblox.so 382/2378 fn=0
+STEP: init libroblox.so 383/2378 fn=0
+STEP: init libroblox.so 384/2378 fn=0
+STEP: init libroblox.so 385/2378 fn=0
+STEP: init libroblox.so 386/2378 fn=0
+STEP: init libroblox.so 387/2378 fn=0
+STEP: init libroblox.so 388/2378 fn=0
+STEP: init libroblox.so 389/2378 fn=0
+STEP: init libroblox.so 390/2378 fn=0
+STEP: init libroblox.so 391/2378 fn=0
+STEP: init libroblox.so 392/2378 fn=0
+STEP: init libroblox.so 393/2378 fn=0
+STEP: init libroblox.so 394/2378 fn=0
+STEP: init libroblox.so 395/2378 fn=0
+STEP: init libroblox.so 396/2378 fn=0
+STEP: init libroblox.so 397/2378 fn=0
+STEP: init libroblox.so 398/2378 fn=0
+STEP: init libroblox.so 399/2378 fn=0
+STEP: init libroblox.so 400/2378 fn=0
+STEP: init libroblox.so 401/2378 fn=0
+STEP: init libroblox.so 402/2378 fn=0
+STEP: init libroblox.so 403/2378 fn=0
+STEP: init libroblox.so 404/2378 fn=0
+STEP: init libroblox.so 405/2378 fn=0
+STEP: init libroblox.so 406/2378 fn=0
+STEP: init libroblox.so 407/2378 fn=0
+STEP: init libroblox.so 408/2378 fn=0
+STEP: init libroblox.so 409/2378 fn=0
+STEP: init libroblox.so 410/2378 fn=0
+STEP: init libroblox.so 411/2378 fn=0
+STEP: init libroblox.so 412/2378 fn=0
+STEP: init libroblox.so 413/2378 fn=0
+STEP: init libroblox.so 414/2378 fn=0
+STEP: init libroblox.so 415/2378 fn=0
+STEP: init libroblox.so 416/2378 fn=0
+STEP: init libroblox.so 417/2378 fn=0
+STEP: init libroblox.so 418/2378 fn=0
+STEP: init libroblox.so 419/2378 fn=0
+STEP: init libroblox.so 420/2378 fn=0
+STEP: init libroblox.so 421/2378 fn=0
+STEP: init libroblox.so 422/2378 fn=0
+STEP: init libroblox.so 423/2378 fn=0
+STEP: init libroblox.so 424/2378 fn=0
+STEP: init libroblox.so 425/2378 fn=0
+STEP: init libroblox.so 426/2378 fn=0
+STEP: init libroblox.so 427/2378 fn=0
+STEP: init libroblox.so 428/2378 fn=0
+STEP: init libroblox.so 429/2378 fn=0
+STEP: init libroblox.so 430/2378 fn=0
+STEP: init libroblox.so 431/2378 fn=0
+STEP: init libroblox.so 432/2378 fn=0
+STEP: init libroblox.so 433/2378 fn=0
+STEP: init libroblox.so 434/2378 fn=0
+STEP: init libroblox.so 435/2378 fn=0
+STEP: init libroblox.so 436/2378 fn=0
+STEP: init libroblox.so 437/2378 fn=0
+STEP: init libroblox.so 438/2378 fn=0
+STEP: init libroblox.so 439/2378 fn=0
+STEP: init libroblox.so 440/2378 fn=0
+STEP: init libroblox.so 441/2378 fn=0
+STEP: init libroblox.so 442/2378 fn=0
+STEP: init libroblox.so 443/2378 fn=0
+STEP: init libroblox.so 444/2378 fn=0
+STEP: init libroblox.so 445/2378 fn=0
+STEP: init libroblox.so 446/2378 fn=0
+STEP: init libroblox.so 447/2378 fn=0
+STEP: init libroblox.so 448/2378 fn=0
+STEP: init libroblox.so 449/2378 fn=0
+STEP: init libroblox.so 450/2378 fn=0
+STEP: init libroblox.so 451/2378 fn=0
+STEP: init libroblox.so 452/2378 fn=0
+STEP: init libroblox.so 453/2378 fn=0
+STEP: init libroblox.so 454/2378 fn=0
+STEP: init libroblox.so 455/2378 fn=0
+STEP: init libroblox.so 456/2378 fn=0
+STEP: init libroblox.so 457/2378 fn=0
+STEP: init libroblox.so 458/2378 fn=0
+STEP: init libroblox.so 459/2378 fn=0
+STEP: init libroblox.so 460/2378 fn=0
+STEP: init libroblox.so 461/2378 fn=0
+STEP: init libroblox.so 462/2378 fn=0
+STEP: init libroblox.so 463/2378 fn=0
+STEP: init libroblox.so 464/2378 fn=0
+STEP: init libroblox.so 465/2378 fn=0
+STEP: init libroblox.so 466/2378 fn=0
+STEP: init libroblox.so 467/2378 fn=0
+STEP: init libroblox.so 468/2378 fn=0
+STEP: init libroblox.so 469/2378 fn=0
+STEP: init libroblox.so 470/2378 fn=0
+STEP: init libroblox.so 471/2378 fn=0
+STEP: init libroblox.so 472/2378 fn=0
+STEP: init libroblox.so 473/2378 fn=0
+STEP: init libroblox.so 474/2378 fn=0
+STEP: init libroblox.so 475/2378 fn=0
+STEP: init libroblox.so 476/2378 fn=0
+STEP: init libroblox.so 477/2378 fn=0
+STEP: init libroblox.so 478/2378 fn=0
+STEP: init libroblox.so 479/2378 fn=0
+STEP: init libroblox.so 480/2378 fn=0
+STEP: init libroblox.so 481/2378 fn=0
+STEP: init libroblox.so 482/2378 fn=0
+STEP: init libroblox.so 483/2378 fn=0
+STEP: init libroblox.so 484/2378 fn=0
+STEP: init libroblox.so 485/2378 fn=0
+STEP: init libroblox.so 486/2378 fn=0
+STEP: init libroblox.so 487/2378 fn=0
+STEP: init libroblox.so 488/2378 fn=0
+STEP: init libroblox.so 489/2378 fn=0
+STEP: init libroblox.so 490/2378 fn=0
+STEP: init libroblox.so 491/2378 fn=0
+STEP: init libroblox.so 492/2378 fn=0
+STEP: init libroblox.so 493/2378 fn=0
+STEP: init libroblox.so 494/2378 fn=0
+STEP: init libroblox.so 495/2378 fn=0
+STEP: init libroblox.so 496/2378 fn=0
+STEP: init libroblox.so 497/2378 fn=0
+STEP: init libroblox.so 498/2378 fn=0
+STEP: init libroblox.so 499/2378 fn=0
+STEP: init libroblox.so 500/2378 fn=0
+STEP: init libroblox.so 501/2378 fn=0
+STEP: init libroblox.so 502/2378 fn=0
+STEP: init libroblox.so 503/2378 fn=0
+STEP: init libroblox.so 504/2378 fn=0
+STEP: init libroblox.so 505/2378 fn=0
+STEP: init libroblox.so 506/2378 fn=0
+STEP: init libroblox.so 507/2378 fn=0
+STEP: init libroblox.so 508/2378 fn=0
+STEP: init libroblox.so 509/2378 fn=0
+STEP: init libroblox.so 510/2378 fn=0
+STEP: init libroblox.so 511/2378 fn=0
+STEP: init libroblox.so 512/2378 fn=0
+STEP: init libroblox.so 513/2378 fn=0
+STEP: init libroblox.so 514/2378 fn=0
+STEP: init libroblox.so 515/2378 fn=0
+STEP: init libroblox.so 516/2378 fn=0
+STEP: init libroblox.so 517/2378 fn=0
+STEP: init libroblox.so 518/2378 fn=0
+STEP: init libroblox.so 519/2378 fn=0
+STEP: init libroblox.so 520/2378 fn=0
+STEP: init libroblox.so 521/2378 fn=0
+STEP: init libroblox.so 522/2378 fn=0
+STEP: init libroblox.so 523/2378 fn=0
+STEP: init libroblox.so 524/2378 fn=0
+STEP: init libroblox.so 525/2378 fn=0
+STEP: init libroblox.so 526/2378 fn=0
+STEP: init libroblox.so 527/2378 fn=0
+STEP: init libroblox.so 528/2378 fn=0
+STEP: init libroblox.so 529/2378 fn=0
+STEP: init libroblox.so 530/2378 fn=0
+STEP: init libroblox.so 531/2378 fn=0
+STEP: init libroblox.so 532/2378 fn=0
+STEP: init libroblox.so 533/2378 fn=0
+STEP: init libroblox.so 534/2378 fn=0
+STEP: init libroblox.so 535/2378 fn=0
+STEP: init libroblox.so 536/2378 fn=0
+STEP: init libroblox.so 537/2378 fn=0
+STEP: init libroblox.so 538/2378 fn=0
+STEP: init libroblox.so 539/2378 fn=0
+STEP: init libroblox.so 540/2378 fn=0
+STEP: init libroblox.so 541/2378 fn=0
+STEP: init libroblox.so 542/2378 fn=0
+STEP: init libroblox.so 543/2378 fn=0
+STEP: init libroblox.so 544/2378 fn=0
+STEP: init libroblox.so 545/2378 fn=0
+STEP: init libroblox.so 546/2378 fn=0
+STEP: init libroblox.so 547/2378 fn=0
+STEP: init libroblox.so 548/2378 fn=0
+STEP: init libroblox.so 549/2378 fn=0
+STEP: init libroblox.so 550/2378 fn=0
+STEP: init libroblox.so 551/2378 fn=0
+STEP: init libroblox.so 552/2378 fn=0
+STEP: init libroblox.so 553/2378 fn=0
+STEP: init libroblox.so 554/2378 fn=0
+STEP: init libroblox.so 555/2378 fn=0
+STEP: init libroblox.so 556/2378 fn=0
+STEP: init libroblox.so 557/2378 fn=0
+STEP: init libroblox.so 558/2378 fn=0
+STEP: init libroblox.so 559/2378 fn=0
+STEP: init libroblox.so 560/2378 fn=0
+STEP: init libroblox.so 561/2378 fn=0
+STEP: init libroblox.so 562/2378 fn=0
+STEP: init libroblox.so 563/2378 fn=0
+STEP: init libroblox.so 564/2378 fn=0
+STEP: init libroblox.so 565/2378 fn=0
+STEP: init libroblox.so 566/2378 fn=0
+STEP: init libroblox.so 567/2378 fn=0
+STEP: init libroblox.so 568/2378 fn=0
+STEP: init libroblox.so 569/2378 fn=0
+STEP: init libroblox.so 570/2378 fn=0
+STEP: init libroblox.so 571/2378 fn=0
+STEP: init libroblox.so 572/2378 fn=0
+STEP: init libroblox.so 573/2378 fn=0
+STEP: init libroblox.so 574/2378 fn=0
+STEP: init libroblox.so 575/2378 fn=0
+STEP: init libroblox.so 576/2378 fn=0
+STEP: init libroblox.so 577/2378 fn=0
+STEP: init libroblox.so 578/2378 fn=0
+STEP: init libroblox.so 579/2378 fn=0
+STEP: init libroblox.so 580/2378 fn=0
+STEP: init libroblox.so 581/2378 fn=0
+STEP: init libroblox.so 582/2378 fn=0
+STEP: init libroblox.so 583/2378 fn=0
+STEP: init libroblox.so 584/2378 fn=0
+STEP: init libroblox.so 585/2378 fn=0
+STEP: init libroblox.so 586/2378 fn=0
+STEP: init libroblox.so 587/2378 fn=0
+STEP: init libroblox.so 588/2378 fn=0
+STEP: init libroblox.so 589/2378 fn=0
+STEP: init libroblox.so 590/2378 fn=0
+STEP: init libroblox.so 591/2378 fn=0
+STEP: init libroblox.so 592/2378 fn=0
+STEP: init libroblox.so 593/2378 fn=0
+STEP: init libroblox.so 594/2378 fn=0
+STEP: init libroblox.so 595/2378 fn=0
+STEP: init libroblox.so 596/2378 fn=0
+STEP: init libroblox.so 597/2378 fn=0
+STEP: init libroblox.so 598/2378 fn=0
+STEP: init libroblox.so 599/2378 fn=0
+STEP: init libroblox.so 600/2378 fn=0
+STEP: init libroblox.so 601/2378 fn=0
+STEP: init libroblox.so 602/2378 fn=0
+STEP: init libroblox.so 603/2378 fn=0
+STEP: init libroblox.so 604/2378 fn=0
+STEP: init libroblox.so 605/2378 fn=0
+STEP: init libroblox.so 606/2378 fn=0
+STEP: init libroblox.so 607/2378 fn=0
+STEP: init libroblox.so 608/2378 fn=0
+STEP: init libroblox.so 609/2378 fn=0
+STEP: init libroblox.so 610/2378 fn=0
+STEP: init libroblox.so 611/2378 fn=0
+STEP: init libroblox.so 612/2378 fn=0
+STEP: init libroblox.so 613/2378 fn=0
+STEP: init libroblox.so 614/2378 fn=0
+STEP: init libroblox.so 615/2378 fn=0
+STEP: init libroblox.so 616/2378 fn=0
+STEP: init libroblox.so 617/2378 fn=0
+STEP: init libroblox.so 618/2378 fn=0
+STEP: init libroblox.so 619/2378 fn=0
+STEP: init libroblox.so 620/2378 fn=0
+STEP: init libroblox.so 621/2378 fn=0
+STEP: init libroblox.so 622/2378 fn=0
+STEP: init libroblox.so 623/2378 fn=0
+STEP: init libroblox.so 624/2378 fn=0
+STEP: init libroblox.so 625/2378 fn=0
+STEP: init libroblox.so 626/2378 fn=0
+STEP: init libroblox.so 627/2378 fn=0
+STEP: init libroblox.so 628/2378 fn=0
+STEP: init libroblox.so 629/2378 fn=0
+STEP: init libroblox.so 630/2378 fn=0
+STEP: init libroblox.so 631/2378 fn=0
+STEP: init libroblox.so 632/2378 fn=0
+STEP: init libroblox.so 633/2378 fn=0
+STEP: init libroblox.so 634/2378 fn=0
+STEP: init libroblox.so 635/2378 fn=0
+STEP: init libroblox.so 636/2378 fn=0
+STEP: init libroblox.so 637/2378 fn=0
+STEP: init libroblox.so 638/2378 fn=0
+STEP: init libroblox.so 639/2378 fn=0
+STEP: init libroblox.so 640/2378 fn=0
+STEP: init libroblox.so 641/2378 fn=0
+STEP: init libroblox.so 642/2378 fn=0
+STEP: init libroblox.so 643/2378 fn=0
+STEP: init libroblox.so 644/2378 fn=0
+STEP: init libroblox.so 645/2378 fn=0
+STEP: init libroblox.so 646/2378 fn=0
+STEP: init libroblox.so 647/2378 fn=0
+STEP: init libroblox.so 648/2378 fn=0
+STEP: init libroblox.so 649/2378 fn=0
+STEP: init libroblox.so 650/2378 fn=0
+STEP: init libroblox.so 651/2378 fn=0
+STEP: init libroblox.so 652/2378 fn=0
+STEP: init libroblox.so 653/2378 fn=0
+STEP: init libroblox.so 654/2378 fn=0
+STEP: init libroblox.so 655/2378 fn=0
+STEP: init libroblox.so 656/2378 fn=0
+STEP: init libroblox.so 657/2378 fn=0
+STEP: init libroblox.so 658/2378 fn=0
+STEP: init libroblox.so 659/2378 fn=0
+STEP: init libroblox.so 660/2378 fn=0
+STEP: init libroblox.so 661/2378 fn=0
+STEP: init libroblox.so 662/2378 fn=0
+STEP: init libroblox.so 663/2378 fn=0
+STEP: init libroblox.so 664/2378 fn=0
+STEP: init libroblox.so 665/2378 fn=0
+STEP: init libroblox.so 666/2378 fn=0
+STEP: init libroblox.so 667/2378 fn=0
+STEP: init libroblox.so 668/2378 fn=0
+STEP: init libroblox.so 669/2378 fn=0
+STEP: init libroblox.so 670/2378 fn=0
+STEP: init libroblox.so 671/2378 fn=0
+STEP: init libroblox.so 672/2378 fn=0
+STEP: init libroblox.so 673/2378 fn=0
+STEP: init libroblox.so 674/2378 fn=0
+STEP: init libroblox.so 675/2378 fn=0
+STEP: init libroblox.so 676/2378 fn=0
+STEP: init libroblox.so 677/2378 fn=0
+STEP: init libroblox.so 678/2378 fn=0
+STEP: init libroblox.so 679/2378 fn=0
+STEP: init libroblox.so 680/2378 fn=0
+STEP: init libroblox.so 681/2378 fn=0
+STEP: init libroblox.so 682/2378 fn=0
+STEP: init libroblox.so 683/2378 fn=0
+STEP: init libroblox.so 684/2378 fn=0
+STEP: init libroblox.so 685/2378 fn=0
+STEP: init libroblox.so 686/2378 fn=0
+STEP: init libroblox.so 687/2378 fn=0
+STEP: init libroblox.so 688/2378 fn=0
+STEP: init libroblox.so 689/2378 fn=0
+STEP: init libroblox.so 690/2378 fn=0
+STEP: init libroblox.so 691/2378 fn=0
+STEP: init libroblox.so 692/2378 fn=0
+STEP: init libroblox.so 693/2378 fn=0
+STEP: init libroblox.so 694/2378 fn=0
+STEP: init libroblox.so 695/2378 fn=0
+STEP: init libroblox.so 696/2378 fn=0
+STEP: init libroblox.so 697/2378 fn=0
+STEP: init libroblox.so 698/2378 fn=0
+STEP: init libroblox.so 699/2378 fn=0
+STEP: init libroblox.so 700/2378 fn=0
+STEP: init libroblox.so 701/2378 fn=0
+STEP: init libroblox.so 702/2378 fn=0
+STEP: init libroblox.so 703/2378 fn=0
+STEP: init libroblox.so 704/2378 fn=0
+STEP: init libroblox.so 705/2378 fn=0
+STEP: init libroblox.so 706/2378 fn=0
+STEP: init libroblox.so 707/2378 fn=0
+STEP: init libroblox.so 708/2378 fn=0
+STEP: init libroblox.so 709/2378 fn=0
+STEP: init libroblox.so 710/2378 fn=0
+STEP: init libroblox.so 711/2378 fn=0
+STEP: init libroblox.so 712/2378 fn=0
+STEP: init libroblox.so 713/2378 fn=0
+STEP: init libroblox.so 714/2378 fn=0
+STEP: init libroblox.so 715/2378 fn=0
+STEP: init libroblox.so 716/2378 fn=0
+STEP: init libroblox.so 717/2378 fn=0
+STEP: init libroblox.so 718/2378 fn=0
+STEP: init libroblox.so 719/2378 fn=0
+STEP: init libroblox.so 720/2378 fn=0
+STEP: init libroblox.so 721/2378 fn=0
+STEP: init libroblox.so 722/2378 fn=0
+STEP: init libroblox.so 723/2378 fn=0
+STEP: init libroblox.so 724/2378 fn=0
+STEP: init libroblox.so 725/2378 fn=0
+STEP: init libroblox.so 726/2378 fn=0
+STEP: init libroblox.so 727/2378 fn=0
+STEP: init libroblox.so 728/2378 fn=0
+STEP: init libroblox.so 729/2378 fn=0
+STEP: init libroblox.so 730/2378 fn=0
+STEP: init libroblox.so 731/2378 fn=0
+STEP: init libroblox.so 732/2378 fn=0
+STEP: init libroblox.so 733/2378 fn=0
+STEP: init libroblox.so 734/2378 fn=0
+STEP: init libroblox.so 735/2378 fn=0
+STEP: init libroblox.so 736/2378 fn=0
+STEP: init libroblox.so 737/2378 fn=0
+STEP: init libroblox.so 738/2378 fn=0
+STEP: init libroblox.so 739/2378 fn=0
+STEP: init libroblox.so 740/2378 fn=0
+STEP: init libroblox.so 741/2378 fn=0
+STEP: init libroblox.so 742/2378 fn=0
+STEP: init libroblox.so 743/2378 fn=0
+STEP: init libroblox.so 744/2378 fn=0
+STEP: init libroblox.so 745/2378 fn=0
+STEP: init libroblox.so 746/2378 fn=0
+STEP: init libroblox.so 747/2378 fn=0
+STEP: init libroblox.so 748/2378 fn=0
+STEP: init libroblox.so 749/2378 fn=0
+STEP: init libroblox.so 750/2378 fn=0
+STEP: init libroblox.so 751/2378 fn=0
+STEP: init libroblox.so 752/2378 fn=0
+STEP: init libroblox.so 753/2378 fn=0
+STEP: init libroblox.so 754/2378 fn=0
+STEP: init libroblox.so 755/2378 fn=0
+STEP: init libroblox.so 756/2378 fn=0
+STEP: init libroblox.so 757/2378 fn=0
+STEP: init libroblox.so 758/2378 fn=0
+STEP: init libroblox.so 759/2378 fn=0
+STEP: init libroblox.so 760/2378 fn=0
+STEP: init libroblox.so 761/2378 fn=0
+STEP: init libroblox.so 762/2378 fn=0
+STEP: init libroblox.so 763/2378 fn=0
+STEP: init libroblox.so 764/2378 fn=0
+STEP: init libroblox.so 765/2378 fn=0
+STEP: init libroblox.so 766/2378 fn=0
+STEP: init libroblox.so 767/2378 fn=0
+STEP: init libroblox.so 768/2378 fn=0
+STEP: init libroblox.so 769/2378 fn=0
+STEP: init libroblox.so 770/2378 fn=0
+STEP: init libroblox.so 771/2378 fn=0
+STEP: init libroblox.so 772/2378 fn=0
+STEP: init libroblox.so 773/2378 fn=0
+STEP: init libroblox.so 774/2378 fn=0
+STEP: init libroblox.so 775/2378 fn=0
+STEP: init libroblox.so 776/2378 fn=0
+STEP: init libroblox.so 777/2378 fn=0
+STEP: init libroblox.so 778/2378 fn=0
+STEP: init libroblox.so 779/2378 fn=0
+STEP: init libroblox.so 780/2378 fn=0
+STEP: init libroblox.so 781/2378 fn=0
+STEP: init libroblox.so 782/2378 fn=0
+STEP: init libroblox.so 783/2378 fn=0
+STEP: init libroblox.so 784/2378 fn=0
+STEP: init libroblox.so 785/2378 fn=0
+STEP: init libroblox.so 786/2378 fn=0
+STEP: init libroblox.so 787/2378 fn=0
+STEP: init libroblox.so 788/2378 fn=0
+STEP: init libroblox.so 789/2378 fn=0
+STEP: init libroblox.so 790/2378 fn=0
+STEP: init libroblox.so 791/2378 fn=0
+STEP: init libroblox.so 792/2378 fn=0
+STEP: init libroblox.so 793/2378 fn=0
+STEP: init libroblox.so 794/2378 fn=0
+STEP: init libroblox.so 795/2378 fn=0
+STEP: init libroblox.so 796/2378 fn=0
+STEP: init libroblox.so 797/2378 fn=0
+STEP: init libroblox.so 798/2378 fn=0
+STEP: init libroblox.so 799/2378 fn=0
+STEP: init libroblox.so 800/2378 fn=0
+STEP: init libroblox.so 801/2378 fn=0
+STEP: init libroblox.so 802/2378 fn=0
+STEP: init libroblox.so 803/2378 fn=0
+STEP: init libroblox.so 804/2378 fn=0
+STEP: init libroblox.so 805/2378 fn=0
+STEP: init libroblox.so 806/2378 fn=0
+STEP: init libroblox.so 807/2378 fn=0
+STEP: init libroblox.so 808/2378 fn=0
+STEP: init libroblox.so 809/2378 fn=0
+STEP: init libroblox.so 810/2378 fn=0
+STEP: init libroblox.so 811/2378 fn=0
+STEP: init libroblox.so 812/2378 fn=0
+STEP: init libroblox.so 813/2378 fn=0
+STEP: init libroblox.so 814/2378 fn=0
+STEP: init libroblox.so 815/2378 fn=0
+STEP: init libroblox.so 816/2378 fn=0
+STEP: init libroblox.so 817/2378 fn=0
+STEP: init libroblox.so 818/2378 fn=0
+STEP: init libroblox.so 819/2378 fn=0
+STEP: init libroblox.so 820/2378 fn=0
+STEP: init libroblox.so 821/2378 fn=0
+STEP: init libroblox.so 822/2378 fn=0
+STEP: init libroblox.so 823/2378 fn=0
+STEP: init libroblox.so 824/2378 fn=0
+STEP: init libroblox.so 825/2378 fn=0
+STEP: init libroblox.so 826/2378 fn=0
+STEP: init libroblox.so 827/2378 fn=0
+STEP: init libroblox.so 828/2378 fn=0
+STEP: init libroblox.so 829/2378 fn=0
+STEP: init libroblox.so 830/2378 fn=0
+STEP: init libroblox.so 831/2378 fn=0
+STEP: init libroblox.so 832/2378 fn=0
+STEP: init libroblox.so 833/2378 fn=0
+STEP: init libroblox.so 834/2378 fn=0
+STEP: init libroblox.so 835/2378 fn=0
+STEP: init libroblox.so 836/2378 fn=0
+STEP: init libroblox.so 837/2378 fn=0
+STEP: init libroblox.so 838/2378 fn=0
+STEP: init libroblox.so 839/2378 fn=0
+STEP: init libroblox.so 840/2378 fn=0
+STEP: init libroblox.so 841/2378 fn=0
+STEP: init libroblox.so 842/2378 fn=0
+STEP: init libroblox.so 843/2378 fn=0
+STEP: init libroblox.so 844/2378 fn=0
+STEP: init libroblox.so 845/2378 fn=0
+STEP: init libroblox.so 846/2378 fn=0
+STEP: init libroblox.so 847/2378 fn=0
+STEP: init libroblox.so 848/2378 fn=0
+STEP: init libroblox.so 849/2378 fn=0
+STEP: init libroblox.so 850/2378 fn=0
+STEP: init libroblox.so 851/2378 fn=0
+STEP: init libroblox.so 852/2378 fn=0
+STEP: init libroblox.so 853/2378 fn=0
+STEP: init libroblox.so 854/2378 fn=0
+STEP: init libroblox.so 855/2378 fn=0
+STEP: init libroblox.so 856/2378 fn=0
+STEP: init libroblox.so 857/2378 fn=0
+STEP: init libroblox.so 858/2378 fn=0
+STEP: init libroblox.so 859/2378 fn=0
+STEP: init libroblox.so 860/2378 fn=0
+STEP: init libroblox.so 861/2378 fn=0
+STEP: init libroblox.so 862/2378 fn=0
+STEP: init libroblox.so 863/2378 fn=0
+STEP: init libroblox.so 864/2378 fn=0
+STEP: init libroblox.so 865/2378 fn=0
+STEP: init libroblox.so 866/2378 fn=0
+STEP: init libroblox.so 867/2378 fn=0
+STEP: init libroblox.so 868/2378 fn=0
+STEP: init libroblox.so 869/2378 fn=0
+STEP: init libroblox.so 870/2378 fn=0
+STEP: init libroblox.so 871/2378 fn=0
+STEP: init libroblox.so 872/2378 fn=0
+STEP: init libroblox.so 873/2378 fn=0
+STEP: init libroblox.so 874/2378 fn=0
+STEP: init libroblox.so 875/2378 fn=0
+STEP: init libroblox.so 876/2378 fn=0
+STEP: init libroblox.so 877/2378 fn=0
+STEP: init libroblox.so 878/2378 fn=0
+STEP: init libroblox.so 879/2378 fn=0
+STEP: init libroblox.so 880/2378 fn=0
+STEP: init libroblox.so 881/2378 fn=0
+STEP: init libroblox.so 882/2378 fn=0
+STEP: init libroblox.so 883/2378 fn=0
+STEP: init libroblox.so 884/2378 fn=0
+STEP: init libroblox.so 885/2378 fn=0
+STEP: init libroblox.so 886/2378 fn=0
+STEP: init libroblox.so 887/2378 fn=0
+STEP: init libroblox.so 888/2378 fn=0
+STEP: init libroblox.so 889/2378 fn=0
+STEP: init libroblox.so 890/2378 fn=0
+STEP: init libroblox.so 891/2378 fn=0
+STEP: init libroblox.so 892/2378 fn=0
+STEP: init libroblox.so 893/2378 fn=0
+STEP: init libroblox.so 894/2378 fn=0
+STEP: init libroblox.so 895/2378 fn=0
+STEP: init libroblox.so 896/2378 fn=0
+STEP: init libroblox.so 897/2378 fn=0
+STEP: init libroblox.so 898/2378 fn=0
+STEP: init libroblox.so 899/2378 fn=0
+STEP: init libroblox.so 900/2378 fn=0
+STEP: init libroblox.so 901/2378 fn=0
+STEP: init libroblox.so 902/2378 fn=0
+STEP: init libroblox.so 903/2378 fn=0
+STEP: init libroblox.so 904/2378 fn=0
+STEP: init libroblox.so 905/2378 fn=0
+STEP: init libroblox.so 906/2378 fn=0
+STEP: init libroblox.so 907/2378 fn=0
+STEP: init libroblox.so 908/2378 fn=0
+STEP: init libroblox.so 909/2378 fn=0
+STEP: init libroblox.so 910/2378 fn=0
+STEP: init libroblox.so 911/2378 fn=0
+STEP: init libroblox.so 912/2378 fn=0
+STEP: init libroblox.so 913/2378 fn=0
+STEP: init libroblox.so 914/2378 fn=0
+STEP: init libroblox.so 915/2378 fn=0
+STEP: init libroblox.so 916/2378 fn=0
+STEP: init libroblox.so 917/2378 fn=0
+STEP: init libroblox.so 918/2378 fn=0
+STEP: init libroblox.so 919/2378 fn=0
+STEP: init libroblox.so 920/2378 fn=0
+STEP: init libroblox.so 921/2378 fn=0
+STEP: init libroblox.so 922/2378 fn=0
+STEP: init libroblox.so 923/2378 fn=0
+STEP: init libroblox.so 924/2378 fn=0
+STEP: init libroblox.so 925/2378 fn=0
+STEP: init libroblox.so 926/2378 fn=0
+STEP: init libroblox.so 927/2378 fn=0
+STEP: init libroblox.so 928/2378 fn=0
+STEP: init libroblox.so 929/2378 fn=0
+STEP: init libroblox.so 930/2378 fn=0
+STEP: init libroblox.so 931/2378 fn=0
+STEP: init libroblox.so 932/2378 fn=0
+STEP: init libroblox.so 933/2378 fn=0
+STEP: init libroblox.so 934/2378 fn=0
+STEP: init libroblox.so 935/2378 fn=0
+STEP: init libroblox.so 936/2378 fn=0
+STEP: init libroblox.so 937/2378 fn=0
+STEP: init libroblox.so 938/2378 fn=0
+STEP: init libroblox.so 939/2378 fn=0
+STEP: init libroblox.so 940/2378 fn=0
+STEP: init libroblox.so 941/2378 fn=0
+STEP: init libroblox.so 942/2378 fn=0
+STEP: init libroblox.so 943/2378 fn=0
+STEP: init libroblox.so 944/2378 fn=0
+STEP: init libroblox.so 945/2378 fn=0
+STEP: init libroblox.so 946/2378 fn=0
+STEP: init libroblox.so 947/2378 fn=0
+STEP: init libroblox.so 948/2378 fn=0
+STEP: init libroblox.so 949/2378 fn=0
+STEP: init libroblox.so 950/2378 fn=0
+STEP: init libroblox.so 951/2378 fn=0
+STEP: init libroblox.so 952/2378 fn=0
+STEP: init libroblox.so 953/2378 fn=0
+STEP: init libroblox.so 954/2378 fn=0
+STEP: init libroblox.so 955/2378 fn=0
+STEP: init libroblox.so 956/2378 fn=0
+STEP: init libroblox.so 957/2378 fn=0
+STEP: init libroblox.so 958/2378 fn=0
+STEP: init libroblox.so 959/2378 fn=0
+STEP: init libroblox.so 960/2378 fn=0
+STEP: init libroblox.so 961/2378 fn=0
+STEP: init libroblox.so 962/2378 fn=0
+STEP: init libroblox.so 963/2378 fn=0
+STEP: init libroblox.so 964/2378 fn=0
+STEP: init libroblox.so 965/2378 fn=0
+STEP: init libroblox.so 966/2378 fn=0
+STEP: init libroblox.so 967/2378 fn=0
+STEP: init libroblox.so 968/2378 fn=0
+STEP: init libroblox.so 969/2378 fn=0
+STEP: init libroblox.so 970/2378 fn=0
+STEP: init libroblox.so 971/2378 fn=0
+STEP: init libroblox.so 972/2378 fn=0
+STEP: init libroblox.so 973/2378 fn=0
+STEP: init libroblox.so 974/2378 fn=0
+STEP: init libroblox.so 975/2378 fn=0
+STEP: init libroblox.so 976/2378 fn=0
+STEP: init libroblox.so 977/2378 fn=0
+STEP: init libroblox.so 978/2378 fn=0
+STEP: init libroblox.so 979/2378 fn=0
+STEP: init libroblox.so 980/2378 fn=0
+STEP: init libroblox.so 981/2378 fn=0
+STEP: init libroblox.so 982/2378 fn=0
+STEP: init libroblox.so 983/2378 fn=0
+STEP: init libroblox.so 984/2378 fn=0
+STEP: init libroblox.so 985/2378 fn=0
+STEP: init libroblox.so 986/2378 fn=0
+STEP: init libroblox.so 987/2378 fn=0
+STEP: init libroblox.so 988/2378 fn=0
+STEP: init libroblox.so 989/2378 fn=0
+STEP: init libroblox.so 990/2378 fn=0
+STEP: init libroblox.so 991/2378 fn=0
+STEP: init libroblox.so 992/2378 fn=0
+STEP: init libroblox.so 993/2378 fn=0
+STEP: init libroblox.so 994/2378 fn=0
+STEP: init libroblox.so 995/2378 fn=0
+STEP: init libroblox.so 996/2378 fn=0
+STEP: init libroblox.so 997/2378 fn=0
+STEP: init libroblox.so 998/2378 fn=0
+STEP: init libroblox.so 999/2378 fn=0
+STEP: init libroblox.so 1000/2378 fn=0
+STEP: init libroblox.so 1001/2378 fn=0
+STEP: init libroblox.so 1002/2378 fn=0
+STEP: init libroblox.so 1003/2378 fn=0
+STEP: init libroblox.so 1004/2378 fn=0
+STEP: init libroblox.so 1005/2378 fn=0
+STEP: init libroblox.so 1006/2378 fn=0
+STEP: init libroblox.so 1007/2378 fn=0
+STEP: init libroblox.so 1008/2378 fn=0
+STEP: init libroblox.so 1009/2378 fn=0
+STEP: init libroblox.so 1010/2378 fn=0
+STEP: init libroblox.so 1011/2378 fn=0
+STEP: init libroblox.so 1012/2378 fn=0
+STEP: init libroblox.so 1013/2378 fn=0
+STEP: init libroblox.so 1014/2378 fn=0
+STEP: init libroblox.so 1015/2378 fn=0
+STEP: init libroblox.so 1016/2378 fn=0
+STEP: init libroblox.so 1017/2378 fn=0
+STEP: init libroblox.so 1018/2378 fn=0
+STEP: init libroblox.so 1019/2378 fn=0
+STEP: init libroblox.so 1020/2378 fn=0
+STEP: init libroblox.so 1021/2378 fn=0
+STEP: init libroblox.so 1022/2378 fn=0
+STEP: init libroblox.so 1023/2378 fn=0
+STEP: init libroblox.so 1024/2378 fn=0
+STEP: init libroblox.so 1025/2378 fn=0
+STEP: init libroblox.so 1026/2378 fn=0
+STEP: init libroblox.so 1027/2378 fn=0
+STEP: init libroblox.so 1028/2378 fn=0
+STEP: init libroblox.so 1029/2378 fn=0
+STEP: init libroblox.so 1030/2378 fn=0
+STEP: init libroblox.so 1031/2378 fn=0
+STEP: init libroblox.so 1032/2378 fn=0
+STEP: init libroblox.so 1033/2378 fn=0
+STEP: init libroblox.so 1034/2378 fn=0
+STEP: init libroblox.so 1035/2378 fn=0
+STEP: init libroblox.so 1036/2378 fn=0
+STEP: init libroblox.so 1037/2378 fn=0
+STEP: init libroblox.so 1038/2378 fn=0
+STEP: init libroblox.so 1039/2378 fn=0
+STEP: init libroblox.so 1040/2378 fn=0
+STEP: init libroblox.so 1041/2378 fn=0
+STEP: init libroblox.so 1042/2378 fn=0
+STEP: init libroblox.so 1043/2378 fn=0
+STEP: init libroblox.so 1044/2378 fn=0
+STEP: init libroblox.so 1045/2378 fn=0
+STEP: init libroblox.so 1046/2378 fn=0
+STEP: init libroblox.so 1047/2378 fn=0
+STEP: init libroblox.so 1048/2378 fn=0
+STEP: init libroblox.so 1049/2378 fn=0
+STEP: init libroblox.so 1050/2378 fn=0
+STEP: init libroblox.so 1051/2378 fn=0
+STEP: init libroblox.so 1052/2378 fn=0
+STEP: init libroblox.so 1053/2378 fn=0
+STEP: init libroblox.so 1054/2378 fn=0
+STEP: init libroblox.so 1055/2378 fn=0
+STEP: init libroblox.so 1056/2378 fn=0
+STEP: init libroblox.so 1057/2378 fn=0
+STEP: init libroblox.so 1058/2378 fn=0
+STEP: init libroblox.so 1059/2378 fn=0
+STEP: init libroblox.so 1060/2378 fn=0
+STEP: init libroblox.so 1061/2378 fn=0
+STEP: init libroblox.so 1062/2378 fn=0
+STEP: init libroblox.so 1063/2378 fn=0
+STEP: init libroblox.so 1064/2378 fn=0
+STEP: init libroblox.so 1065/2378 fn=0
+STEP: init libroblox.so 1066/2378 fn=0
+STEP: init libroblox.so 1067/2378 fn=0
+STEP: init libroblox.so 1068/2378 fn=0
+STEP: init libroblox.so 1069/2378 fn=0
+STEP: init libroblox.so 1070/2378 fn=0
+STEP: init libroblox.so 1071/2378 fn=0
+STEP: init libroblox.so 1072/2378 fn=0
+STEP: init libroblox.so 1073/2378 fn=0
+STEP: init libroblox.so 1074/2378 fn=0
+STEP: init libroblox.so 1075/2378 fn=0
+STEP: init libroblox.so 1076/2378 fn=0
+STEP: init libroblox.so 1077/2378 fn=0
+STEP: init libroblox.so 1078/2378 fn=0
+STEP: init libroblox.so 1079/2378 fn=0
+STEP: init libroblox.so 1080/2378 fn=0
+STEP: init libroblox.so 1081/2378 fn=0
+STEP: init libroblox.so 1082/2378 fn=0
+STEP: init libroblox.so 1083/2378 fn=0
+STEP: init libroblox.so 1084/2378 fn=0
+STEP: init libroblox.so 1085/2378 fn=0
+STEP: init libroblox.so 1086/2378 fn=0
+STEP: init libroblox.so 1087/2378 fn=0
+STEP: init libroblox.so 1088/2378 fn=0
+STEP: init libroblox.so 1089/2378 fn=0
+STEP: init libroblox.so 1090/2378 fn=0
+STEP: init libroblox.so 1091/2378 fn=0
+STEP: init libroblox.so 1092/2378 fn=0
+STEP: init libroblox.so 1093/2378 fn=0
+STEP: init libroblox.so 1094/2378 fn=0
+STEP: init libroblox.so 1095/2378 fn=0
+STEP: init libroblox.so 1096/2378 fn=0
+STEP: init libroblox.so 1097/2378 fn=0
+STEP: init libroblox.so 1098/2378 fn=0
+STEP: init libroblox.so 1099/2378 fn=0
+STEP: init libroblox.so 1100/2378 fn=0
+STEP: init libroblox.so 1101/2378 fn=0
+STEP: init libroblox.so 1102/2378 fn=0
+STEP: init libroblox.so 1103/2378 fn=0
+STEP: init libroblox.so 1104/2378 fn=0
+STEP: init libroblox.so 1105/2378 fn=0
+STEP: init libroblox.so 1106/2378 fn=0
+STEP: init libroblox.so 1107/2378 fn=0
+STEP: init libroblox.so 1108/2378 fn=0
+STEP: init libroblox.so 1109/2378 fn=0
+STEP: init libroblox.so 1110/2378 fn=0
+STEP: init libroblox.so 1111/2378 fn=0
+STEP: init libroblox.so 1112/2378 fn=0
+STEP: init libroblox.so 1113/2378 fn=0
+STEP: init libroblox.so 1114/2378 fn=0
+STEP: init libroblox.so 1115/2378 fn=0
+STEP: init libroblox.so 1116/2378 fn=0
+STEP: init libroblox.so 1117/2378 fn=0
+STEP: init libroblox.so 1118/2378 fn=0
+STEP: init libroblox.so 1119/2378 fn=0
+STEP: init libroblox.so 1120/2378 fn=0
+STEP: init libroblox.so 1121/2378 fn=0
+STEP: init libroblox.so 1122/2378 fn=0
+STEP: init libroblox.so 1123/2378 fn=0
+STEP: init libroblox.so 1124/2378 fn=0
+STEP: init libroblox.so 1125/2378 fn=0
+STEP: init libroblox.so 1126/2378 fn=0
+STEP: init libroblox.so 1127/2378 fn=0
+STEP: init libroblox.so 1128/2378 fn=0
+STEP: init libroblox.so 1129/2378 fn=0
+STEP: init libroblox.so 1130/2378 fn=0
+STEP: init libroblox.so 1131/2378 fn=0
+STEP: init libroblox.so 1132/2378 fn=0
+STEP: init libroblox.so 1133/2378 fn=0
+STEP: init libroblox.so 1134/2378 fn=0
+STEP: init libroblox.so 1135/2378 fn=0
+STEP: init libroblox.so 1136/2378 fn=0
+STEP: init libroblox.so 1137/2378 fn=0
+STEP: init libroblox.so 1138/2378 fn=0
+STEP: init libroblox.so 1139/2378 fn=0
+STEP: init libroblox.so 1140/2378 fn=0
+STEP: init libroblox.so 1141/2378 fn=0
+STEP: init libroblox.so 1142/2378 fn=0
+STEP: init libroblox.so 1143/2378 fn=0
+STEP: init libroblox.so 1144/2378 fn=0
+STEP: init libroblox.so 1145/2378 fn=0
+STEP: init libroblox.so 1146/2378 fn=0
+STEP: init libroblox.so 1147/2378 fn=0
+STEP: init libroblox.so 1148/2378 fn=0
+STEP: init libroblox.so 1149/2378 fn=0
+STEP: init libroblox.so 1150/2378 fn=0
+STEP: init libroblox.so 1151/2378 fn=0
+STEP: init libroblox.so 1152/2378 fn=0
+STEP: init libroblox.so 1153/2378 fn=0
+STEP: init libroblox.so 1154/2378 fn=0
+STEP: init libroblox.so 1155/2378 fn=0
+STEP: init libroblox.so 1156/2378 fn=0
+STEP: init libroblox.so 1157/2378 fn=0
+STEP: init libroblox.so 1158/2378 fn=0
+STEP: init libroblox.so 1159/2378 fn=0
+STEP: init libroblox.so 1160/2378 fn=0
+STEP: init libroblox.so 1161/2378 fn=0
+STEP: init libroblox.so 1162/2378 fn=0
+STEP: init libroblox.so 1163/2378 fn=0
+STEP: init libroblox.so 1164/2378 fn=0
+STEP: init libroblox.so 1165/2378 fn=0
+STEP: init libroblox.so 1166/2378 fn=0
+STEP: init libroblox.so 1167/2378 fn=0
+STEP: init libroblox.so 1168/2378 fn=0
+STEP: init libroblox.so 1169/2378 fn=0
+STEP: init libroblox.so 1170/2378 fn=0
+STEP: init libroblox.so 1171/2378 fn=0
+STEP: init libroblox.so 1172/2378 fn=0
+STEP: init libroblox.so 1173/2378 fn=0
+STEP: init libroblox.so 1174/2378 fn=0
+STEP: init libroblox.so 1175/2378 fn=0
+STEP: init libroblox.so 1176/2378 fn=0
+STEP: init libroblox.so 1177/2378 fn=0
+STEP: init libroblox.so 1178/2378 fn=0
+STEP: init libroblox.so 1179/2378 fn=0
+STEP: init libroblox.so 1180/2378 fn=0
+STEP: init libroblox.so 1181/2378 fn=0
+STEP: init libroblox.so 1182/2378 fn=0
+STEP: init libroblox.so 1183/2378 fn=0
+STEP: init libroblox.so 1184/2378 fn=0
+STEP: init libroblox.so 1185/2378 fn=0
+STEP: init libroblox.so 1186/2378 fn=0
+STEP: init libroblox.so 1187/2378 fn=0
+STEP: init libroblox.so 1188/2378 fn=0
+STEP: init libroblox.so 1189/2378 fn=0
+STEP: init libroblox.so 1190/2378 fn=0
+STEP: init libroblox.so 1191/2378 fn=0
+STEP: init libroblox.so 1192/2378 fn=0
+STEP: init libroblox.so 1193/2378 fn=0
+STEP: init libroblox.so 1194/2378 fn=0
+STEP: init libroblox.so 1195/2378 fn=0
+STEP: init libroblox.so 1196/2378 fn=0
+STEP: init libroblox.so 1197/2378 fn=0
+STEP: init libroblox.so 1198/2378 fn=0
+STEP: init libroblox.so 1199/2378 fn=0
+STEP: init libroblox.so 1200/2378 fn=0
+STEP: init libroblox.so 1201/2378 fn=0
+STEP: init libroblox.so 1202/2378 fn=0
+STEP: init libroblox.so 1203/2378 fn=0
+STEP: init libroblox.so 1204/2378 fn=0
+STEP: init libroblox.so 1205/2378 fn=0
+STEP: init libroblox.so 1206/2378 fn=0
+STEP: init libroblox.so 1207/2378 fn=0
+STEP: init libroblox.so 1208/2378 fn=0
+STEP: init libroblox.so 1209/2378 fn=0
+STEP: init libroblox.so 1210/2378 fn=0
+STEP: init libroblox.so 1211/2378 fn=0
+STEP: init libroblox.so 1212/2378 fn=0
+STEP: init libroblox.so 1213/2378 fn=0
+STEP: init libroblox.so 1214/2378 fn=0
+STEP: init libroblox.so 1215/2378 fn=0
+STEP: init libroblox.so 1216/2378 fn=0
+STEP: init libroblox.so 1217/2378 fn=0
+STEP: init libroblox.so 1218/2378 fn=0
+STEP: init libroblox.so 1219/2378 fn=0
+STEP: init libroblox.so 1220/2378 fn=0
+STEP: init libroblox.so 1221/2378 fn=0
+STEP: init libroblox.so 1222/2378 fn=0
+STEP: init libroblox.so 1223/2378 fn=0
+STEP: init libroblox.so 1224/2378 fn=0
+STEP: init libroblox.so 1225/2378 fn=0
+STEP: init libroblox.so 1226/2378 fn=0
+STEP: init libroblox.so 1227/2378 fn=0
+STEP: init libroblox.so 1228/2378 fn=0
+STEP: init libroblox.so 1229/2378 fn=0
+STEP: init libroblox.so 1230/2378 fn=0
+STEP: init libroblox.so 1231/2378 fn=0
+STEP: init libroblox.so 1232/2378 fn=0
+STEP: init libroblox.so 1233/2378 fn=0
+STEP: init libroblox.so 1234/2378 fn=0
+STEP: init libroblox.so 1235/2378 fn=0
+STEP: init libroblox.so 1236/2378 fn=0
+STEP: init libroblox.so 1237/2378 fn=0
+STEP: init libroblox.so 1238/2378 fn=0
+STEP: init libroblox.so 1239/2378 fn=0
+STEP: init libroblox.so 1240/2378 fn=0
+STEP: init libroblox.so 1241/2378 fn=0
+STEP: init libroblox.so 1242/2378 fn=0
+STEP: init libroblox.so 1243/2378 fn=0
+STEP: init libroblox.so 1244/2378 fn=0
+STEP: init libroblox.so 1245/2378 fn=0
+STEP: init libroblox.so 1246/2378 fn=0
+STEP: init libroblox.so 1247/2378 fn=0
+STEP: init libroblox.so 1248/2378 fn=0
+STEP: init libroblox.so 1249/2378 fn=0
+STEP: init libroblox.so 1250/2378 fn=0
+STEP: init libroblox.so 1251/2378 fn=0
+STEP: init libroblox.so 1252/2378 fn=0
+STEP: init libroblox.so 1253/2378 fn=0
+STEP: init libroblox.so 1254/2378 fn=0
+STEP: init libroblox.so 1255/2378 fn=0
+STEP: init libroblox.so 1256/2378 fn=0
+STEP: init libroblox.so 1257/2378 fn=0
+STEP: init libroblox.so 1258/2378 fn=0
+STEP: init libroblox.so 1259/2378 fn=0
+STEP: init libroblox.so 1260/2378 fn=0
+STEP: init libroblox.so 1261/2378 fn=0
+STEP: init libroblox.so 1262/2378 fn=0
+STEP: init libroblox.so 1263/2378 fn=0
+STEP: init libroblox.so 1264/2378 fn=0
+STEP: init libroblox.so 1265/2378 fn=0
+STEP: init libroblox.so 1266/2378 fn=0
+STEP: init libroblox.so 1267/2378 fn=0
+STEP: init libroblox.so 1268/2378 fn=0
+STEP: init libroblox.so 1269/2378 fn=0
+STEP: init libroblox.so 1270/2378 fn=0
+STEP: init libroblox.so 1271/2378 fn=0
+STEP: init libroblox.so 1272/2378 fn=0
+STEP: init libroblox.so 1273/2378 fn=0
+STEP: init libroblox.so 1274/2378 fn=0
+STEP: init libroblox.so 1275/2378 fn=0
+STEP: init libroblox.so 1276/2378 fn=0
+STEP: init libroblox.so 1277/2378 fn=0
+STEP: init libroblox.so 1278/2378 fn=0
+STEP: init libroblox.so 1279/2378 fn=0
+STEP: init libroblox.so 1280/2378 fn=0
+STEP: init libroblox.so 1281/2378 fn=0
+STEP: init libroblox.so 1282/2378 fn=0
+STEP: init libroblox.so 1283/2378 fn=0
+STEP: init libroblox.so 1284/2378 fn=0
+STEP: init libroblox.so 1285/2378 fn=0
+STEP: init libroblox.so 1286/2378 fn=0
+STEP: init libroblox.so 1287/2378 fn=0
+STEP: init libroblox.so 1288/2378 fn=0
+STEP: init libroblox.so 1289/2378 fn=0
+STEP: init libroblox.so 1290/2378 fn=0
+STEP: init libroblox.so 1291/2378 fn=0
+STEP: init libroblox.so 1292/2378 fn=0
+STEP: init libroblox.so 1293/2378 fn=0
+STEP: init libroblox.so 1294/2378 fn=0
+STEP: init libroblox.so 1295/2378 fn=0
+STEP: init libroblox.so 1296/2378 fn=0
+STEP: init libroblox.so 1297/2378 fn=0
+STEP: init libroblox.so 1298/2378 fn=0
+STEP: init libroblox.so 1299/2378 fn=0
+STEP: init libroblox.so 1300/2378 fn=0
+STEP: init libroblox.so 1301/2378 fn=0
+STEP: init libroblox.so 1302/2378 fn=0
+STEP: init libroblox.so 1303/2378 fn=0
+STEP: init libroblox.so 1304/2378 fn=0
+STEP: init libroblox.so 1305/2378 fn=0
+STEP: init libroblox.so 1306/2378 fn=0
+STEP: init libroblox.so 1307/2378 fn=0
+STEP: init libroblox.so 1308/2378 fn=0
+STEP: init libroblox.so 1309/2378 fn=0
+STEP: init libroblox.so 1310/2378 fn=0
+STEP: init libroblox.so 1311/2378 fn=0
+STEP: init libroblox.so 1312/2378 fn=0
+STEP: init libroblox.so 1313/2378 fn=0
+STEP: init libroblox.so 1314/2378 fn=0
+STEP: init libroblox.so 1315/2378 fn=0
+STEP: init libroblox.so 1316/2378 fn=0
+STEP: init libroblox.so 1317/2378 fn=0
+STEP: init libroblox.so 1318/2378 fn=0
+STEP: init libroblox.so 1319/2378 fn=0
+STEP: init libroblox.so 1320/2378 fn=0
+STEP: init libroblox.so 1321/2378 fn=0
+STEP: init libroblox.so 1322/2378 fn=0
+STEP: init libroblox.so 1323/2378 fn=0
+STEP: init libroblox.so 1324/2378 fn=0
+STEP: init libroblox.so 1325/2378 fn=0
+STEP: init libroblox.so 1326/2378 fn=0
+STEP: init libroblox.so 1327/2378 fn=0
+STEP: init libroblox.so 1328/2378 fn=0
+STEP: init libroblox.so 1329/2378 fn=0
+STEP: init libroblox.so 1330/2378 fn=0
+STEP: init libroblox.so 1331/2378 fn=0
+STEP: init libroblox.so 1332/2378 fn=0
+STEP: init libroblox.so 1333/2378 fn=0
+STEP: init libroblox.so 1334/2378 fn=0
+STEP: init libroblox.so 1335/2378 fn=0
+STEP: init libroblox.so 1336/2378 fn=0
+STEP: init libroblox.so 1337/2378 fn=0
+STEP: init libroblox.so 1338/2378 fn=0
+STEP: init libroblox.so 1339/2378 fn=0
+STEP: init libroblox.so 1340/2378 fn=0
+STEP: init libroblox.so 1341/2378 fn=0
+STEP: init libroblox.so 1342/2378 fn=0
+STEP: init libroblox.so 1343/2378 fn=0
+STEP: init libroblox.so 1344/2378 fn=0
+STEP: init libroblox.so 1345/2378 fn=0
+STEP: init libroblox.so 1346/2378 fn=0
+STEP: init libroblox.so 1347/2378 fn=0
+STEP: init libroblox.so 1348/2378 fn=0
+STEP: init libroblox.so 1349/2378 fn=0
+STEP: init libroblox.so 1350/2378 fn=0
+STEP: init libroblox.so 1351/2378 fn=0
+STEP: init libroblox.so 1352/2378 fn=0
+STEP: init libroblox.so 1353/2378 fn=0
+STEP: init libroblox.so 1354/2378 fn=0
+STEP: init libroblox.so 1355/2378 fn=0
+STEP: init libroblox.so 1356/2378 fn=0
+STEP: init libroblox.so 1357/2378 fn=0
+STEP: init libroblox.so 1358/2378 fn=0
+STEP: init libroblox.so 1359/2378 fn=0
+STEP: init libroblox.so 1360/2378 fn=0
+STEP: init libroblox.so 1361/2378 fn=0
+STEP: init libroblox.so 1362/2378 fn=0
+STEP: init libroblox.so 1363/2378 fn=0
+STEP: init libroblox.so 1364/2378 fn=0
+STEP: init libroblox.so 1365/2378 fn=0
+STEP: init libroblox.so 1366/2378 fn=0
+STEP: init libroblox.so 1367/2378 fn=0
+STEP: init libroblox.so 1368/2378 fn=0
+STEP: init libroblox.so 1369/2378 fn=0
+STEP: init libroblox.so 1370/2378 fn=0
+STEP: init libroblox.so 1371/2378 fn=0
+STEP: init libroblox.so 1372/2378 fn=0
+STEP: init libroblox.so 1373/2378 fn=0
+STEP: init libroblox.so 1374/2378 fn=0
+STEP: init libroblox.so 1375/2378 fn=0
+STEP: init libroblox.so 1376/2378 fn=0
+STEP: init libroblox.so 1377/2378 fn=0
+STEP: init libroblox.so 1378/2378 fn=0
+STEP: init libroblox.so 1379/2378 fn=0
+STEP: init libroblox.so 1380/2378 fn=0
+STEP: init libroblox.so 1381/2378 fn=0
+STEP: init libroblox.so 1382/2378 fn=0
+STEP: init libroblox.so 1383/2378 fn=0
+STEP: init libroblox.so 1384/2378 fn=0
+STEP: init libroblox.so 1385/2378 fn=0
+STEP: init libroblox.so 1386/2378 fn=0
+STEP: init libroblox.so 1387/2378 fn=0
+STEP: init libroblox.so 1388/2378 fn=0
+STEP: init libroblox.so 1389/2378 fn=0
+STEP: init libroblox.so 1390/2378 fn=0
+STEP: init libroblox.so 1391/2378 fn=0
+STEP: init libroblox.so 1392/2378 fn=0
+STEP: init libroblox.so 1393/2378 fn=0
+STEP: init libroblox.so 1394/2378 fn=0
+STEP: init libroblox.so 1395/2378 fn=0
+STEP: init libroblox.so 1396/2378 fn=0
+STEP: init libroblox.so 1397/2378 fn=0
+STEP: init libroblox.so 1398/2378 fn=0
+STEP: init libroblox.so 1399/2378 fn=0
+STEP: init libroblox.so 1400/2378 fn=0
+STEP: init libroblox.so 1401/2378 fn=0
+STEP: init libroblox.so 1402/2378 fn=0
+STEP: init libroblox.so 1403/2378 fn=0
+STEP: init libroblox.so 1404/2378 fn=0
+STEP: init libroblox.so 1405/2378 fn=0
+STEP: init libroblox.so 1406/2378 fn=0
+STEP: init libroblox.so 1407/2378 fn=0
+STEP: init libroblox.so 1408/2378 fn=0
+STEP: init libroblox.so 1409/2378 fn=0
+STEP: init libroblox.so 1410/2378 fn=0
+STEP: init libroblox.so 1411/2378 fn=0
+STEP: init libroblox.so 1412/2378 fn=0
+STEP: init libroblox.so 1413/2378 fn=0
+STEP: init libroblox.so 1414/2378 fn=0
+STEP: init libroblox.so 1415/2378 fn=0
+STEP: init libroblox.so 1416/2378 fn=0
+STEP: init libroblox.so 1417/2378 fn=0
+STEP: init libroblox.so 1418/2378 fn=0
+STEP: init libroblox.so 1419/2378 fn=0
+STEP: init libroblox.so 1420/2378 fn=0
+STEP: init libroblox.so 1421/2378 fn=0
+STEP: init libroblox.so 1422/2378 fn=0
+STEP: init libroblox.so 1423/2378 fn=0
+STEP: init libroblox.so 1424/2378 fn=0
+STEP: init libroblox.so 1425/2378 fn=0
+STEP: init libroblox.so 1426/2378 fn=0
+STEP: init libroblox.so 1427/2378 fn=0
+STEP: init libroblox.so 1428/2378 fn=0
+STEP: init libroblox.so 1429/2378 fn=0
+STEP: init libroblox.so 1430/2378 fn=0
+STEP: init libroblox.so 1431/2378 fn=0
+STEP: init libroblox.so 1432/2378 fn=0
+STEP: init libroblox.so 1433/2378 fn=0
+STEP: init libroblox.so 1434/2378 fn=0
+STEP: init libroblox.so 1435/2378 fn=0
+STEP: init libroblox.so 1436/2378 fn=0
+STEP: init libroblox.so 1437/2378 fn=0
+STEP: init libroblox.so 1438/2378 fn=0
+STEP: init libroblox.so 1439/2378 fn=0
+STEP: init libroblox.so 1440/2378 fn=0
+STEP: init libroblox.so 1441/2378 fn=0
+STEP: init libroblox.so 1442/2378 fn=0
+STEP: init libroblox.so 1443/2378 fn=0
+STEP: init libroblox.so 1444/2378 fn=0
+STEP: init libroblox.so 1445/2378 fn=0
+STEP: init libroblox.so 1446/2378 fn=0
+STEP: init libroblox.so 1447/2378 fn=0
+STEP: init libroblox.so 1448/2378 fn=0
+STEP: init libroblox.so 1449/2378 fn=0
+STEP: init libroblox.so 1450/2378 fn=0
+STEP: init libroblox.so 1451/2378 fn=0
+STEP: init libroblox.so 1452/2378 fn=0
+STEP: init libroblox.so 1453/2378 fn=0
+STEP: init libroblox.so 1454/2378 fn=0
+STEP: init libroblox.so 1455/2378 fn=0
+STEP: init libroblox.so 1456/2378 fn=0
+STEP: init libroblox.so 1457/2378 fn=0
+STEP: init libroblox.so 1458/2378 fn=0
+STEP: init libroblox.so 1459/2378 fn=0
+STEP: init libroblox.so 1460/2378 fn=0
+STEP: init libroblox.so 1461/2378 fn=0
+STEP: init libroblox.so 1462/2378 fn=0
+STEP: init libroblox.so 1463/2378 fn=0
+STEP: init libroblox.so 1464/2378 fn=0
+STEP: init libroblox.so 1465/2378 fn=0
+STEP: init libroblox.so 1466/2378 fn=0
+STEP: init libroblox.so 1467/2378 fn=0
+STEP: init libroblox.so 1468/2378 fn=0
+STEP: init libroblox.so 1469/2378 fn=0
+STEP: init libroblox.so 1470/2378 fn=0
+STEP: init libroblox.so 1471/2378 fn=0
+STEP: init libroblox.so 1472/2378 fn=0
+STEP: init libroblox.so 1473/2378 fn=0
+STEP: init libroblox.so 1474/2378 fn=0
+STEP: init libroblox.so 1475/2378 fn=0
+STEP: init libroblox.so 1476/2378 fn=0
+STEP: init libroblox.so 1477/2378 fn=0
+STEP: init libroblox.so 1478/2378 fn=0
+STEP: init libroblox.so 1479/2378 fn=0
+STEP: init libroblox.so 1480/2378 fn=0
+STEP: init libroblox.so 1481/2378 fn=0
+STEP: init libroblox.so 1482/2378 fn=0
+STEP: init libroblox.so 1483/2378 fn=0
+STEP: init libroblox.so 1484/2378 fn=0
+STEP: init libroblox.so 1485/2378 fn=0
+STEP: init libroblox.so 1486/2378 fn=0
+STEP: init libroblox.so 1487/2378 fn=0
+STEP: init libroblox.so 1488/2378 fn=0
+STEP: init libroblox.so 1489/2378 fn=0
+STEP: init libroblox.so 1490/2378 fn=0
+STEP: init libroblox.so 1491/2378 fn=0
+STEP: init libroblox.so 1492/2378 fn=0
+STEP: init libroblox.so 1493/2378 fn=0
+STEP: init libroblox.so 1494/2378 fn=0
+STEP: init libroblox.so 1495/2378 fn=0
+STEP: init libroblox.so 1496/2378 fn=0
+STEP: init libroblox.so 1497/2378 fn=0
+STEP: init libroblox.so 1498/2378 fn=0
+STEP: init libroblox.so 1499/2378 fn=0
+STEP: init libroblox.so 1500/2378 fn=0
+STEP: init libroblox.so 1501/2378 fn=0
+STEP: init libroblox.so 1502/2378 fn=0
+STEP: init libroblox.so 1503/2378 fn=0
+STEP: init libroblox.so 1504/2378 fn=0
+STEP: init libroblox.so 1505/2378 fn=0
+STEP: init libroblox.so 1506/2378 fn=0
+STEP: init libroblox.so 1507/2378 fn=0
+STEP: init libroblox.so 1508/2378 fn=0
+STEP: init libroblox.so 1509/2378 fn=0
+STEP: init libroblox.so 1510/2378 fn=0
+STEP: init libroblox.so 1511/2378 fn=0
+STEP: init libroblox.so 1512/2378 fn=0
+STEP: init libroblox.so 1513/2378 fn=0
+STEP: init libroblox.so 1514/2378 fn=0
+STEP: init libroblox.so 1515/2378 fn=0
+STEP: init libroblox.so 1516/2378 fn=0
+STEP: init libroblox.so 1517/2378 fn=0
+STEP: init libroblox.so 1518/2378 fn=0
+STEP: init libroblox.so 1519/2378 fn=0
+STEP: init libroblox.so 1520/2378 fn=0
+STEP: init libroblox.so 1521/2378 fn=0
+STEP: init libroblox.so 1522/2378 fn=0
+STEP: init libroblox.so 1523/2378 fn=0
+STEP: init libroblox.so 1524/2378 fn=0
+STEP: init libroblox.so 1525/2378 fn=0
+STEP: init libroblox.so 1526/2378 fn=0
+STEP: init libroblox.so 1527/2378 fn=0
+STEP: init libroblox.so 1528/2378 fn=0
+STEP: init libroblox.so 1529/2378 fn=0
+STEP: init libroblox.so 1530/2378 fn=0
+STEP: init libroblox.so 1531/2378 fn=0
+STEP: init libroblox.so 1532/2378 fn=0
+STEP: init libroblox.so 1533/2378 fn=0
+STEP: init libroblox.so 1534/2378 fn=0
+STEP: init libroblox.so 1535/2378 fn=0
+STEP: init libroblox.so 1536/2378 fn=0
+STEP: init libroblox.so 1537/2378 fn=0
+STEP: init libroblox.so 1538/2378 fn=0
+STEP: init libroblox.so 1539/2378 fn=0
+STEP: init libroblox.so 1540/2378 fn=0
+STEP: init libroblox.so 1541/2378 fn=0
+STEP: init libroblox.so 1542/2378 fn=0
+STEP: init libroblox.so 1543/2378 fn=0
+STEP: init libroblox.so 1544/2378 fn=0
+STEP: init libroblox.so 1545/2378 fn=0
+STEP: init libroblox.so 1546/2378 fn=0
+STEP: init libroblox.so 1547/2378 fn=0
+STEP: init libroblox.so 1548/2378 fn=0
+STEP: init libroblox.so 1549/2378 fn=0
+STEP: init libroblox.so 1550/2378 fn=0
+STEP: init libroblox.so 1551/2378 fn=0
+STEP: init libroblox.so 1552/2378 fn=0
+STEP: init libroblox.so 1553/2378 fn=0
+STEP: init libroblox.so 1554/2378 fn=0
+STEP: init libroblox.so 1555/2378 fn=0
+STEP: init libroblox.so 1556/2378 fn=0
+STEP: init libroblox.so 1557/2378 fn=0
+STEP: init libroblox.so 1558/2378 fn=0
+STEP: init libroblox.so 1559/2378 fn=0
+STEP: init libroblox.so 1560/2378 fn=0
+STEP: init libroblox.so 1561/2378 fn=0
+STEP: init libroblox.so 1562/2378 fn=0
+STEP: init libroblox.so 1563/2378 fn=0
+STEP: init libroblox.so 1564/2378 fn=0
+STEP: init libroblox.so 1565/2378 fn=0
+STEP: init libroblox.so 1566/2378 fn=0
+STEP: init libroblox.so 1567/2378 fn=0
+STEP: init libroblox.so 1568/2378 fn=0
+STEP: init libroblox.so 1569/2378 fn=0
+STEP: init libroblox.so 1570/2378 fn=0
+STEP: init libroblox.so 1571/2378 fn=0
+STEP: init libroblox.so 1572/2378 fn=0
+STEP: init libroblox.so 1573/2378 fn=0
+STEP: init libroblox.so 1574/2378 fn=0
+STEP: init libroblox.so 1575/2378 fn=0
+STEP: init libroblox.so 1576/2378 fn=0
+STEP: init libroblox.so 1577/2378 fn=0
+STEP: init libroblox.so 1578/2378 fn=0
+STEP: init libroblox.so 1579/2378 fn=0
+STEP: init libroblox.so 1580/2378 fn=0
+STEP: init libroblox.so 1581/2378 fn=0
+STEP: init libroblox.so 1582/2378 fn=0
+STEP: init libroblox.so 1583/2378 fn=0
+STEP: init libroblox.so 1584/2378 fn=0
+STEP: init libroblox.so 1585/2378 fn=0
+STEP: init libroblox.so 1586/2378 fn=0
+STEP: init libroblox.so 1587/2378 fn=0
+STEP: init libroblox.so 1588/2378 fn=0
+STEP: init libroblox.so 1589/2378 fn=0
+STEP: init libroblox.so 1590/2378 fn=0
+STEP: init libroblox.so 1591/2378 fn=0
+STEP: init libroblox.so 1592/2378 fn=0
+STEP: init libroblox.so 1593/2378 fn=0
+STEP: init libroblox.so 1594/2378 fn=0
+STEP: init libroblox.so 1595/2378 fn=0
+STEP: init libroblox.so 1596/2378 fn=0
+STEP: init libroblox.so 1597/2378 fn=0
+STEP: init libroblox.so 1598/2378 fn=0
+STEP: init libroblox.so 1599/2378 fn=0
+STEP: init libroblox.so 1600/2378 fn=0
+STEP: init libroblox.so 1601/2378 fn=0
+STEP: init libroblox.so 1602/2378 fn=0
+STEP: init libroblox.so 1603/2378 fn=0
+STEP: init libroblox.so 1604/2378 fn=0
+STEP: init libroblox.so 1605/2378 fn=0
+STEP: init libroblox.so 1606/2378 fn=0
+STEP: init libroblox.so 1607/2378 fn=0
+STEP: init libroblox.so 1608/2378 fn=0
+STEP: init libroblox.so 1609/2378 fn=0
+STEP: init libroblox.so 1610/2378 fn=0
+STEP: init libroblox.so 1611/2378 fn=0
+STEP: init libroblox.so 1612/2378 fn=0
+STEP: init libroblox.so 1613/2378 fn=0
+STEP: init libroblox.so 1614/2378 fn=0
+STEP: init libroblox.so 1615/2378 fn=0
+STEP: init libroblox.so 1616/2378 fn=0
+STEP: init libroblox.so 1617/2378 fn=0
+STEP: init libroblox.so 1618/2378 fn=0
+STEP: init libroblox.so 1619/2378 fn=0
+STEP: init libroblox.so 1620/2378 fn=0
+STEP: init libroblox.so 1621/2378 fn=0
+STEP: init libroblox.so 1622/2378 fn=0
+STEP: init libroblox.so 1623/2378 fn=0
+STEP: init libroblox.so 1624/2378 fn=0
+STEP: init libroblox.so 1625/2378 fn=0
+STEP: init libroblox.so 1626/2378 fn=0
+STEP: init libroblox.so 1627/2378 fn=0
+STEP: init libroblox.so 1628/2378 fn=0
+STEP: init libroblox.so 1629/2378 fn=0
+STEP: init libroblox.so 1630/2378 fn=0
+STEP: init libroblox.so 1631/2378 fn=0
+STEP: init libroblox.so 1632/2378 fn=0
+STEP: init libroblox.so 1633/2378 fn=0
+STEP: init libroblox.so 1634/2378 fn=0
+STEP: init libroblox.so 1635/2378 fn=0
+STEP: init libroblox.so 1636/2378 fn=0
+STEP: init libroblox.so 1637/2378 fn=0
+STEP: init libroblox.so 1638/2378 fn=0
+STEP: init libroblox.so 1639/2378 fn=0
+STEP: init libroblox.so 1640/2378 fn=0
+STEP: init libroblox.so 1641/2378 fn=0
+STEP: init libroblox.so 1642/2378 fn=0
+STEP: init libroblox.so 1643/2378 fn=0
+STEP: init libroblox.so 1644/2378 fn=0
+STEP: init libroblox.so 1645/2378 fn=0
+STEP: init libroblox.so 1646/2378 fn=0
+STEP: init libroblox.so 1647/2378 fn=0
+STEP: init libroblox.so 1648/2378 fn=0
+STEP: init libroblox.so 1649/2378 fn=0
+STEP: init libroblox.so 1650/2378 fn=0
+STEP: init libroblox.so 1651/2378 fn=0
+STEP: init libroblox.so 1652/2378 fn=0
+STEP: init libroblox.so 1653/2378 fn=0
+STEP: init libroblox.so 1654/2378 fn=0
+STEP: init libroblox.so 1655/2378 fn=0
+STEP: init libroblox.so 1656/2378 fn=0
+STEP: init libroblox.so 1657/2378 fn=0
+STEP: init libroblox.so 1658/2378 fn=0
+STEP: init libroblox.so 1659/2378 fn=0
+STEP: init libroblox.so 1660/2378 fn=0
+STEP: init libroblox.so 1661/2378 fn=0
+STEP: init libroblox.so 1662/2378 fn=0
+STEP: init libroblox.so 1663/2378 fn=0
+STEP: init libroblox.so 1664/2378 fn=0
+STEP: init libroblox.so 1665/2378 fn=0
+STEP: init libroblox.so 1666/2378 fn=0
+STEP: init libroblox.so 1667/2378 fn=0
+STEP: init libroblox.so 1668/2378 fn=0
+STEP: init libroblox.so 1669/2378 fn=0
+STEP: init libroblox.so 1670/2378 fn=0
+STEP: init libroblox.so 1671/2378 fn=0
+STEP: init libroblox.so 1672/2378 fn=0
+STEP: init libroblox.so 1673/2378 fn=0
+STEP: init libroblox.so 1674/2378 fn=0
+STEP: init libroblox.so 1675/2378 fn=0
+STEP: init libroblox.so 1676/2378 fn=0
+STEP: init libroblox.so 1677/2378 fn=0
+STEP: init libroblox.so 1678/2378 fn=0
+STEP: init libroblox.so 1679/2378 fn=0
+STEP: init libroblox.so 1680/2378 fn=0
+STEP: init libroblox.so 1681/2378 fn=0
+STEP: init libroblox.so 1682/2378 fn=0
+STEP: init libroblox.so 1683/2378 fn=0
+STEP: init libroblox.so 1684/2378 fn=0
+STEP: init libroblox.so 1685/2378 fn=0
+STEP: init libroblox.so 1686/2378 fn=0
+STEP: init libroblox.so 1687/2378 fn=0
+STEP: init libroblox.so 1688/2378 fn=0
+STEP: init libroblox.so 1689/2378 fn=0
+STEP: init libroblox.so 1690/2378 fn=0
+STEP: init libroblox.so 1691/2378 fn=0
+STEP: init libroblox.so 1692/2378 fn=0
+STEP: init libroblox.so 1693/2378 fn=0
+STEP: init libroblox.so 1694/2378 fn=0
+STEP: init libroblox.so 1695/2378 fn=0
+STEP: init libroblox.so 1696/2378 fn=0
+STEP: init libroblox.so 1697/2378 fn=0
+STEP: init libroblox.so 1698/2378 fn=0
+STEP: init libroblox.so 1699/2378 fn=0
+STEP: init libroblox.so 1700/2378 fn=0
+STEP: init libroblox.so 1701/2378 fn=0
+STEP: init libroblox.so 1702/2378 fn=0
+STEP: init libroblox.so 1703/2378 fn=0
+STEP: init libroblox.so 1704/2378 fn=0
+STEP: init libroblox.so 1705/2378 fn=0
+STEP: init libroblox.so 1706/2378 fn=0
+STEP: init libroblox.so 1707/2378 fn=0
+STEP: init libroblox.so 1708/2378 fn=0
+STEP: init libroblox.so 1709/2378 fn=0
+STEP: init libroblox.so 1710/2378 fn=0
+STEP: init libroblox.so 1711/2378 fn=0
+STEP: init libroblox.so 1712/2378 fn=0
+STEP: init libroblox.so 1713/2378 fn=0
+STEP: init libroblox.so 1714/2378 fn=0
+STEP: init libroblox.so 1715/2378 fn=0
+STEP: init libroblox.so 1716/2378 fn=0
+STEP: init libroblox.so 1717/2378 fn=0
+STEP: init libroblox.so 1718/2378 fn=0
+STEP: init libroblox.so 1719/2378 fn=0
+STEP: init libroblox.so 1720/2378 fn=0
+STEP: init libroblox.so 1721/2378 fn=0
+STEP: init libroblox.so 1722/2378 fn=0
+STEP: init libroblox.so 1723/2378 fn=0
+STEP: init libroblox.so 1724/2378 fn=0
+STEP: init libroblox.so 1725/2378 fn=0
+STEP: init libroblox.so 1726/2378 fn=0
+STEP: init libroblox.so 1727/2378 fn=0
+STEP: init libroblox.so 1728/2378 fn=0
+STEP: init libroblox.so 1729/2378 fn=0
+STEP: init libroblox.so 1730/2378 fn=0
+STEP: init libroblox.so 1731/2378 fn=0
+STEP: init libroblox.so 1732/2378 fn=0
+STEP: init libroblox.so 1733/2378 fn=0
+STEP: init libroblox.so 1734/2378 fn=0
+STEP: init libroblox.so 1735/2378 fn=0
+STEP: init libroblox.so 1736/2378 fn=0
+STEP: init libroblox.so 1737/2378 fn=0
+STEP: init libroblox.so 1738/2378 fn=0
+STEP: init libroblox.so 1739/2378 fn=0
+STEP: init libroblox.so 1740/2378 fn=0
+STEP: init libroblox.so 1741/2378 fn=0
+STEP: init libroblox.so 1742/2378 fn=0
+STEP: init libroblox.so 1743/2378 fn=0
+STEP: init libroblox.so 1744/2378 fn=0
+STEP: init libroblox.so 1745/2378 fn=0
+STEP: init libroblox.so 1746/2378 fn=0
+STEP: init libroblox.so 1747/2378 fn=0
+STEP: init libroblox.so 1748/2378 fn=0
+STEP: init libroblox.so 1749/2378 fn=0
+STEP: init libroblox.so 1750/2378 fn=0
+STEP: init libroblox.so 1751/2378 fn=0
+STEP: init libroblox.so 1752/2378 fn=0
+STEP: init libroblox.so 1753/2378 fn=0
+STEP: init libroblox.so 1754/2378 fn=0
+STEP: init libroblox.so 1755/2378 fn=0
+STEP: init libroblox.so 1756/2378 fn=0
+STEP: init libroblox.so 1757/2378 fn=0
+STEP: init libroblox.so 1758/2378 fn=0
+STEP: init libroblox.so 1759/2378 fn=0
+STEP: init libroblox.so 1760/2378 fn=0
+STEP: init libroblox.so 1761/2378 fn=0
+STEP: init libroblox.so 1762/2378 fn=0
+STEP: init libroblox.so 1763/2378 fn=0
+STEP: init libroblox.so 1764/2378 fn=0
+STEP: init libroblox.so 1765/2378 fn=0
+STEP: init libroblox.so 1766/2378 fn=0
+STEP: init libroblox.so 1767/2378 fn=0
+STEP: init libroblox.so 1768/2378 fn=0
+STEP: init libroblox.so 1769/2378 fn=0
+STEP: init libroblox.so 1770/2378 fn=0
+STEP: init libroblox.so 1771/2378 fn=0
+STEP: init libroblox.so 1772/2378 fn=0
+STEP: init libroblox.so 1773/2378 fn=0
+STEP: init libroblox.so 1774/2378 fn=0
+STEP: init libroblox.so 1775/2378 fn=0
+STEP: init libroblox.so 1776/2378 fn=0
+STEP: init libroblox.so 1777/2378 fn=0
+STEP: init libroblox.so 1778/2378 fn=0
+STEP: init libroblox.so 1779/2378 fn=0
+STEP: init libroblox.so 1780/2378 fn=0
+STEP: init libroblox.so 1781/2378 fn=0
+STEP: init libroblox.so 1782/2378 fn=0
+STEP: init libroblox.so 1783/2378 fn=0
+STEP: init libroblox.so 1784/2378 fn=0
+STEP: init libroblox.so 1785/2378 fn=0
+STEP: init libroblox.so 1786/2378 fn=0
+STEP: init libroblox.so 1787/2378 fn=0
+STEP: init libroblox.so 1788/2378 fn=0
+STEP: init libroblox.so 1789/2378 fn=0
+STEP: init libroblox.so 1790/2378 fn=0
+STEP: init libroblox.so 1791/2378 fn=0
+STEP: init libroblox.so 1792/2378 fn=0
+STEP: init libroblox.so 1793/2378 fn=0
+STEP: init libroblox.so 1794/2378 fn=0
+STEP: init libroblox.so 1795/2378 fn=0
+STEP: init libroblox.so 1796/2378 fn=0
+STEP: init libroblox.so 1797/2378 fn=0
+STEP: init libroblox.so 1798/2378 fn=0
+STEP: init libroblox.so 1799/2378 fn=0
+STEP: init libroblox.so 1800/2378 fn=0
+STEP: init libroblox.so 1801/2378 fn=0
+STEP: init libroblox.so 1802/2378 fn=0
+STEP: init libroblox.so 1803/2378 fn=0
+STEP: init libroblox.so 1804/2378 fn=0
+STEP: init libroblox.so 1805/2378 fn=0
+STEP: init libroblox.so 1806/2378 fn=0
+STEP: init libroblox.so 1807/2378 fn=0
+STEP: init libroblox.so 1808/2378 fn=0
+STEP: init libroblox.so 1809/2378 fn=0
+STEP: init libroblox.so 1810/2378 fn=0
+STEP: init libroblox.so 1811/2378 fn=0
+STEP: init libroblox.so 1812/2378 fn=0
+STEP: init libroblox.so 1813/2378 fn=0
+STEP: init libroblox.so 1814/2378 fn=0
+STEP: init libroblox.so 1815/2378 fn=0
+STEP: init libroblox.so 1816/2378 fn=0
+STEP: init libroblox.so 1817/2378 fn=0
+STEP: init libroblox.so 1818/2378 fn=0
+STEP: init libroblox.so 1819/2378 fn=0
+STEP: init libroblox.so 1820/2378 fn=0
+STEP: init libroblox.so 1821/2378 fn=0
+STEP: init libroblox.so 1822/2378 fn=0
+STEP: init libroblox.so 1823/2378 fn=0
+STEP: init libroblox.so 1824/2378 fn=0
+STEP: init libroblox.so 1825/2378 fn=0
+STEP: init libroblox.so 1826/2378 fn=0
+STEP: init libroblox.so 1827/2378 fn=0
+STEP: init libroblox.so 1828/2378 fn=0
+STEP: init libroblox.so 1829/2378 fn=0
+STEP: init libroblox.so 1830/2378 fn=0
+STEP: init libroblox.so 1831/2378 fn=0
+STEP: init libroblox.so 1832/2378 fn=0
+STEP: init libroblox.so 1833/2378 fn=0
+STEP: init libroblox.so 1834/2378 fn=0
+STEP: init libroblox.so 1835/2378 fn=0
+STEP: init libroblox.so 1836/2378 fn=0
+STEP: init libroblox.so 1837/2378 fn=0
+STEP: init libroblox.so 1838/2378 fn=0
+STEP: init libroblox.so 1839/2378 fn=0
+STEP: init libroblox.so 1840/2378 fn=0
+STEP: init libroblox.so 1841/2378 fn=0
+STEP: init libroblox.so 1842/2378 fn=0
+STEP: init libroblox.so 1843/2378 fn=0
+STEP: init libroblox.so 1844/2378 fn=0
+STEP: init libroblox.so 1845/2378 fn=0
+STEP: init libroblox.so 1846/2378 fn=0
+STEP: init libroblox.so 1847/2378 fn=0
+STEP: init libroblox.so 1848/2378 fn=0
+STEP: init libroblox.so 1849/2378 fn=0
+STEP: init libroblox.so 1850/2378 fn=0
+STEP: init libroblox.so 1851/2378 fn=0
+STEP: init libroblox.so 1852/2378 fn=0
+STEP: init libroblox.so 1853/2378 fn=0
+STEP: init libroblox.so 1854/2378 fn=0
+STEP: init libroblox.so 1855/2378 fn=0
+STEP: init libroblox.so 1856/2378 fn=0
+STEP: init libroblox.so 1857/2378 fn=0
+STEP: init libroblox.so 1858/2378 fn=0
+STEP: init libroblox.so 1859/2378 fn=0
+STEP: init libroblox.so 1860/2378 fn=0
+STEP: init libroblox.so 1861/2378 fn=0
+STEP: init libroblox.so 1862/2378 fn=0
+STEP: init libroblox.so 1863/2378 fn=0
+STEP: init libroblox.so 1864/2378 fn=0
+STEP: init libroblox.so 1865/2378 fn=0
+STEP: init libroblox.so 1866/2378 fn=0
+STEP: init libroblox.so 1867/2378 fn=0
+STEP: init libroblox.so 1868/2378 fn=0
+STEP: init libroblox.so 1869/2378 fn=0
+STEP: init libroblox.so 1870/2378 fn=0
+STEP: init libroblox.so 1871/2378 fn=0
+STEP: init libroblox.so 1872/2378 fn=0
+STEP: init libroblox.so 1873/2378 fn=0
+STEP: init libroblox.so 1874/2378 fn=0
+STEP: init libroblox.so 1875/2378 fn=0
+STEP: init libroblox.so 1876/2378 fn=0
+STEP: init libroblox.so 1877/2378 fn=0
+STEP: init libroblox.so 1878/2378 fn=0
+STEP: init libroblox.so 1879/2378 fn=0
+STEP: init libroblox.so 1880/2378 fn=0
+STEP: init libroblox.so 1881/2378 fn=0
+STEP: init libroblox.so 1882/2378 fn=0
+STEP: init libroblox.so 1883/2378 fn=0
+STEP: init libroblox.so 1884/2378 fn=0
+STEP: init libroblox.so 1885/2378 fn=0
+STEP: init libroblox.so 1886/2378 fn=0
+STEP: init libroblox.so 1887/2378 fn=0
+STEP: init libroblox.so 1888/2378 fn=0
+STEP: init libroblox.so 1889/2378 fn=0
+STEP: init libroblox.so 1890/2378 fn=0
+STEP: init libroblox.so 1891/2378 fn=0
+STEP: init libroblox.so 1892/2378 fn=0
+STEP: init libroblox.so 1893/2378 fn=0
+STEP: init libroblox.so 1894/2378 fn=0
+STEP: init libroblox.so 1895/2378 fn=0
+STEP: init libroblox.so 1896/2378 fn=0
+STEP: init libroblox.so 1897/2378 fn=0
+STEP: init libroblox.so 1898/2378 fn=0
+STEP: init libroblox.so 1899/2378 fn=0
+STEP: init libroblox.so 1900/2378 fn=0
+STEP: init libroblox.so 1901/2378 fn=0
+STEP: init libroblox.so 1902/2378 fn=0
+STEP: init libroblox.so 1903/2378 fn=0
+STEP: init libroblox.so 1904/2378 fn=0
+STEP: init libroblox.so 1905/2378 fn=0
+STEP: init libroblox.so 1906/2378 fn=0
+STEP: init libroblox.so 1907/2378 fn=0
+STEP: init libroblox.so 1908/2378 fn=0
+STEP: init libroblox.so 1909/2378 fn=0
+STEP: init libroblox.so 1910/2378 fn=0
+STEP: init libroblox.so 1911/2378 fn=0
+STEP: init libroblox.so 1912/2378 fn=0
+STEP: init libroblox.so 1913/2378 fn=0
+STEP: init libroblox.so 1914/2378 fn=0
+STEP: init libroblox.so 1915/2378 fn=0
+STEP: init libroblox.so 1916/2378 fn=0
+STEP: init libroblox.so 1917/2378 fn=0
+STEP: init libroblox.so 1918/2378 fn=0
+STEP: init libroblox.so 1919/2378 fn=0
+STEP: init libroblox.so 1920/2378 fn=0
+STEP: init libroblox.so 1921/2378 fn=0
+STEP: init libroblox.so 1922/2378 fn=0
+STEP: init libroblox.so 1923/2378 fn=0
+STEP: init libroblox.so 1924/2378 fn=0
+STEP: init libroblox.so 1925/2378 fn=0
+STEP: init libroblox.so 1926/2378 fn=0
+STEP: init libroblox.so 1927/2378 fn=0
+STEP: init libroblox.so 1928/2378 fn=0
+STEP: init libroblox.so 1929/2378 fn=0
+STEP: init libroblox.so 1930/2378 fn=0
+STEP: init libroblox.so 1931/2378 fn=0
+STEP: init libroblox.so 1932/2378 fn=0
+STEP: init libroblox.so 1933/2378 fn=0
+STEP: init libroblox.so 1934/2378 fn=0
+STEP: init libroblox.so 1935/2378 fn=0
+STEP: init libroblox.so 1936/2378 fn=0
+STEP: init libroblox.so 1937/2378 fn=0
+STEP: init libroblox.so 1938/2378 fn=0
+STEP: init libroblox.so 1939/2378 fn=0
+STEP: init libroblox.so 1940/2378 fn=0
+STEP: init libroblox.so 1941/2378 fn=0
+STEP: init libroblox.so 1942/2378 fn=0
+STEP: init libroblox.so 1943/2378 fn=0
+STEP: init libroblox.so 1944/2378 fn=0
+STEP: init libroblox.so 1945/2378 fn=0
+STEP: init libroblox.so 1946/2378 fn=0
+STEP: init libroblox.so 1947/2378 fn=0
+STEP: init libroblox.so 1948/2378 fn=0
+STEP: init libroblox.so 1949/2378 fn=0
+STEP: init libroblox.so 1950/2378 fn=0
+STEP: init libroblox.so 1951/2378 fn=0
+STEP: init libroblox.so 1952/2378 fn=0
+STEP: init libroblox.so 1953/2378 fn=0
+STEP: init libroblox.so 1954/2378 fn=0
+STEP: init libroblox.so 1955/2378 fn=0
+STEP: init libroblox.so 1956/2378 fn=0
+STEP: init libroblox.so 1957/2378 fn=0
+STEP: init libroblox.so 1958/2378 fn=0
+STEP: init libroblox.so 1959/2378 fn=0
+STEP: init libroblox.so 1960/2378 fn=0
+STEP: init libroblox.so 1961/2378 fn=0
+STEP: init libroblox.so 1962/2378 fn=0
+STEP: init libroblox.so 1963/2378 fn=0
+STEP: init libroblox.so 1964/2378 fn=0
+STEP: init libroblox.so 1965/2378 fn=0
+STEP: init libroblox.so 1966/2378 fn=0
+STEP: init libroblox.so 1967/2378 fn=0
+STEP: init libroblox.so 1968/2378 fn=0
+STEP: init libroblox.so 1969/2378 fn=0
+STEP: init libroblox.so 1970/2378 fn=0
+STEP: init libroblox.so 1971/2378 fn=0
+STEP: init libroblox.so 1972/2378 fn=0
+STEP: init libroblox.so 1973/2378 fn=0
+STEP: init libroblox.so 1974/2378 fn=0
+STEP: init libroblox.so 1975/2378 fn=0
+STEP: init libroblox.so 1976/2378 fn=0
+STEP: init libroblox.so 1977/2378 fn=0
+STEP: init libroblox.so 1978/2378 fn=0
+STEP: init libroblox.so 1979/2378 fn=0
+STEP: init libroblox.so 1980/2378 fn=0
+STEP: init libroblox.so 1981/2378 fn=0
+STEP: init libroblox.so 1982/2378 fn=0
+STEP: init libroblox.so 1983/2378 fn=0
+STEP: init libroblox.so 1984/2378 fn=0
+STEP: init libroblox.so 1985/2378 fn=0
+STEP: init libroblox.so 1986/2378 fn=0
+STEP: init libroblox.so 1987/2378 fn=0
+STEP: init libroblox.so 1988/2378 fn=0
+STEP: init libroblox.so 1989/2378 fn=0
+STEP: init libroblox.so 1990/2378 fn=0
+STEP: init libroblox.so 1991/2378 fn=0
+STEP: init libroblox.so 1992/2378 fn=0
+STEP: init libroblox.so 1993/2378 fn=0
+STEP: init libroblox.so 1994/2378 fn=0
+STEP: init libroblox.so 1995/2378 fn=0
+STEP: init libroblox.so 1996/2378 fn=0
+STEP: init libroblox.so 1997/2378 fn=0
+STEP: init libroblox.so 1998/2378 fn=0
+STEP: init libroblox.so 1999/2378 fn=0
+STEP: init libroblox.so 2000/2378 fn=0
+STEP: init libroblox.so 2001/2378 fn=0
+STEP: init libroblox.so 2002/2378 fn=0
+STEP: init libroblox.so 2003/2378 fn=0
+STEP: init libroblox.so 2004/2378 fn=0
+STEP: init libroblox.so 2005/2378 fn=0
+STEP: init libroblox.so 2006/2378 fn=0
+STEP: init libroblox.so 2007/2378 fn=0
+STEP: init libroblox.so 2008/2378 fn=0
+STEP: init libroblox.so 2009/2378 fn=0
+STEP: init libroblox.so 2010/2378 fn=0
+STEP: init libroblox.so 2011/2378 fn=0
+STEP: init libroblox.so 2012/2378 fn=0
+STEP: init libroblox.so 2013/2378 fn=0
+STEP: init libroblox.so 2014/2378 fn=0
+STEP: init libroblox.so 2015/2378 fn=0
+STEP: init libroblox.so 2016/2378 fn=0
+STEP: init libroblox.so 2017/2378 fn=0
+STEP: init libroblox.so 2018/2378 fn=0
+STEP: init libroblox.so 2019/2378 fn=0
+STEP: init libroblox.so 2020/2378 fn=0
+STEP: init libroblox.so 2021/2378 fn=0
+STEP: init libroblox.so 2022/2378 fn=0
+STEP: init libroblox.so 2023/2378 fn=0
+STEP: init libroblox.so 2024/2378 fn=0
+STEP: init libroblox.so 2025/2378 fn=0
+STEP: init libroblox.so 2026/2378 fn=0
+STEP: init libroblox.so 2027/2378 fn=0
+STEP: init libroblox.so 2028/2378 fn=0
+STEP: init libroblox.so 2029/2378 fn=0
+STEP: init libroblox.so 2030/2378 fn=0
+STEP: init libroblox.so 2031/2378 fn=0
+STEP: init libroblox.so 2032/2378 fn=0
+STEP: init libroblox.so 2033/2378 fn=0
+STEP: init libroblox.so 2034/2378 fn=0
+STEP: init libroblox.so 2035/2378 fn=0
+STEP: init libroblox.so 2036/2378 fn=0
+STEP: init libroblox.so 2037/2378 fn=0
+STEP: init libroblox.so 2038/2378 fn=0
+STEP: init libroblox.so 2039/2378 fn=0
+STEP: init libroblox.so 2040/2378 fn=0
+STEP: init libroblox.so 2041/2378 fn=0
+STEP: init libroblox.so 2042/2378 fn=0
+STEP: init libroblox.so 2043/2378 fn=0
+STEP: init libroblox.so 2044/2378 fn=0
+STEP: init libroblox.so 2045/2378 fn=0
+STEP: init libroblox.so 2046/2378 fn=0
+STEP: init libroblox.so 2047/2378 fn=0
+STEP: init libroblox.so 2048/2378 fn=0
+STEP: init libroblox.so 2049/2378 fn=0
+STEP: init libroblox.so 2050/2378 fn=0
+STEP: init libroblox.so 2051/2378 fn=0
+STEP: init libroblox.so 2052/2378 fn=0
+STEP: init libroblox.so 2053/2378 fn=0
+STEP: init libroblox.so 2054/2378 fn=0
+STEP: init libroblox.so 2055/2378 fn=0
+STEP: init libroblox.so 2056/2378 fn=0
+STEP: init libroblox.so 2057/2378 fn=0
+STEP: init libroblox.so 2058/2378 fn=0
+STEP: init libroblox.so 2059/2378 fn=0
+STEP: init libroblox.so 2060/2378 fn=0
+STEP: init libroblox.so 2061/2378 fn=0
+STEP: init libroblox.so 2062/2378 fn=0
+STEP: init libroblox.so 2063/2378 fn=0
+STEP: init libroblox.so 2064/2378 fn=0
+STEP: init libroblox.so 2065/2378 fn=0
+STEP: init libroblox.so 2066/2378 fn=0
+STEP: init libroblox.so 2067/2378 fn=0
+STEP: init libroblox.so 2068/2378 fn=0
+STEP: init libroblox.so 2069/2378 fn=0
+STEP: init libroblox.so 2070/2378 fn=0
+STEP: init libroblox.so 2071/2378 fn=0
+STEP: init libroblox.so 2072/2378 fn=0
+STEP: init libroblox.so 2073/2378 fn=0
+STEP: init libroblox.so 2074/2378 fn=0
+STEP: init libroblox.so 2075/2378 fn=0
+STEP: init libroblox.so 2076/2378 fn=0
+STEP: init libroblox.so 2077/2378 fn=0
+STEP: init libroblox.so 2078/2378 fn=0
+STEP: init libroblox.so 2079/2378 fn=0
+STEP: init libroblox.so 2080/2378 fn=0
+STEP: init libroblox.so 2081/2378 fn=0
+STEP: init libroblox.so 2082/2378 fn=0
+STEP: init libroblox.so 2083/2378 fn=0
+STEP: init libroblox.so 2084/2378 fn=0
+STEP: init libroblox.so 2085/2378 fn=0
+STEP: init libroblox.so 2086/2378 fn=0
+STEP: init libroblox.so 2087/2378 fn=0
+STEP: init libroblox.so 2088/2378 fn=0
+STEP: init libroblox.so 2089/2378 fn=0
+STEP: init libroblox.so 2090/2378 fn=0
+STEP: init libroblox.so 2091/2378 fn=0
+STEP: init libroblox.so 2092/2378 fn=0
+STEP: init libroblox.so 2093/2378 fn=0
+STEP: init libroblox.so 2094/2378 fn=0
+STEP: init libroblox.so 2095/2378 fn=0
+STEP: init libroblox.so 2096/2378 fn=0
+STEP: init libroblox.so 2097/2378 fn=0
+STEP: init libroblox.so 2098/2378 fn=0
+STEP: init libroblox.so 2099/2378 fn=0
+STEP: init libroblox.so 2100/2378 fn=0
+STEP: init libroblox.so 2101/2378 fn=0
+STEP: init libroblox.so 2102/2378 fn=0
+STEP: init libroblox.so 2103/2378 fn=0
+STEP: init libroblox.so 2104/2378 fn=0
+STEP: init libroblox.so 2105/2378 fn=0
+STEP: init libroblox.so 2106/2378 fn=0
+STEP: init libroblox.so 2107/2378 fn=0
+STEP: init libroblox.so 2108/2378 fn=0
+STEP: init libroblox.so 2109/2378 fn=0
+STEP: init libroblox.so 2110/2378 fn=0
+STEP: init libroblox.so 2111/2378 fn=0
+STEP: init libroblox.so 2112/2378 fn=0
+STEP: init libroblox.so 2113/2378 fn=0
+STEP: init libroblox.so 2114/2378 fn=0
+STEP: init libroblox.so 2115/2378 fn=0
+STEP: init libroblox.so 2116/2378 fn=0
+STEP: init libroblox.so 2117/2378 fn=0
+STEP: init libroblox.so 2118/2378 fn=0
+STEP: init libroblox.so 2119/2378 fn=0
+STEP: init libroblox.so 2120/2378 fn=0
+STEP: init libroblox.so 2121/2378 fn=0
+STEP: init libroblox.so 2122/2378 fn=0
+STEP: init libroblox.so 2123/2378 fn=0
+STEP: init libroblox.so 2124/2378 fn=0
+STEP: init libroblox.so 2125/2378 fn=0
+STEP: init libroblox.so 2126/2378 fn=0
+STEP: init libroblox.so 2127/2378 fn=0
+STEP: init libroblox.so 2128/2378 fn=0
+STEP: init libroblox.so 2129/2378 fn=0
+STEP: init libroblox.so 2130/2378 fn=0
+STEP: init libroblox.so 2131/2378 fn=0
+STEP: init libroblox.so 2132/2378 fn=0
+STEP: init libroblox.so 2133/2378 fn=0
+STEP: init libroblox.so 2134/2378 fn=0
+STEP: init libroblox.so 2135/2378 fn=0
+STEP: init libroblox.so 2136/2378 fn=0
+STEP: init libroblox.so 2137/2378 fn=0
+STEP: init libroblox.so 2138/2378 fn=0
+STEP: init libroblox.so 2139/2378 fn=0
+STEP: init libroblox.so 2140/2378 fn=0
+STEP: init libroblox.so 2141/2378 fn=0
+STEP: init libroblox.so 2142/2378 fn=0
+STEP: init libroblox.so 2143/2378 fn=0
+STEP: init libroblox.so 2144/2378 fn=0
+STEP: init libroblox.so 2145/2378 fn=0
+STEP: init libroblox.so 2146/2378 fn=0
+STEP: init libroblox.so 2147/2378 fn=0
+STEP: init libroblox.so 2148/2378 fn=0
+STEP: init libroblox.so 2149/2378 fn=0
+STEP: init libroblox.so 2150/2378 fn=0
+STEP: init libroblox.so 2151/2378 fn=0
+STEP: init libroblox.so 2152/2378 fn=0
+STEP: init libroblox.so 2153/2378 fn=0
+STEP: init libroblox.so 2154/2378 fn=0
+STEP: init libroblox.so 2155/2378 fn=0
+STEP: init libroblox.so 2156/2378 fn=0
+STEP: init libroblox.so 2157/2378 fn=0
+STEP: init libroblox.so 2158/2378 fn=0
+STEP: init libroblox.so 2159/2378 fn=0
+STEP: init libroblox.so 2160/2378 fn=0
+STEP: init libroblox.so 2161/2378 fn=0
+STEP: init libroblox.so 2162/2378 fn=0
+STEP: init libroblox.so 2163/2378 fn=0
+STEP: init libroblox.so 2164/2378 fn=0
+STEP: init libroblox.so 2165/2378 fn=0
+STEP: init libroblox.so 2166/2378 fn=0
+STEP: init libroblox.so 2167/2378 fn=0
+STEP: init libroblox.so 2168/2378 fn=0
+STEP: init libroblox.so 2169/2378 fn=0
+STEP: init libroblox.so 2170/2378 fn=0
+STEP: init libroblox.so 2171/2378 fn=0
+STEP: init libroblox.so 2172/2378 fn=0
+STEP: init libroblox.so 2173/2378 fn=0
+STEP: init libroblox.so 2174/2378 fn=0
+STEP: init libroblox.so 2175/2378 fn=0
+STEP: init libroblox.so 2176/2378 fn=0
+STEP: init libroblox.so 2177/2378 fn=0
+STEP: init libroblox.so 2178/2378 fn=0
+STEP: init libroblox.so 2179/2378 fn=0
+STEP: init libroblox.so 2180/2378 fn=0
+STEP: init libroblox.so 2181/2378 fn=0
+STEP: init libroblox.so 2182/2378 fn=0
+STEP: init libroblox.so 2183/2378 fn=0
+STEP: init libroblox.so 2184/2378 fn=0
+STEP: init libroblox.so 2185/2378 fn=0
+STEP: init libroblox.so 2186/2378 fn=0
+STEP: init libroblox.so 2187/2378 fn=0
+STEP: init libroblox.so 2188/2378 fn=0
+STEP: init libroblox.so 2189/2378 fn=0
+STEP: init libroblox.so 2190/2378 fn=0
+STEP: init libroblox.so 2191/2378 fn=0
+STEP: init libroblox.so 2192/2378 fn=0
+STEP: init libroblox.so 2193/2378 fn=0
+STEP: init libroblox.so 2194/2378 fn=0
+STEP: init libroblox.so 2195/2378 fn=0
+STEP: init libroblox.so 2196/2378 fn=0
+STEP: init libroblox.so 2197/2378 fn=0
+STEP: init libroblox.so 2198/2378 fn=0
+STEP: init libroblox.so 2199/2378 fn=0
+STEP: init libroblox.so 2200/2378 fn=0
+STEP: init libroblox.so 2201/2378 fn=0
+STEP: init libroblox.so 2202/2378 fn=0
+STEP: init libroblox.so 2203/2378 fn=0
+STEP: init libroblox.so 2204/2378 fn=0
+STEP: init libroblox.so 2205/2378 fn=0
+STEP: init libroblox.so 2206/2378 fn=0
+STEP: init libroblox.so 2207/2378 fn=0
+STEP: init libroblox.so 2208/2378 fn=0
+STEP: init libroblox.so 2209/2378 fn=0
+STEP: init libroblox.so 2210/2378 fn=0
+STEP: init libroblox.so 2211/2378 fn=0
+STEP: init libroblox.so 2212/2378 fn=0
+STEP: init libroblox.so 2213/2378 fn=0
+STEP: init libroblox.so 2214/2378 fn=0
+STEP: init libroblox.so 2215/2378 fn=0
+STEP: init libroblox.so 2216/2378 fn=0
+STEP: init libroblox.so 2217/2378 fn=0
+STEP: init libroblox.so 2218/2378 fn=0
+STEP: init libroblox.so 2219/2378 fn=0
+STEP: init libroblox.so 2220/2378 fn=0
+STEP: init libroblox.so 2221/2378 fn=0
+STEP: init libroblox.so 2222/2378 fn=0
+STEP: init libroblox.so 2223/2378 fn=0
+STEP: init libroblox.so 2224/2378 fn=0
+STEP: init libroblox.so 2225/2378 fn=0
+STEP: init libroblox.so 2226/2378 fn=0
+STEP: init libroblox.so 2227/2378 fn=0
+STEP: init libroblox.so 2228/2378 fn=0
+STEP: init libroblox.so 2229/2378 fn=0
+STEP: init libroblox.so 2230/2378 fn=0
+STEP: init libroblox.so 2231/2378 fn=0
+STEP: init libroblox.so 2232/2378 fn=0
+STEP: init libroblox.so 2233/2378 fn=0
+STEP: init libroblox.so 2234/2378 fn=0
+STEP: init libroblox.so 2235/2378 fn=0
+STEP: init libroblox.so 2236/2378 fn=0
+STEP: init libroblox.so 2237/2378 fn=0
+STEP: init libroblox.so 2238/2378 fn=0
+STEP: init libroblox.so 2239/2378 fn=0
+STEP: init libroblox.so 2240/2378 fn=0
+STEP: init libroblox.so 2241/2378 fn=0
+STEP: init libroblox.so 2242/2378 fn=0
+STEP: init libroblox.so 2243/2378 fn=0
+STEP: init libroblox.so 2244/2378 fn=0
+STEP: init libroblox.so 2245/2378 fn=0
+STEP: init libroblox.so 2246/2378 fn=0
+STEP: init libroblox.so 2247/2378 fn=0
+STEP: init libroblox.so 2248/2378 fn=0
+STEP: init libroblox.so 2249/2378 fn=0
+STEP: init libroblox.so 2250/2378 fn=0
+STEP: init libroblox.so 2251/2378 fn=0
+STEP: init libroblox.so 2252/2378 fn=0
+STEP: init libroblox.so 2253/2378 fn=0
+STEP: init libroblox.so 2254/2378 fn=0
+STEP: init libroblox.so 2255/2378 fn=0
+STEP: init libroblox.so 2256/2378 fn=0
+STEP: init libroblox.so 2257/2378 fn=0
+STEP: init libroblox.so 2258/2378 fn=0
+STEP: init libroblox.so 2259/2378 fn=0
+STEP: init libroblox.so 2260/2378 fn=0
+STEP: init libroblox.so 2261/2378 fn=0
+STEP: init libroblox.so 2262/2378 fn=0
+STEP: init libroblox.so 2263/2378 fn=0
+STEP: init libroblox.so 2264/2378 fn=0
+STEP: init libroblox.so 2265/2378 fn=0
+STEP: init libroblox.so 2266/2378 fn=0
+STEP: init libroblox.so 2267/2378 fn=0
+STEP: init libroblox.so 2268/2378 fn=0
+STEP: init libroblox.so 2269/2378 fn=0
+STEP: init libroblox.so 2270/2378 fn=0
+STEP: init libroblox.so 2271/2378 fn=0
+STEP: init libroblox.so 2272/2378 fn=0
+STEP: init libroblox.so 2273/2378 fn=0
+STEP: init libroblox.so 2274/2378 fn=0
+STEP: init libroblox.so 2275/2378 fn=0
+STEP: init libroblox.so 2276/2378 fn=0
+STEP: init libroblox.so 2277/2378 fn=0
+STEP: init libroblox.so 2278/2378 fn=0
+STEP: init libroblox.so 2279/2378 fn=0
+STEP: init libroblox.so 2280/2378 fn=0
+STEP: init libroblox.so 2281/2378 fn=0
+STEP: init libroblox.so 2282/2378 fn=0
+STEP: init libroblox.so 2283/2378 fn=0
+STEP: init libroblox.so 2284/2378 fn=0
+STEP: init libroblox.so 2285/2378 fn=0
+STEP: init libroblox.so 2286/2378 fn=0
+STEP: init libroblox.so 2287/2378 fn=0
+STEP: init libroblox.so 2288/2378 fn=0
+STEP: init libroblox.so 2289/2378 fn=0
+STEP: init libroblox.so 2290/2378 fn=0
+STEP: init libroblox.so 2291/2378 fn=0
+STEP: init libroblox.so 2292/2378 fn=0
+STEP: init libroblox.so 2293/2378 fn=0
+STEP: init libroblox.so 2294/2378 fn=0
+STEP: init libroblox.so 2295/2378 fn=0
+STEP: init libroblox.so 2296/2378 fn=0
+STEP: init libroblox.so 2297/2378 fn=0
+STEP: init libroblox.so 2298/2378 fn=0
+STEP: init libroblox.so 2299/2378 fn=0
+STEP: init libroblox.so 2300/2378 fn=0
+STEP: init libroblox.so 2301/2378 fn=0
+STEP: init libroblox.so 2302/2378 fn=0
+STEP: init libroblox.so 2303/2378 fn=0
+STEP: init libroblox.so 2304/2378 fn=0
+STEP: init libroblox.so 2305/2378 fn=0
+STEP: init libroblox.so 2306/2378 fn=0
+STEP: init libroblox.so 2307/2378 fn=0
+STEP: init libroblox.so 2308/2378 fn=0
+STEP: init libroblox.so 2309/2378 fn=0
+STEP: init libroblox.so 2310/2378 fn=0
+STEP: init libroblox.so 2311/2378 fn=0
+STEP: init libroblox.so 2312/2378 fn=0
+STEP: init libroblox.so 2313/2378 fn=0
+STEP: init libroblox.so 2314/2378 fn=0
+STEP: init libroblox.so 2315/2378 fn=0
+STEP: init libroblox.so 2316/2378 fn=0
+STEP: init libroblox.so 2317/2378 fn=0
+STEP: init libroblox.so 2318/2378 fn=0
+STEP: init libroblox.so 2319/2378 fn=0
+STEP: init libroblox.so 2320/2378 fn=0
+STEP: init libroblox.so 2321/2378 fn=0
+STEP: init libroblox.so 2322/2378 fn=0
+STEP: init libroblox.so 2323/2378 fn=0
+STEP: init libroblox.so 2324/2378 fn=0
+STEP: init libroblox.so 2325/2378 fn=0
+STEP: init libroblox.so 2326/2378 fn=0
+STEP: init libroblox.so 2327/2378 fn=0
+STEP: init libroblox.so 2328/2378 fn=0
+STEP: init libroblox.so 2329/2378 fn=0
+STEP: init libroblox.so 2330/2378 fn=0
+STEP: init libroblox.so 2331/2378 fn=0
+STEP: init libroblox.so 2332/2378 fn=0
+STEP: init libroblox.so 2333/2378 fn=0
+STEP: init libroblox.so 2334/2378 fn=0
+STEP: init libroblox.so 2335/2378 fn=0
+STEP: init libroblox.so 2336/2378 fn=0
+STEP: init libroblox.so 2337/2378 fn=0
+STEP: init libroblox.so 2338/2378 fn=0
+STEP: init libroblox.so 2339/2378 fn=0
+STEP: init libroblox.so 2340/2378 fn=0
+STEP: init libroblox.so 2341/2378 fn=0
+STEP: init libroblox.so 2342/2378 fn=0
+STEP: init libroblox.so 2343/2378 fn=0
+STEP: init libroblox.so 2344/2378 fn=0
+STEP: init libroblox.so 2345/2378 fn=0
+STEP: init libroblox.so 2346/2378 fn=0
+STEP: init libroblox.so 2347/2378 fn=0
+STEP: init libroblox.so 2348/2378 fn=0
+STEP: init libroblox.so 2349/2378 fn=0
+STEP: init libroblox.so 2350/2378 fn=0
+STEP: init libroblox.so 2351/2378 fn=0
+STEP: init libroblox.so 2352/2378 fn=0
+STEP: init libroblox.so 2353/2378 fn=0
+STEP: init libroblox.so 2354/2378 fn=0
+STEP: init libroblox.so 2355/2378 fn=0
+STEP: init libroblox.so 2356/2378 fn=0
+STEP: init libroblox.so 2357/2378 fn=0
+STEP: init libroblox.so 2358/2378 fn=0
+STEP: init libroblox.so 2359/2378 fn=0
+STEP: init libroblox.so 2360/2378 fn=0
+STEP: init libroblox.so 2361/2378 fn=0
+STEP: init libroblox.so 2362/2378 fn=0
+STEP: init libroblox.so 2363/2378 fn=0
+STEP: init libroblox.so 2364/2378 fn=0
+STEP: init libroblox.so 2365/2378 fn=0
+STEP: init libroblox.so 2366/2378 fn=0
+STEP: init libroblox.so 2367/2378 fn=0
+STEP: init libroblox.so 2368/2378 fn=0
+STEP: init libroblox.so 2369/2378 fn=0
+STEP: init libroblox.so 2370/2378 fn=0
+STEP: init libroblox.so 2371/2378 fn=0
+STEP: init libroblox.so 2372/2378 fn=0
+STEP: init libroblox.so 2373/2378 fn=0
+STEP: init libroblox.so 2374/2378 fn=0
+STEP: init libroblox.so 2375/2378 fn=0
+STEP: init libroblox.so 2376/2378 fn=0
+STEP: init libroblox.so 2377/2378 fn=0
+STEP: init libroblox.so 2378/2378 fn=0
+P1 libroblox.so: RELRO protected
+STEP: 3 done
+=== AXIOM RESULT: P1 ===
+INCONCLUSIVE
+modules=1 unresolved_names=509 trap_calls=0 apk=2.750.2046
+=== END ===
+axiom_log: done. lines=3446 dropped=0 file=ok udp=off sent=0 err=0
