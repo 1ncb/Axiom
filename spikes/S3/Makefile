@@ -107,7 +107,7 @@ $(GUEST_SO):
 	@exit 1
 
 $(GUEST_HDR): $(GUEST_SO) ../../tools/bin2c.py
-	python3 ../../tools/bin2c.py axiom_s3_guest $(GUEST_SO) $@
+	python3 ../../tools/bin2c.py axiom_s3_guest_so $(GUEST_SO) $@
 
 $(OUTDIR)/$(CONTENT_ID).pkg: $(CONTENT_ID).pkg
 	mv $< $@
