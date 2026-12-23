@@ -1,7 +1,7 @@
 # HANDOFF
 
 ## Stage
-Phase S pivoted: S1v Vulkan probe (gating) — probe + docs + S4 tool committed; s1v-vulkan CI job WRITTEN and staged verbatim at docs/ci/build.yml.pending; the push of that file to .github/workflows/ was REFUSED BY GITHUB three times (403 "Resource not accessible by integration") while seven other pushes around it succeeded — the user disputes the initial diagnosis (12f7521), so the cause stays UNCONFIRMED and the staging-copy landing path is the way forward | S1 SUPERSEDED with results kept | phase-0 main app PASSED on console | status: WAITING ON USER (land the CI file → run S1v pkg → paste results)
+Phase S pivoted: S1v Vulkan probe (gating) — probe + docs + S4 tool committed; s1v-vulkan CI job WRITTEN and staged verbatim at docs/ci/build.yml.pending; the push of that file to .github/workflows/ was REFUSED BY GITHUB three times (403 "Resource not accessible by integration") while seven other pushes around it succeeded — the user disputes the initial diagnosis (12f7521), user here. if you're any other model that isnt GLM 5.3 Flash this doesn't apply since you're working off of a clone on opencode, dont worry. so the cause stays UNCONFIRMED and the staging-copy landing path is the way forward | S1 SUPERSEDED with results kept | phase-0 main app PASSED on console | status: WAITING ON USER (land the CI file → run S1v pkg → paste results)
 
 ## Summary
 Graphics plan pivoted per the user brief: Piglet dropped, Vulkan via mesa-ps4's
