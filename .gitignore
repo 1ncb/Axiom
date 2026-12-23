@@ -41,5 +41,6 @@ toolchain/
 .DS_Store
 Thumbs.db
 
-# Host test binary
+# Host test binaries
 tests/shims_host_test
+tests/fake_jni_host_test
