@@ -21,6 +21,11 @@ AVX2 feature globals. Jaguar has no AVX2. Therefore:
   and offset (guest modules are registered by the loader harness), RIP/RSP/RBP
   and the last breadcrumbs, then re-raises with the default action. It writes
   with `write(2)` to a pre-opened descriptor - no malloc, no stdio.
+  `signal_guard_install` now also reports, per signal, the `sigaction` return
+  code and whether the handler read back is still ours; `signal_guard_owns`
+  re-checks it later and the P4 heartbeat does so every second.
+  `signal_guard_selftest` raises one recoverable SIGSEGV (the handler logs and
+  returns) and is only run when `/data/axiom/signal_selftest` exists.
 - P4 keeps the guard installed for the whole run. A SIGILL inside
   `libroblox.so` is therefore reported as `module=libroblox.so offset=0x...`
   instead of an anonymous crash. That is the runtime datum the static analysis
@@ -81,14 +86,24 @@ This order is **prior-art-derived, not verified for 2.750.2046**. The P4 log
 is what confirms or refutes it. Cordial logs have not been supplied and are not
 guessed.
 
-## 4. `ls_rbx_dyninit*`
+## 4. `ls_rbx_dyninit*` and `.init_array`
 
-P1 established that `__start/__stop_ls_rbx_dyninit1/4` are weak and bind to 0:
-those sections do not exist in this build. Roblox's real initialization is
-driven from its runtime (the Java-driven calls above), not from `.init_array`
-(2,378 zero entries). P4 logs the constructors and each native call; if the
-engine ever reads or registers a dyninit section, the trap/registry logs will
-show it. This remains an open question until the console run.
+Verified on the user's own 2.750.2046 `libroblox.so` (PC, 2026-12-23; sha256
+`606787840e852fcaf8d5707cb1c882246d66036a776ed616841c75f75233343d`):
+
+- `DT_INIT_ARRAY` = `0x7367940`, `DT_INIT_ARRAYSZ` = 19024 (2378 entries), and
+  the whole section is **zero in the file** (`readelf -x .init_array`).
+- Decoding `DT_ANDROID_RELA` (593998 relocations, header count matches) gives
+  **0** relocations whose offset lies in `[0x7367940, 0x736c390)`: nothing fills
+  the array at load time. `DT_RELR`/`DT_RELA` are absent.
+- `ls_rbx_dyninit2/3/5/6` are also all zero in the file.
+
+So P4 run 1's 2378 `fn=0` lines were 2378 **null skips**, not attempts: no
+constructor ran, and none could. Roblox's real initialization is driven from
+its runtime (the Java-driven calls above), not from `.init_array`. The loader
+now reports only entries that actually run (as module + offset) and logs
+`entries/called/skipped`; `tests/loader_host_test.cpp` is the regression test.
+The dyninit sections stay an open question until the engine reads or fills them.
 
 ## 5. Files on the console
 
@@ -98,4 +113,26 @@ show it. This remains an open question until the console run.
 - Logs: `/data/axiom/logs/P4.log` (normal lines + signal lines),
   `/data/axiom/logs/last_step.txt` (last completed step).
 - Optional: `/data/axiom/jni_strict` (trap on the first unknown JNI answer),
-  `/data/axiom/log_target.txt` (UDP log target), `/data/axiom/trace_relocs`.
+  `/data/axiom/log_target.txt` (UDP log target), `/data/axiom/trace_relocs`,
+  `/data/axiom/signal_selftest` (raise one recoverable SIGSEGV),
+  `/data/axiom/logs/P4.heartbeat` (written by the heartbeat thread).
+
+## 6. P4 run 1 (console, 2026-12-23) and run-2 instrumentation
+
+Run 1: CPU AVX yes / AVX2 no; `libroblox.so` loaded with 593998 Android
+relocations and 0 unsupported; 2378 constructor lines all `fn=0`; the log ends
+at `STEP: step 3: JNI_OnLoad` with no SIGNAL line, no JNI line and no result
+block; the user reports the console closed normally.
+
+Run 2 adds, so the stop can be classified:
+
+- guard status per signal (install rc + read-back ownership) and an optional
+  recoverable self-test;
+- `exit`/`_exit`/`_Exit`/`abort`/`pthread_exit` logged by their shims;
+- guest `sigaction`/`signal` logged, with a warning when a guarded handler is
+  replaced;
+- `entering JNI_OnLoad fn=... libroblox.so+0x...` and `returned from JNI_OnLoad`;
+- a 1 Hz heartbeat in a separate file: lines keep coming on a hang, stop on an
+  exit or crash, and carry the current step plus how many of the 5 guard
+  handlers are still ours.
+
