@@ -209,7 +209,7 @@ imports deflate/inflate/crc32) and `-lSceGnmDriver -lSceVideoOut`.
 | 6 | Jaguar is weak, ~5 GB RAM | Not promised playable. The orbis-ports evidence (OpenGothic 45–60 fps 1080p, CPU-bound frames) says the driver adds little per-frame overhead, but Roblox's workload is unknown. Measured on console when something renders. |
 | 7 | S3 (TLS and C++) still gating | Unchanged: working graphics do not prove `libroblox.so` loads. S3 stays gating for Phase 1. |
 | 8 | Third-party code runs on the user's console | Done for this decision: sources read, licenses checked (above), no kernel patching or payloads found, console-side network code opt-in and not used, the one prebuilt bundle is rebuildable and manifest-named. The audit note is this file. |
-| 9 | Foreign plugin `/data/OrbisNet/OrbisNet.sprx` + payloads from 192.168.43.1 | Still the user's action item: both must be confirmed dealt with **before the next console test**, and before any session cookie ever goes on the console. Carried in HANDOFF.md's "what the user must do next". |
+| 9 | Foreign plugin `/data/OrbisNet/OrbisNet.sprx` + payloads from 192.168.43.1 | **CLOSED 2026-12-23 (user report):** "orbisnet is disabled", and the payload sender is the user's own app-installation tooling ("the payload is just how i install apps") — not a third party. The no-session-cookie gate is lifted; banked as user report (file state not independently observed). Caution kept: don't run the sender during Axiom test sessions (it SIGILL-crashed GoldHENLoader twice — SPIKES S1). |
 | 10 | Unofficial client / ToS / old APKs | Unchanged and stated in README: research-only, account risk is the user's, update-tracking expected as servers refuse old clients. |
 
 ## 5. Sources actually read (not summaries)
