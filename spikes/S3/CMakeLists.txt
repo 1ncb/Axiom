@@ -26,5 +26,4 @@ target_compile_options(axiom_s3_guest PRIVATE
     -ftls-model=global-dynamic)
 target_link_options(axiom_s3_guest PRIVATE -Wl,--eh-frame-hdr)
 set_target_properties(axiom_s3_guest PROPERTIES
-    PREFIX ""
     OUTPUT_NAME axiom_s3_guest)
