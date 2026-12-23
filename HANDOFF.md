@@ -16,9 +16,11 @@ the Phase 4 JNI contract was extracted exactly from the APK's dex files.
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
-- Latest commit: `ae76a62` (spike S3: allow `__tls_get_addr` to stay undefined)
+- Latest **code** commit: `ae76a62` (spike S3 final build). The docs/handoff
+  commits after it are documentation-only and do not change the artifacts.
 - CI: run **51328598650** on `ae76a62` — **all three jobs success** (`build`,
-  `s1v-vulkan`, `s3-tls`), https://github.com/1ncb/Axiom/actions/runs/51328598650
+  `s1v-vulkan`, `s3-tls`), https://github.com/1ncb/Axiom/actions/runs/51328598650 ;
+  the docs-only handoff run **51329838823** on `26ac53c` was green too.
 - Toolchain: OpenOrbis SDK v0.5.4 (`toolchain-llvm-18.tar.gz`); Android NDK **r28c**
   for the S3 guest. Graphics pins unchanged (docs/GRAPHICS.md §2).
 - S3 artifact `Axiom-S3` on that run contains the pkg (sha256
