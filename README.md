@@ -104,6 +104,16 @@ make -C spikes/P1        # or just: make
 
 Outputs `spikes/P1/build/IV0000-AXIS00004_00-ROBLOXLOAD000000.pkg` (TITLE_ID `AXIS00004`). CI builds it in the `build` job, artifact `Axiom`. Full staging/run notes: [spikes/P1/README.md](spikes/P1/README.md).
 
+### Host shim tests (no toolchain or console needed)
+
+The Bionic compatibility shims in `src/shims/` build and run on the development host, and the test checks that every non-weak P1 import has a shim:
+
+```bash
+make -C tests run
+```
+
+Expected: `coverage: 505/505 P1 imports have a shim` and `RESULT: PASS`. The four weak `ls_rbx_dyninit` names are intentionally not shimmed (they bind to 0). Architecture notes: [docs/PHASE2-SHIMS.md](docs/PHASE2-SHIMS.md).
+
 ## Runtime data layout (FTP to console)
 
 - `/data/axiom/logs/` — run logs written by every Axiom binary (`<name>.log`, plus `last_step.txt` crash marker). Fetch these over FTP to see where a test stopped or died; exact paths per program in HANDOFF.md and the spike READMEs.
@@ -134,6 +144,7 @@ axiom/
 ├── sce_sys/               (README only; binaries copied from toolchain at build time)
 ├── docs/
 │   ├── GRAPHICS.md        (graphics authority: Vulkan pivot research + pins)
+│   ├── PHASE2-SHIMS.md    (Bionic shim architecture, ABI translation, batch plan)
 │   ├── SPIKES.md          (S0-S7 records)
 │   ├── S4-inventory-*.txt (APK inventory report)
 │   ├── S4-avx2-dispatch-20261223.md
@@ -144,7 +155,9 @@ axiom/
 │   ├── main.cpp           (phase 0 bring-up binary)
 │   ├── loader.h           (guest ELF loader API - Phase 1)
 │   ├── loader.cpp         (mapping, hashes, relocations incl. RELR/APS2, TLS, RELRO)
-│   └── axiom_log.h        (shared console logging header: file + UDP + last_step + screen hook)
+│   ├── axiom_log.h        (shared console logging header: file + UDP + last_step + screen hook)
+│   └── shims/             (Bionic compatibility: registry, libc, pthread, sockets, android, media, GLES/EGL)
+├── tests/                 (host shim test: make -C tests run)
 ├── tools/
 │   ├── inventory.sh       (S4: PC-side APK inventory — DT_NEEDED, symbols, Vulkan strings, entry points, BMI2/AVX2/FMA3)
 │   ├── dex_methods.py     (stdlib DEX parser used for the Phase 4 JNI inventory)
@@ -160,6 +173,7 @@ axiom/
 
 - [PROJECT_SPEC.md](PROJECT_SPEC.md) — objectives, constraints, phases, working rules, handoff protocol.
 - [docs/GRAPHICS.md](docs/GRAPHICS.md) — the Vulkan pivot: verified Roblox claims, candidate evaluation, exact pins, risk table.
+- [docs/PHASE2-SHIMS.md](docs/PHASE2-SHIMS.md) — Bionic shim architecture: guest/host ABI differences, translation strategy, batch plan and honest limits.
 - [HANDOFF.md](HANDOFF.md) — current stage, repo state, verified/unverified table, next steps.
 - [docs/SPIKES.md](docs/SPIKES.md) — spike S0–S7 question/method/result/decision records (S1 SUPERSEDED, S1v passed, S3/S3b passed).
 - [docs/phase4-jni-inventory.md](docs/phase4-jni-inventory.md) — exact JNI signatures from the user's APK (NativeGLInterface, AGDK GameActivity, callbacks) for Phase 4.
