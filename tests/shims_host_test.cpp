@@ -68,6 +68,13 @@ static void test_coverage()
     while (fgets(line, sizeof(line), f)) {
         line[strcspn(line, "\r\n")] = 0;
         if (!line[0]) continue;
+        // Weak imports for sections that do not exist in this build must stay
+        // unresolved (the loader binds them to 0).
+        if (strncmp(line, "__start_ls_rbx_dyninit", 22) == 0 ||
+            strncmp(line, "__stop_ls_rbx_dyninit", 21) == 0) {
+            CHECK(shim::find_symbol(line) == nullptr);
+            continue;
+        }
         ++total;
         if (shim::find_symbol(line)) {
             ++provided;
@@ -77,9 +84,9 @@ static void test_coverage()
     }
     fclose(f);
     printf("coverage: %zu/%zu P1 imports have a shim\n", provided, total);
-    // Batch 1 covers libc/libm/pthread/dl/fortify/time/locale; network and the
-    // Android media/GL surface are deliberately later batches.
-    CHECK(total == 0 || provided * 100 >= total * 55);
+    // Batches 1-2 cover libc/libm/pthread/dl/fortify/time/locale and the
+    // socket ABI. The Android media/GL surface is exercised by its stubs.
+    CHECK(total == 0 || provided == total);
 }
 
 // These were already provided by the old P1 probe table; they must stay

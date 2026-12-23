@@ -1,6 +1,6 @@
 # Phase 2 - Bionic compatibility shims
 
-Status: **batch 1 implemented** (2026-12-23). Source of truth for the shim
+Status: **batches 1-2 implemented** (2026-12-23). Source of truth for the shim
 architecture; the per-batch code lives in `src/shims/`.
 
 ## 1. Inputs and method
@@ -70,8 +70,8 @@ stdlib's conversions and search/sort, time queries, wide-character conversion,
 | pthread mutex/cond/rwlock/attr | opaque Bionic sizes (40/48/56/56) | host objects | pointer-in-guest-struct side table + CAS |
 | `sem_t` | 16 bytes | host `sem_t` | side table |
 | `setjmp/longjmp` | 88-byte buffer | host buffer differs | own x86_64 save/restore in the guest buffer |
-| `struct addrinfo` | canonname **before** addr | addr before canonname | full list conversion (batch 2) |
-| `sockaddr_in/in6` | no `sin_len` | FreeBSD has `sin_len` | conversion (batch 2) |
+| `struct addrinfo` | canonname **before** addr | addr before canonname | full list conversion (done) |
+| `sockaddr_in/in6/un` | no `sin_len` | FreeBSD has `sin_len` | conversion (done) |
 | `struct epoll_event` | packed, 12 bytes | no epoll | repacked in the emulation |
 | `struct sysinfo` | Linux layout, 112 bytes | no sysinfo | filled from `sysconf` |
 | `struct uname` | 6 x 65 bytes | host layout | filled with a fixed Android identity |
@@ -88,11 +88,13 @@ header change fails the build instead of silently corrupting memory.
    time/locale/signal/data, Android log + property + configuration + assets +
    looper, media format store, GLES/EGL stubs, host test. **482/509 P1
    imports now resolve.**
-2. **Batch 2 - network.** sockaddr_in/in6/unix conversion, socket option
-   level/name translation, `getaddrinfo/freeaddrinfo/getnameinfo/gai_strerror`,
-   `gethostbyname`, `sendmsg/recvmsg` + `mmsg`, `accept4`,
-   `__cmsg_nxthdr`. After it, the only unresolved names in the P1 list are the
-   four weak dyninit symbols (expected 0).
+2. **Batch 2 - network (done).** sockaddr_in/in6/unix conversion, socket
+   option level/name translation, `sendmsg/recvmsg` + `mmsg`, `accept4`.
+   Numeric `getaddrinfo/getnameinfo/gai_strerror` are implemented locally;
+   DNS (`gethostbyname`, non-numeric getaddrinfo) is deferred to Phase 5
+   because the Orbis resolver needs `sceNetGetDnsInfo`, which the OpenOrbis
+   stubs do not provide. After it, the only unresolved names in the P1 list are
+   the four weak dyninit symbols (expected 0).
 3. **Batch 3 - dyninit bring-up.** Not a symbol batch: with the fake JavaVM/
    JNIEnv (Phase 4) call the engine entry points and log which of the newly
    bound imports actually execute. The trap thunks already name the caller.
@@ -113,8 +115,8 @@ header change fails the build instead of silently corrupting memory.
 - `src/shims/libc_shims.cpp` - libc, fortify, data symbols.
 - `src/shims/stdio_shims.cpp`, `pthread_shims.cpp`, `dl_shims.cpp`,
   `math_shims.cpp`, `android_shims.cpp`, `media_shims.cpp`,
-  `gles_shims.cpp`, `linux_shims.cpp`, `runtime_shims.cpp`,
-  `setjmp_x86_64.cpp`.
+  `gles_shims.cpp`, `linux_shims.cpp`, `net_shims.cpp`,
+  `runtime_shims.cpp`, `setjmp_x86_64.cpp`.
 - `tests/shims_host_test.cpp` - builds and runs every shim on the host,
   exercises the registry, translations, pthread/sem, eventfd/epoll, dlopen,
   and reports P1 coverage.

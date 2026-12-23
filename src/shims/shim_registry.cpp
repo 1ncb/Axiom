@@ -67,6 +67,7 @@ void init_tables()
     add_table(gles_symbols(), gles_symbol_count());
     add_table(setjmp_symbols(), setjmp_symbol_count());
     add_table(linux_symbols(), linux_symbol_count());
+    add_table(net_symbols(), net_symbol_count());
 }
 
 // ---- trap thunks -------------------------------------------------------

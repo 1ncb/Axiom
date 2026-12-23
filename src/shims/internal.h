@@ -115,8 +115,10 @@ const Symbol *gles_symbols();
 size_t gles_symbol_count();
 const Symbol *setjmp_symbols();
 const Symbol *linux_symbols();
+const Symbol *net_symbols();
 size_t setjmp_symbol_count();
 size_t linux_symbol_count();
+size_t net_symbol_count();
 }  // namespace shim
 }  // namespace axiom
 
