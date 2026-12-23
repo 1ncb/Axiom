@@ -533,10 +533,13 @@ static bool apply_android_rela(Module *m, const LoadOptions &o)
             return false;
         }
 
+        // Grouped offset/addend values are per-relocation DELTAS: bionic adds
+        // them for every element of the group, not once per group. Adding the
+        // offset delta once made every element after the first write to the
+        // same address (this left libroblox's 2378 .init_array slots null).
+        int64_t group_offset_delta = 0, group_addend_delta = 0;
         if (group_flags & RELOC_GROUPED_BY_OFFSET_DELTA) {
-            int64_t d;
-            if (!read_sleb128(&p, end, &d)) return false;
-            r_offset += (uint64_t)d;
+            if (!read_sleb128(&p, end, &group_offset_delta)) return false;
         }
         if (group_flags & RELOC_GROUPED_BY_INFO) {
             int64_t v;
@@ -545,13 +548,13 @@ static bool apply_android_rela(Module *m, const LoadOptions &o)
         }
         if ((group_flags & RELOC_GROUP_HAS_ADDEND) &&
             (group_flags & RELOC_GROUPED_BY_ADDEND)) {
-            int64_t v;
-            if (!read_sleb128(&p, end, &v)) return false;
-            r_addend += v;
+            if (!read_sleb128(&p, end, &group_addend_delta)) return false;
         }
 
         for (int64_t i = 0; i < group_size; ++i) {
-            if (!(group_flags & RELOC_GROUPED_BY_OFFSET_DELTA)) {
+            if (group_flags & RELOC_GROUPED_BY_OFFSET_DELTA) {
+                r_offset += (uint64_t)group_offset_delta;
+            } else {
                 int64_t d;
                 if (!read_sleb128(&p, end, &d)) return false;
                 r_offset += (uint64_t)d;
@@ -561,11 +564,14 @@ static bool apply_android_rela(Module *m, const LoadOptions &o)
                 if (!read_sleb128(&p, end, &v)) return false;
                 r_info = (uint64_t)v;
             }
-            if ((group_flags & RELOC_GROUP_HAS_ADDEND) &&
-                !(group_flags & RELOC_GROUPED_BY_ADDEND)) {
-                int64_t v;
-                if (!read_sleb128(&p, end, &v)) return false;
-                r_addend += v;
+            if (group_flags & RELOC_GROUP_HAS_ADDEND) {
+                if (group_flags & RELOC_GROUPED_BY_ADDEND) {
+                    r_addend += group_addend_delta;
+                } else {
+                    int64_t v;
+                    if (!read_sleb128(&p, end, &v)) return false;
+                    r_addend += v;
+                }
             }
             if (!apply_one(m, o, r_offset, (uint32_t)(r_info & 0xffffffffu),
                            (uint32_t)(r_info >> 32), r_addend))
@@ -573,9 +579,10 @@ static bool apply_android_rela(Module *m, const LoadOptions &o)
             ++applied;
         }
     }
-    logm(o, m, "DT_ANDROID_RELA: %lld relocations decoded (header count %lld)",
-         (long long)applied, (long long)reloc_count);
-    return ok;
+    logm(o, m, "DT_ANDROID_RELA: %lld relocations decoded (header count %lld)%s",
+         (long long)applied, (long long)reloc_count,
+         applied == reloc_count ? "" : " - MISMATCH, stream desynchronized");
+    return ok && applied == reloc_count;
 }
 
 // ======================================================================
