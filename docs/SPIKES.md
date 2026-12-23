@@ -180,7 +180,8 @@ From the pivot brief — each with a status and how it gets resolved:
   is nonzero and stable per Orbis thread when the loader installs it, and
   `thread_local` destructors run at thread exit and main exit through
   `__cxa_thread_atexit_impl` + the pthread-key shim. Phase 1 (the full ELF loader)
-  starts from this PASS.
+  starts from this PASS. The Phase 1 loader (`src/loader.cpp`) now backs the same
+  probe; its console re-run is pending.
 
 ## S4 — PC-side inventory, no console — **COMPLETE (2026-12-23)**
 
