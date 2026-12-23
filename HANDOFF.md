@@ -9,9 +9,9 @@ Started Phase 2 by consolidating probe-private shims into `src/shims/` and expan
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
-- Latest **code** commit: `2fcab1e` (socket ABI shims, batch 2)
-- CI run **51391479554** on it is green (build incl. host shim tests, S1v, S3),
-  https://github.com/1ncb/Axiom/actions/runs/51391479554
+- Latest **code** commit: `e69cf29` (net sockaddr bounds fix); docs/handoff `e33bb07`
+- CI run **51421419708** on `e33bb07` is green (build incl. host shim tests, S1v, S3),
+  https://github.com/1ncb/Axiom/actions/runs/51421419708
 - Toolchain: OpenOrbis SDK v0.5.4; Android NDK r28c for the guest side
 
 ## Files created or changed
