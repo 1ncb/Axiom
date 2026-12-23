@@ -258,8 +258,14 @@ struct CondSlot {
     pthread_cond_t host;
     int used;
 };
+struct RwSlot {
+    void *guest;
+    pthread_rwlock_t host;
+    int used;
+};
 static MutexSlot g_mutexes[128];
 static CondSlot g_conds[128];
+static RwSlot g_rwlocks[32];
 static pthread_mutex_t g_table_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static pthread_mutex_t *mutex_for(void *g)
@@ -318,6 +324,27 @@ static void slot_destroy_mutex(void *g)
         }
     pthread_mutex_unlock(&g_table_lock);
 }
+static pthread_rwlock_t *rwlock_for(void *g)
+{
+    pthread_mutex_lock(&g_table_lock);
+    for (int i = 0; i < 32; ++i)
+        if (g_rwlocks[i].used && g_rwlocks[i].guest == g) {
+            pthread_mutex_unlock(&g_table_lock);
+            return &g_rwlocks[i].host;
+        }
+    for (int i = 0; i < 32; ++i)
+        if (!g_rwlocks[i].used) {
+            g_rwlocks[i].used = 1;
+            g_rwlocks[i].guest = g;
+            pthread_rwlock_init(&g_rwlocks[i].host, NULL);
+            pthread_mutex_unlock(&g_table_lock);
+            return &g_rwlocks[i].host;
+        }
+    pthread_mutex_unlock(&g_table_lock);
+    axiom_log("S3 pthread: rwlock side table full");
+    return NULL;
+}
+
 static void slot_destroy_cond(void *g)
 {
     pthread_mutex_lock(&g_table_lock);
@@ -358,6 +385,12 @@ static int s3_cond_signal(void *c) { pthread_cond_t *h = cond_for(c); return h ?
 static int s3_cond_broadcast(void *c) { pthread_cond_t *h = cond_for(c); return h ? pthread_cond_broadcast(h) : EINVAL; }
 static int s3_cond_init(void *c, const void *) { (void)cond_for(c); return 0; }
 static int s3_cond_destroy(void *c) { slot_destroy_cond(c); return 0; }
+
+static int s3_rwlock_rdlock(void *g) { pthread_rwlock_t *h = rwlock_for(g); return h ? pthread_rwlock_rdlock(h) : EINVAL; }
+static int s3_rwlock_wrlock(void *g) { pthread_rwlock_t *h = rwlock_for(g); return h ? pthread_rwlock_wrlock(h) : EINVAL; }
+static int s3_rwlock_unlock(void *g) { pthread_rwlock_t *h = rwlock_for(g); return h ? pthread_rwlock_unlock(h) : EINVAL; }
+static int s3_rwlock_init(void *g, const void *) { (void)rwlock_for(g); return 0; }
+static int s3_rwlock_destroy(void *g) { (void)g; return 0; }
 
 static uintptr_t s3_pthread_self(void) { return (uintptr_t)pthread_self(); }
 static int s3_pthread_equal(uintptr_t a, uintptr_t b) { return a == b; }
@@ -425,6 +458,87 @@ static FILE *s3_stdin;
 static FILE *s3_stdout;
 static FILE *s3_stderr;
 
+// bionic exposes stdio as the array __sF. The guest only knows the bionic
+// layout, so any FILE* that points into this stand-in maps to the host's
+// stderr (the only stream libc++'s error paths write to).
+static unsigned char s3__sF[0x1000];
+
+static FILE *translate_file(FILE *f)
+{
+    uintptr_t p = (uintptr_t)f;
+    uintptr_t b = (uintptr_t)s3__sF;
+    if (p >= b && p < b + sizeof(s3__sF)) return stderr;
+    return f;
+}
+
+static int s3_fprintf(FILE *f, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int r = vfprintf(translate_file(f), fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+static int s3_vfprintf(FILE *f, const char *fmt, va_list ap)
+{
+    return vfprintf(translate_file(f), fmt, ap);
+}
+
+static size_t s3_fwrite(const void *ptr, size_t size, size_t n, FILE *f)
+{
+    return fwrite(ptr, size, n, translate_file(f));
+}
+
+static int s3_fputc(int c, FILE *f) { return fputc(c, translate_file(f)); }
+static int s3_fflush(FILE *f) { return fflush(translate_file(f)); }
+
+static int s3_vasprintf(char **out, const char *fmt, va_list ap)
+{
+    va_list aq;
+    va_copy(aq, ap);
+    int n = vsnprintf(NULL, 0, fmt, aq);
+    va_end(aq);
+    if (n < 0) return n;
+    char *buf = (char *)malloc((size_t)n + 1);
+    if (!buf) return -1;
+    int r = vsnprintf(buf, (size_t)n + 1, fmt, ap);
+    *out = buf;
+    return r;
+}
+
+static void s3_android_set_abort_message(const char *msg)
+{
+    axiom_log("android_set_abort_message: %s", msg ? msg : "(null)");
+}
+
+static void s3_syslog(int prio, const char *fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    axiom_log("[syslog %d] %s", prio, buf);
+}
+
+static void s3_openlog(const char *ident, int option, int facility)
+{
+    (void)option; (void)facility;
+    axiom_log("[openlog] %s", ident ? ident : "");
+}
+static void s3_closelog(void) {}
+
+// libc++abi expects libc to provide these on Android. The probe has no
+// process-level destructors that matter, so they are recorded as a no-op
+// instead of dragging in the host's C++ runtime.
+static int s3_cxa_atexit(void (*fn)(void *), void *arg, void *dso)
+{
+    (void)fn; (void)arg; (void)dso;
+    return 0;
+}
+static void s3_cxa_finalize(void *dso) { (void)dso; }
+
 // ======================================================================
 // C++ runtime shims (only reached if libc++abi inside the guest leaves them
 // undefined - the guest normally carries its own)
@@ -486,8 +600,8 @@ static const Shim g_shims[] = {
     S(memcmp), S(strlen), S(strnlen), S(strcmp), S(strncmp),
     S(strcpy), S(strncpy), S(strcat),
     S(strerror), S(abort), S(exit), S(_exit), S(snprintf), S(vsnprintf),
-    S(printf), S(fprintf), S(fwrite), S(fputs), S(fputc), S(fopen), S(fclose),
-    S(fflush), S(clock_gettime), S(gettimeofday), S(nanosleep), S(usleep),
+    S(printf), S(fputs), S(fopen), S(fclose), S(posix_memalign),
+    S(clock_gettime), S(gettimeofday), S(nanosleep), S(usleep),
     S(sched_yield), S(mmap), S(munmap), S(mprotect), S(pthread_key_create),
     S(pthread_key_delete), S(pthread_getspecific), S(pthread_setspecific),
     S(pthread_once), S(pthread_join), S(pthread_detach), S(pthread_exit),
@@ -498,6 +612,24 @@ static const Shim g_shims[] = {
     SH("stderr", s3_stderr),
 
     // ---- ABI-translated libc
+    SH("fprintf", s3_fprintf),
+    SH("vfprintf", s3_vfprintf),
+    SH("fwrite", s3_fwrite),
+    SH("fputc", s3_fputc),
+    SH("fflush", s3_fflush),
+    SH("vasprintf", s3_vasprintf),
+    SH("__sF", s3__sF),
+    SH("android_set_abort_message", s3_android_set_abort_message),
+    SH("syslog", s3_syslog),
+    SH("openlog", s3_openlog),
+    SH("closelog", s3_closelog),
+    SH("__cxa_atexit", s3_cxa_atexit),
+    SH("__cxa_finalize", s3_cxa_finalize),
+    SH("pthread_rwlock_rdlock", s3_rwlock_rdlock),
+    SH("pthread_rwlock_wrlock", s3_rwlock_wrlock),
+    SH("pthread_rwlock_unlock", s3_rwlock_unlock),
+    SH("pthread_rwlock_init", s3_rwlock_init),
+    SH("pthread_rwlock_destroy", s3_rwlock_destroy),
     SH("memchr", s3_memchr),
     SH("strchr", s3_strchr),
     SH("strrchr", s3_strrchr),

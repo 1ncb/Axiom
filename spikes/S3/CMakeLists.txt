@@ -22,7 +22,7 @@ target_compile_features(axiom_s3_guest PRIVATE cxx_std_17)
 target_compile_options(axiom_s3_guest PRIVATE
     -fexceptions -frtti -fstack-protector-strong
     -fno-omit-frame-pointer -fvisibility=default
-    -mtls-dialect=gnu
+    -mtls-dialect=gnu -fno-emulated-tls
     -ftls-model=global-dynamic)
 target_link_options(axiom_s3_guest PRIVATE -Wl,--eh-frame-hdr)
 set_target_properties(axiom_s3_guest PROPERTIES
