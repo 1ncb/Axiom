@@ -429,23 +429,6 @@ static FILE *s3_stderr;
 // C++ runtime shims (only reached if libc++abi inside the guest leaves them
 // undefined - the guest normally carries its own)
 // ======================================================================
-extern "C" {
-void *__cxa_allocate_exception(size_t);
-void __cxa_throw(void *, void *, void (*)(void *));
-void __cxa_free_exception(void *);
-void *__cxa_begin_catch(void *);
-void __cxa_end_catch(void);
-void *__cxa_get_exception_ptr(void *);
-void __cxa_rethrow(void);
-void __cxa_call_terminate(void *);
-void __cxa_pure_virtual(void);
-int __cxa_guard_acquire(uint64_t *);
-void __cxa_guard_release(uint64_t *);
-void __cxa_guard_abort(uint64_t *);
-int __cxa_atexit(void (*)(void *), void *, void *);
-void __cxa_finalize(void *);
-void _Unwind_Resume(void *);
-}
 static void *s3_new(size_t n) { return malloc(n ? n : 1); }
 static void *s3_new_array(size_t n) { return malloc(n ? n : 1); }
 static void s3_delete(void *p) { free(p); }
@@ -527,22 +510,8 @@ static const Shim g_shims[] = {
     SH("__system_property_get", s3_system_property_get),
     SH("getauxval", s3_getauxval),
 
-    // ---- C++ runtime (host libc++ provides these if the guest lacks them)
-    SH("__cxa_allocate_exception", __cxa_allocate_exception),
-    SH("__cxa_throw", __cxa_throw),
-    SH("__cxa_free_exception", __cxa_free_exception),
-    SH("__cxa_begin_catch", __cxa_begin_catch),
-    SH("__cxa_end_catch", __cxa_end_catch),
-    SH("__cxa_get_exception_ptr", __cxa_get_exception_ptr),
-    SH("__cxa_rethrow", __cxa_rethrow),
-    SH("__cxa_call_terminate", __cxa_call_terminate),
-    SH("__cxa_pure_virtual", __cxa_pure_virtual),
-    SH("__cxa_guard_acquire", __cxa_guard_acquire),
-    SH("__cxa_guard_release", __cxa_guard_release),
-    SH("__cxa_guard_abort", __cxa_guard_abort),
-    SH("__cxa_atexit", __cxa_atexit),
-    SH("__cxa_finalize", __cxa_finalize),
-    SH("_Unwind_Resume", _Unwind_Resume),
+    // ---- C++ runtime allocation (the guest's own libc++abi normally defines
+    // the rest; anything left undefined is logged and gets the trap stub)
     SH("_Znwm", s3_new),
     SH("_Znam", s3_new_array),
     SH("_ZdlPv", s3_delete),
