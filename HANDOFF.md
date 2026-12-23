@@ -1,125 +1,101 @@
 # HANDOFF
 
 ## Stage
-Phase S pivoted: S1v Vulkan probe (gating) — probe + docs + S4 tool committed; s1v-vulkan CI job WRITTEN and staged verbatim at docs/ci/build.yml.pending; the push of that file to .github/workflows/ was REFUSED BY GITHUB three times (403 "Resource not accessible by integration") while seven other pushes around it succeeded — the user disputes the initial diagnosis (12f7521), user here. if you're any other model that isnt GLM 5.3 Flash this doesn't apply since you're working off of a clone on opencode, dont worry. so the cause stays UNCONFIRMED and the staging-copy landing path is the way forward | S1 SUPERSEDED with results kept | phase-0 main app PASSED on console | status: WAITING ON USER (land the CI file → run S1v pkg → paste results)
+Phase S — **S1v Vulkan probe PASSED on console (2026-12-23): RADV Vulkan proven end-to-end on FW 13.52, graphics GO** | phase-0 main app PASSED (re-run clean exit 2026-12-23) | CI green: `build` + `s1v-vulkan` both success on the landed-workflow commit 0da7b0b (run 32) | OrbisNet + payload-sender item CLOSED (user 2026-12-23: orbisnet disabled; the payload sender is their own app-installation method — catch #9) | status: WAITING ON USER — (1) GoldHEN exact version string, (2) optional PC-side S4 inventory run. Nothing to run on the console until the S3 pkg ships.
 
 ## Summary
-Graphics plan pivoted per the user brief: Piglet dropped, Vulkan via mesa-ps4's
-RADV. Candidate research done from source; the orbis-ports stack chosen and
-pinned; docs/GRAPHICS.md is the graphics authority (44bef2b). Spec/README/
-SPIKES/THIRD_PARTY updated (f9821df, ebdf437): GLES2-mandatory claim corrected
-(help page: Android 8.0+, GLES 3.0 minimum), Phase 3's dlopen("libvulkan.so")
-reversal recorded, S1 marked SUPERSEDED (attempts 1–5 kept verbatim), the 10
-pivot catches recorded with per-item status, THIRD_PARTY inventory rewritten.
-S1v probe written at spikes/S1v (AXIS00002, IV0000-AXIS00002_00-VULKANS1V0000000):
-instance+device, full extension/feature/limit/format/heap logging, four-color
-clear + byte-verified readback, one SPIR-V triangle, clean exit; built on the
-pinned orbis-ports stack; syntax-checked against the Khronos headers (9eec484).
-S4 tools/inventory.sh written (4d7449b). The s1v-vulkan workflow file could not
-be pushed: three attempts, same GitHub refusal, staging copy committed instead
-(docs/ci/build.yml.pending, 157c9fc). Old handoff archived at
-docs/handoff/04-phaseS-s1-piglet.md.
+The S1v gating probe ran on the user's console and **PASSED all five steps on
+the first try**: Vulkan instance + device, full capability dump, four-color
+clear with byte-exact readback, a SPIR-V triangle presented ~8 s, and a clean
+exit with the GREEN verdict frame. The console reports one physical device —
+`PlayStation 4 Liverpool (RADV ORBIS) (RADV LIVERPOOL)`, Vulkan **1.3.359**,
+driver 26.2.99, vendor 0x1002 — with 197 device extensions, `VK_KHR_swapchain`
+and 1920x1080 FIFO presentation working through the headless-surface →
+wsi_orbis → VideoOut path. **The graphics go/no-go question is answered: GO.**
+Raw log banked at `docs/logs/S1v-run1-20261223.log`; SPIKES S1v and pivot catch
+#1 updated; README status flipped. The user landed the staged CI workflow
+themselves (0da7b0b, byte-identical to the staged copy) and both jobs are green;
+the `Axiom-S1v` artifact from that run is exactly what they installed. The
+remaining Phase S gates are S3 (TLS/C++ — go/no-go for the loader design) and
+S4 (APK inventory, PC-side, no console). No Phase 1 work before S3 passes.
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main` (not protected)
-- Last commit: this handoff; before it: 157c9fc (staged CI copy), 12f7521
-  (user's web edit of HANDOFF.md), 2ffe9af (handoff), 4d7449b (inventory.sh),
-  9eec484 (S1v probe), ebdf437, f9821df, 44bef2b
-- CI status: the OLD single-job workflow is still active and the badge read
-  "build - passing" on this HEAD (verified 2026-12-23 via the badge SVG).
-  The s1v-vulkan job cannot run until docs/ci/build.yml.pending is moved to
-  .github/workflows/build.yml — by ANY writer (the user's own account commits
-  it fine; only this session's tool was refused).
-- Toolchain tag: v0.5.4 (asset `toolchain-llvm-18.tar.gz`), unchanged for the
-  build job; the s1v-vulkan job pins the orbis-ports stack
-  (compat 6922a7b6, kit 213b0c38, bundle orbis-mesa-1a59cc147b54).
+- Last commit: this handoff; before it: 4c5606e (user handoff edit), 0da7b0b
+  (user landed `.github/workflows/build.yml` — byte-identical to the staged
+  `docs/ci/build.yml.pending`), 592a2b2, 157c9fc, 12f7521, 2ffe9af, 4d7449b
+  (inventory.sh), 9eec484 (S1v probe), ebdf437, f9821df, 44bef2b
+- CI: workflow run 32 on 0da7b0b — job `build` success, job `s1v-vulkan`
+  success; artifact `Axiom-S1v` (contains `IV0000-AXIS00002_00-VULKANS1V0000000.pkg`)
+  is the pkg the console installed and ran. The 403 workflow-push saga is
+  resolved and closed; `docs/ci/build.yml.pending` stays as the historical
+  staging record (deleting it is optional).
+- Pins unchanged: OpenOrbis SDK v0.5.4, orbis-compat 6922a7b6, kit 213b0c38,
+  bundle orbis-mesa-1a59cc147b54 (docs/GRAPHICS.md §2).
 
 ## Files created or changed
-- 2026-12-23 — `HANDOFF.md` (this commit) — Stage line restored after the
-  user's interjection; blocker updated to three refused attempts + dispute
-  recorded; landing instructions simplified to the move path.
-- 2026-12-23 — `docs/ci/build.yml.pending` (157c9fc) — verbatim staging copy of
-  the two-job workflow (YAML-validated: jobs build + s1v-vulkan).
-- 2026-12-23 — user web edit 12f7521 — recorded in Results received; their
-  dispute over the refusal diagnosis noted and honored (cause UNCONFIRMED).
-- 2026-12-23 — `HANDOFF.md` + `docs/handoff/04-phaseS-s1-piglet.md` (2ffe9af) —
-  handoff rewritten for the pivot state; previous handoff archived verbatim.
-- 2026-12-23 — `tools/inventory.sh` (4d7449b) — S4: PC-side APK inventory
-  (DT_NEEDED, undefined symbols vs the ES2 list, Vulkan strings, entry points,
-  BMI2/AVX2/FMA3 with %ymm-gated AVX2 detection). Validated on synthetic ELFs
-  (ES3 import flagged; AVX1-only binary NOT flagged; true-AVX2 flagged).
-- 2026-12-23 — `spikes/S1v/{spike_s1v.c,tri.vert,tri.frag,CMakeLists.txt,README.md}`
-  (9eec484) — the gating Vulkan probe; every vk call checked via VK_TRY with
-  verbatim VkResult and a goto-done result block (go rule: no fallbacks).
-- 2026-12-23 — `docs/{GRAPHICS.md,SPIKES.md,THIRD_PARTY.md}`, `PROJECT_SPEC.md`,
-  `README.md` (44bef2b, f9821df, ebdf437) — pivot research + spec/README/
-  spikes/third-party updates; stale Piglet/GLES statements fixed outside
-  archives and past results (swept 2026-12-23; src/main.cpp clean; S1 dir and
-  Makefile comments kept as past results).
+- 2026-12-23 — `docs/SPIKES.md` (this commit) — S1v Result banked verbatim
+  (device string, api/driver versions, heaps, format/mode, clear readback,
+  frames presented, result block) and Decision = GO; pivot catch #1 flipped to
+  RESOLVED; four observations added for later phases (device-local heap size,
+  ETC2/ASTC absence, FIFO-only present, loader/device version gap).
+- 2026-12-23 — `docs/logs/S1v-run1-20261223.log` (this commit) — the raw
+  console log, banked unmodified as evidence (156 lines, result block intact).
+- 2026-12-23 — `README.md` (this commit) — status line flipped to
+  "S1v PASSED ... RADV proven on FW 13.52"; "nothing renders yet" paragraph
+  corrected (a clear and a triangle do render now; the loader is next).
+- 2026-12-23 — `HANDOFF.md` (this commit) — this rewrite.
+- Earlier this session (2026-12-22/23, all pushed): 44bef2b GRAPHICS.md,
+  f9821df PROJECT_SPEC, ebdf437 SPIKES/THIRD_PARTY, 9eec484 S1v probe,
+  4d7449b inventory.sh, 2ffe9af/12f7521/592a2b2/157c9fc handoff + staged CI,
+  0da7b0b/4c5606e user's manual landing.
 
 ## Verified vs unverified
 | Item | Status | Evidence or how to verify |
 | --- | --- | --- |
-| Roblox Android min spec: OS 8.0+, OpenGL ES 3.0+; no GLES2 requirement | VERIFIED | Help page article 203625474 fetched verbatim 2026-12-22 (GRAPHICS.md §0) |
-| Roblox Android ships a Vulkan renderer (since 2018) | VERIFIED | Kapoulkine 2020 article snippet + 2021 engine talk; selection logic itself UNVERIFIED |
-| Which checks make the client pick Vulkan vs GLES | UNVERIFIED | Nothing read states the rule; tools/inventory.sh output is the first evidence (S4) |
-| orbis-ports stack pins (compat 6922a7b6 / kit 213b0c38 / mesa-ps4 1a59cc1 = bundle orbis-mesa-1a59cc147b54) | VERIFIED | Repos + releases read from source 2026-12-22 (GRAPHICS.md §1.1/§2) |
-| orbis-ports RADV runs on FW 13.52 | UNVERIFIED | No candidate documents a firmware; only S1v on this console answers it |
-| S1v probe compiles (host syntax check vs Khronos headers) | VERIFIED | gcc -fsyntax-only -Wall -Wextra clean on spike_s1v.c |
-| Workflow file staged intact (docs/ci/build.yml.pending) | VERIFIED | YAML parses; jobs = build + s1v-vulkan; 8,572 bytes |
-| Push of the file to .github/workflows/ from THIS session's tool | REFUSED ×3 | GitHub 403 "Resource not accessible by integration" on git/trees, identical each time; user disputes the permission diagnosis — cause UNCONFIRMED, irrelevant to the fix (any other writer works) |
-| S1v cross-builds in CI and produces the pkg | UNVERIFIED | Runs once the workflow file is in place |
-| S1v installs, runs, PASSes on the console | UNVERIFIED | Next user run; go rule = all five steps |
-| S1 Piglet probe: results incl. CE-32957-6 fix | VERIFIED (console) | SPIKES S1 attempts 1–5 kept verbatim; second uploaded run reproduced attempt 4 |
-| S3 (TLS/C++) still gating for Phase 1 | UNCHANGED | SPIKES S3 pending; graphics results do not lift it |
-| /data/OrbisNet/OrbisNet.sprx removed; 192.168.43.1 payload sender identified | UNVERIFIED | Still the user's item (catch #9) — confirm BEFORE the next console test |
+| RADV runs on FW 13.52 (instance/device/clear/readback/triangle/present) | **VERIFIED (console 2026-12-23)** | S1v PASS, raw log `docs/logs/S1v-run1-20261223.log`; GREEN verdict frame; no crash dialog reported |
+| S1v cross-builds in CI and produces the pkg | VERIFIED | Run 32, job `s1v-vulkan` success on 0da7b0b |
+| S1v pkg installs and runs from `/data/pkg` (AXIS00002, CE-32957-6 rule) | VERIFIED (console) | Installed first try; 156-line log on the console |
+| RADV exposes only ~1.3 GiB DEVICE_LOCAL (heap[1] 1322 MiB) vs 8 GiB console RAM | VERIFIED as measured; ceiling UNKNOWN | S1v log; whether more VRAM can be mapped via the winsys is an open question (see S1v observations) |
+| Roblox's renderer pick (Vulkan vs GLES) and its checks | UNVERIFIED | `tools/inventory.sh` (S4) output is the first evidence |
+| Roblox Android min spec: OS 8.0+, GLES 3.0+; no GLES2 requirement | VERIFIED | Help page 203625474 (GRAPHICS.md §0) |
+| orbis-ports stack pins (compat 6922a7b6 / kit 213b0c38 / bundle orbis-mesa-1a59cc147b54) | VERIFIED | GRAPHICS.md §1.1/§2; console-validated by S1v |
+| S1 Piglet probe: superseded; attempts 1–5 kept | VERIFIED (console) | SPIKES S1; attempt-4 run reproduced from uploaded S1.log |
+| S3 (TLS/C++) still gating for Phase 1 | UNCHANGED, UNRUN | SPIKES S3 pending; S1v passing does not lift it |
+| GoldHEN exact version string | UNVERIFIED | User item — read Settings > GoldHEN and report |
+| OrbisNet plugin disabled; 192.168.43.1 payload sender identified | USER-CONFIRMED (2026-12-23) | User: "orbisnet is disabled"; the payload sender "is just how i install apps" (their own tooling). Catch #9 closed; the sprx's file state was not independently observed — banked as user report. Caution kept: don't run the sender during Axiom test sessions (it SIGILL-crashed GoldHENLoader twice, SPIKES S1) |
 
 ## What the user must do next
-0. BEFORE any console test: confirm the foreign plugin `/data/OrbisNet/OrbisNet.sprx` is deleted from `/data/OrbisNet/` and that whatever sent payloads from 192.168.43.1 (Android hotspot subnet) is identified and stopped. Do not put any session cookie on the console before both are dealt with.
-1. MOVE THE CI FILE INTO PLACE — pick whichever is easiest:
-   a. On github.com (no git needed): open `docs/ci/build.yml.pending` → Raw → copy all → Add file → Create new file → name it `.github/workflows/build.yml` → paste → Commit. Then delete `docs/ci/build.yml.pending` (Delete file button). OR
-   b. From a machine with git:
-   ```bash
-   git clone https://github.com/1ncb/Axiom && cd Axiom
-   mkdir -p .github/workflows
-   git mv docs/ci/build.yml.pending .github/workflows/build.yml
-   git commit -m "ci: land s1v-vulkan workflow (staged copy moved)" && git push
-   ```
-   OR
-   c. Tell me the exact permission setting to change for my push tool and I retry once.
-2. Check CI: both jobs (`build`, `s1v-vulkan`) should go green. If s1v-vulkan fails, paste the failing step's log. Download artifact **`Axiom-S1v`** → contains `IV0000-AXIS00002_00-VULKANS1V0000000.pkg` (and eboot.bin). The Phase 0 artifact (`Axiom`) is unchanged — no reinstall needed.
-3. Optional, no console: run S4 — `bash tools/inventory.sh <dir-with-extracted-libs>` (Ubuntu: `sudo apt install binutils`; WSL fine). It writes `docs/S4-inventory-<ts>.txt` + a stdout summary. Paste back: the SUMMARY block, the ES3-ONLY list, the Vulkan-strings counts, the BMI2/AVX2/FMA3 numbers.
-4. Console test (after step 0): re-run the browser jailbreak, start GoldHEN's FTP (port believed 2121), FTP the S1v pkg to `/data/pkg` in BINARY mode (verify byte size), install from GoldHEN's menu (same installer that reported CE-32957-6 before — capture exact text + size if it refuses).
-5. Launch **"Axiom S1v Vulkan Probe"**. Expected on screen: four gray flashes (~1.5 s each), then an RGB triangle on dark blue (~8 s), then a full-screen **GREEN** frame ≈ PASS or **RED** ≈ FAIL, then it exits to the dashboard. (If a crash dialog appears AFTER the verdict frame, note its exact text — known teardown quirk on other consoles (CE-34878-0); the result block is already fsynced.)
-6. Fetch `/data/axiom/logs/S1v.log` (and `/data/axiom/logs/last_step.txt` if it died mid-run). Optional live tail: put your PC IP in `/data/axiom/log_target.txt` and run `nc -ku -l 9023`.
-7. Paste back: the `=== AXIOM RESULT: S1v ===` block; exactly what you saw on screen (four flashes? triangle? green or red?); the installer error text + pkg size if refused; the GoldHEN version string from Settings > GoldHEN; confirmation of step 0.
+0. RESOLVED 2026-12-23 (user report): OrbisNet is disabled and the 192.168.43.1 payload sender is the user's own app-installation method ("the payload is just how i install apps"). The no-session-cookie gate is lifted. Remaining caution: don't run the payload sender during Axiom test sessions — those injections SIGILL-crashed GoldHENLoader threads twice (SPIKES S1, attempt 2) and pollute kernel-log evidence.
+1. Optional, no console needed: run S4 — `bash tools/inventory.sh <dir-with-extracted-libs>` (Ubuntu: `sudo apt install binutils`; WSL fine). It writes `docs/S4-inventory-<ts>.txt` + a stdout summary. Paste back: the SUMMARY block, the ES3-ONLY list, the Vulkan-strings counts, the BMI2/AVX2/FMA3 numbers.
+2. Report the GoldHEN version string from Settings > GoldHEN (exact text).
+3. Nothing else on the console for now: the next console item is the **S3 pkg (AXIS00003)** — the TLS/C++ probe with an NDK-built guest `.so`. It gets authored and CI-built next; run it when it ships.
 
 ## Results received so far
-- 2026-12-23 — user (web edit 12f7521): disputes the diagnosis of the refused workflow push ("HUMAN HERE, NO IT DOESNT..."). Honored: the cause is recorded as UNCONFIRMED and no fix depends on it — the staging copy lands by any other writer.
-- 2026-12-22 — S1 attempt 4 (user): fixed pkg AXIS00001 installed and launched (CE-32957-6 fix console-confirmed); probe ran to eglGetDisplay = EGL_NO_DISPLAY and exited cleanly. A second run (uploaded S1.log, sandbox word 7BWgDhAvZh) reproduced attempt 4 exactly. Full record: SPIKES S1 (SUPERSEDED).
-- 2026-12-22 — phase-0 main app (user): installed, ran to completion, clean exit (app.log PASS, last_step "2 CLEAN EXIT").
-- 2026-12-21 — S0 console profile (user): PS4 Slim/Belize, FW 13.52, GoldHEN "b19" (string UNVERIFIED), browser exploit semi-untethered, pkg-only via /data/pkg, FTP believed 2121.
-- 2026-12-22/23 — pivot executed PC-side: research + docs + S1v probe + S4 tool (no console claims made).
+- 2026-12-23 — user (chat): "orbisnet is disabled and the payload is just how i install apps" — closes catch #9: the `/data/OrbisNet/OrbisNet.sprx` plugin is disabled (user report; file state not independently observed) and the 192.168.43.1 payload sender is identified as the user's own app-installation tooling. The session-cookie gate is lifted; the don't-run-it-during-tests caution stays.
+- 2026-12-23 — **S1v PASS (user console run)**: "everything installed successfully ... the vulkan probe showed grey and a rainbow triangle" — log matches: four gray clears (90 frames each, readback 4/4 byte-exact), triangle 480 frames (~8 s), GREEN verdict frame ~2 s, `=== AXIOM RESULT: S1v === PASS`, clean exit; no crash dialog reported. Raw log banked (`docs/logs/S1v-run1-20261223.log`).
+- 2026-12-23 — phase-0 main app re-run (user): app.log PASS again (`2 CLEAN EXIT`); matches the banked result.
+- 2026-12-23 — user landed the CI workflow by hand (0da7b0b, verbatim staging copy) after the session tool was refused ×3; both jobs green; the dispute over the refusal diagnosis stays recorded as UNCONFIRMED and is now moot.
+- 2026-12-22 — S1 attempt 4 (user): CE-32957-6 fix console-confirmed; probe ran to `eglGetDisplay = EGL_NO_DISPLAY`; attempt-5 ladder will not be run (superseded).
+- 2026-12-21 — S0 console profile (user): PS4 Slim/Belize, FW 13.52, GoldHEN "b19" (string UNVERIFIED), browser exploit semi-untethered, pkg-only via `/data/pkg`, FTP believed 2121.
 
 ## Decisions made
-- Pivot to Vulkan through mesa-ps4's RADV on the pinned orbis-ports stack (docs/GRAPHICS.md §2). ps4-kit = documented runner-up (second toolchain, no prebuilt Mesa); OrbisDevKit = 404, Zink deferred. Alternatives rejected: staying on Piglet (S1 blocked at eglGetDisplay + ES3 spec gap), orbis-sdk bundle (not public as "orbsdk").
-- Phase 0 build kept intact byte-for-byte; S1v lives in its own CMake target and CI job.
-- S1 marked SUPERSEDED (results kept incl. CE-32957-6 lesson); the attempt-5 ladder pkg will not be run.
-- S1v design: TITLE_ID AXIS00002 under the [A-Z]{4}[0-9]{5} rule; log cap 600; grays for format-order-proof readback; verdict via final green/red frame; return-0 exit (console-proven here) with the CE-34878-0 divergence documented in the source header.
-- go rule honored in code: every vk call is VK_TRY-checked, failures log the verbatim VkResult and stop — no in-probe fallbacks.
-- Workflow-file landing: after three identical refusals from this session's push tool (and the user's dispute of the diagnosis), the file ships as a staging copy at docs/ci/build.yml.pending and is landed by the user (web UI or git) — no further retries from here; the cause stays UNCONFIRMED and nothing else depends on it.
+- Graphics GO recorded (2026-12-23): Vulkan via mesa-ps4 RADV is the proven path; Piglet stays dropped; no fallback work is triggered by S1v's result.
+- Security item closed on the user's report (2026-12-23), not console-verified by us: OrbisNet disabled + payload sender identified as the user's own installer. Recorded with that caveat in SPIKES catch #9 and the Verified table.
+- S1v raw console log committed at `docs/logs/` so SPIKES cites banked evidence; future console runs bank the same way.
+- `docs/ci/build.yml.pending` kept as a historical staging record (its content landed verbatim as `.github/workflows/build.yml`); deletion optional, nothing references it.
+- Next spike is S3 (TLS/C++), the last design-gating spike before Phase 1: guest x86_64 NDK `.so` (C++ exception, `thread_local`, `%fs:0x28` canary, pthread primitives, static constructors) + Orbis-side loader probe, TITLE_ID AXIS00003, own CI job. S1v's measured facts to respect: Orbis default thread stack 64 KiB vs RADV pipeline-compile needs ~72 KB (compile on main thread or raise the stack).
+- A device-local VRAM ceiling probe (how much beyond 1322 MiB can be mapped/allocated) is queued as an S1v follow-up — needed before Roblox-sized memory budgets are planned, not before S3.
 
 ## Open questions and blockers
-- BLOCKER: the s1v-vulkan workflow is not active until docs/ci/build.yml.pending is moved to .github/workflows/build.yml (three refused push attempts from this tool; user disputes the permission diagnosis; any other writer works — step 1).
 - Does Roblox pick its Vulkan renderer on this client, and what does it check? (S4 first, then observed behavior.)
-- OrbisNet.sprx + 192.168.43.1 payload sender still unresolved (catch #9).
-- FW 13.52 × RADV unproven until S1v passes; nothing may claim 13.52 support before that.
-- GoldHEN exact version string still unconfirmed; FTP port still believed 2121.
+- How much VRAM beyond the reported 1322 MiB DEVICE_LOCAL heap can RADV expose on this console? (S1v follow-up probe; matters at Phase 1+, not for S3.)
 
 ## Next stage plan
-1. Land the CI file (user), verify both jobs green, download Axiom-S1v.
-2. User runs S1v on the console; bank the result block verbatim; fill SPIKES S1v Result/Decision (go/no-go for the graphics path).
-3. If S1v PASS: start S3 (TLS/C++, still gating for the loader) — no Phase 1 work before S3 passes. If S1v FAIL: report the exact VkResult and stop (no fallbacks), decide next step with the user.
+1. Author S3 (TLS/C++, gating): guest NDK `.so` + Orbis loader host (AXIS00003) + CI job that builds both; syntax/host checks like S1v; ship the pkg.
+2. User runs S4 `inventory.sh` on their PC meanwhile (no console) and pastes the summary; bank it as SPIKES S4.
+3. User runs the S3 pkg when it ships; bank the result; make the loader go/no-go decision (Phase 1 starts only on S3 PASS).
+4. S1v follow-up (VRAM ceiling) scheduled after S3, before any memory-budget work.
 
 ## Console profile
-Firmware: 13.52 (PS4 Slim, codename Belize) | GoldHEN: "b19" (UNVERIFIED — exact string pending) | Launch method: browser exploit, semi-untethered (re-run after every reboot); homebrew as .pkg installed from /data/pkg via GoldHEN's menu | Roblox APK version: unknown (S4 pending)
+Firmware: 13.52 (PS4 Slim, codename Belize) | GoldHEN: "b19" (UNVERIFIED — exact string pending) | Launch method: browser exploit, semi-untethered (re-run after every reboot); homebrew as .pkg installed from /data/pkg via GoldHEN's menu | Graphics: RADV Vulkan 1.3.359 proven on this console (S1v, 2026-12-23) | Roblox APK version: unknown (S4 pending)
