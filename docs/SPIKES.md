@@ -117,11 +117,12 @@ From the pivot brief — each with a status and how it gets resolved:
 - Result: pending
 - Decision: pending
 
-## S3 — TLS and C++ (gating) (not run)
+## S3 — TLS and C++ (gating) (pkg authored 2026-12-23; NOT yet run on console)
 
 - Question: Do guest-thread TLS access (`%fs:0x28` stack canary), C++ exceptions, `thread_local`, pthread primitives and static constructors survive when an NDK-built x86_64 `.so` is loaded and run on Orbis threads?
 - Method: Build a small NDK `.so` with a C++ exception, `thread_local`, stack-protected function, `pthread_mutex`/`pthread_cond`, static constructors; load and run it on Orbis threads; report `%fs:0x28` contents and stability.
-- Result: pending
+- Prepared (2026-12-23): `spikes/S3/` — `guest_s3.cpp` is built by the NDK as an Android x86_64 `.so` with `c++_static` (the shape of `libroblox.so`: S4 found no `libc++_shared.so` in its DT_NEEDED). `spike_s3.cpp` is the Orbis host: a minimal ELF loader (`sceKernelMmap` RWX, RELATIVE/GLOB_DAT/JUMP_SLOT/64/DTPMOD64/DTPOFF64 relocations, `.init_array`), general-dynamic TLS via `__tls_get_addr` + a per-thread block and `__cxa_thread_atexit_impl`, a `dl_iterate_phdr` shim that reports the guest module to the guest's own libunwind, and a bionic→Orbis pthread side table (the Phase 2 plan). The guest `.so` is embedded in the eboot (`tools/bin2c.py`), so the pkg is self-contained. TITLE_ID `AXIS00003`, content id `IV0000-AXIS00003_00-TLSANDCPP0000000`; CI job `s3-tls` (NDK download + guest build + host build) uploads artifact `Axiom-S3`. Log `/data/axiom/logs/S3.log`; the probe prints the `%fs:0x28` values, per-thread TLS counters, mutex counter (2×5000), condvar ping-pong (200 rounds), throw/catch on main and a worker thread, TLS destructor counts (2 then 3), and the unresolved-import count. `PASS` requires every check; `INCONCLUSIVE` = all checks pass but an unresolved import was trapped; `FAIL` otherwise.
+- Result: pending (pkg not yet run on the console)
 - Decision: pending — go/no-go for the loader design (Phase 1).
 
 ## S4 — PC-side inventory, no console — **COMPLETE (2026-12-23)**
@@ -140,6 +141,7 @@ From the pivot brief — each with a status and how it gets resolved:
   1. *Graphics:* the Vulkan plan is confirmed as the right target for this client — it ships a Vulkan renderer (two dlopen targets, Android-surface/swapchain extension strings, 619 entry-point names) while importing zero `vk*` symbols, exactly the dlopen model Phase 3 plans for. Zero ES3-only GL imports means the GLES contingency is ES2-compatible too.
   2. *CPU:* the spec's assumption that Jaguar runs the binary without instruction emulation is **not supported** by this build: BMI2/FMA3 are absent but ~20k AVX2 occurrences are present. Next step is to establish whether they are behind runtime CPU dispatch (analyse the AVX2 call-site clusters) before any emulation plan; Cordial's `libbadcpu` (scalar POPCNT/MOVBE/LZCNT/TZCNT/ANDN/BLS*) would not cover AVX2.
   S4 does not lift S3's gate.
+- Follow-up (2026-12-23, host-side, no console): the AVX2 clusters were checked for `cpuid` dispatch - full report `docs/S4-avx2-dispatch-20261223.md`. Result: **not proven**. The exact matcher gives **22,529** AVX2 instructions in `libroblox.so` (not 15,453: S4's matcher drops half the mnemonics in its extraction regex - a tool bug to fix before quoting the count again), in **187 functions / 37** 64 KiB regions. `cpuid` occurs 121 times (41 functions) and `xgetbv` 17 times, but **0** AVX2 functions have `cpuid` in themselves, a direct caller or a 2-hop caller, and **0** references to the AVX2 feature-flag globals appear inside any AVX2 cluster. A CPU-feature detection routine exists (it sets an AVX2 bit at global `0x7503274`) and WebRTC has an AVX2 kill switch, and 47/187 AVX2 functions are address-taken - so runtime dispatch is plausible for parts of the code, but it is not demonstrated for the clusters. Jaguar safety stays unproven; do not claim it.
 
 ## S5 — Port feasibility (not run)
 

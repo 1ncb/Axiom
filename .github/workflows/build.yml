@@ -201,3 +201,132 @@ jobs:
             build/s1v/*.pkg
             build/s1v/eboot.bin
           if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # S3 - TLS and C++ probe (gating). Separate job like s1v-vulkan: the guest
+  # half needs the Android NDK, the host half needs OpenOrbis v0.5.4, and a
+  # failure here must never break the Phase 0 artifact.
+  #
+  # Guest: NDK clang/CMake, x86_64, c++_static (mirrors libroblox.so, whose
+  # DT_NEEDED has no libc++_shared.so - S4). Host: the S3 Makefile packages
+  # AXIS00003 with the guest .so embedded (tools/bin2c.py).
+  # ---------------------------------------------------------------------------
+  s3-tls:
+    runs-on: ubuntu-22.04
+    env:
+      NDK_VERSION: r28c
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld make python3 unzip curl jq cmake ninja-build
+
+      - name: Resolve toolchain tag
+        run: |
+          TAG="${{ github.event.inputs.toolchain_tag }}"
+          if [ -z "$TAG" ]; then TAG="${{ vars.OO_TOOLCHAIN_TAG }}"; fi
+          if [ -z "$TAG" ]; then TAG="$OO_DEFAULT_TAG"; fi
+          echo "OO_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Using OpenOrbis tag: $TAG"
+
+      - name: Download OpenOrbis toolchain (asset discovered at run time)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$OO_REPO/releases/tags/$OO_TAG" --jq '.assets[] | "\(.name)\t\(.size)"' | tee assets.txt
+          names() { gh api "repos/$OO_REPO/releases/tags/$OO_TAG" --jq '.assets[].name'; }
+          ASSET="$(names | grep -Ei '^toolchain.*\.(tar\.gz|tgz|zip)$' | head -n1 || true)"
+          if [ -z "$ASSET" ]; then ASSET="$(names | grep -Ei 'linux.*\.(tar\.gz|tgz|zip)$' | head -n1 || true)"; fi
+          if [ -z "$ASSET" ]; then ASSET="$(names | grep -Ei '\.(tar\.gz|tgz|zip)$' | grep -Eiv 'win|mac|osx' | head -n1 || true)"; fi
+          if [ -z "$ASSET" ]; then
+            echo "::error::No suitable toolchain archive found for $OO_TAG. Assets were:"
+            cat assets.txt
+            exit 1
+          fi
+          echo "Selected asset: $ASSET"
+          mkdir -p dl toolchain
+          gh release download "$OO_TAG" -R "$OO_REPO" -p "$ASSET" -D dl
+          case "$ASSET" in
+            *.zip) unzip -q "dl/$ASSET" -d toolchain ;;
+            *)     tar -xzf "dl/$ASSET" -C toolchain ;;
+          esac
+          BIN="$(find toolchain -type d -path '*bin/linux' -print -quit)"
+          if [ -z "$BIN" ]; then
+            echo "::error::bin/linux not found in the archive. Layout:"
+            find toolchain -maxdepth 3 -type d
+            exit 1
+          fi
+          ROOT="$(cd "$(dirname "$BIN")/.." && pwd)"
+          chmod +x "$ROOT"/bin/linux/* || true
+          if [ -f "$ROOT/extra/setup-toolchain.sh" ]; then bash "$ROOT/extra/setup-toolchain.sh" || true; fi
+          echo "OO_PS4_TOOLCHAIN=$ROOT" >> "$GITHUB_ENV"
+          ls "$ROOT" "$ROOT/samples" || true
+
+      - name: Install libssl 1.1 (required by PkgTool.Core)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/libssl11.deb \
+            "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb"
+          mkdir -p "$HOME/ssl11"
+          dpkg-deb -x /tmp/libssl11.deb "$HOME/ssl11"
+          test -f "$HOME/ssl11/usr/lib/x86_64-linux-gnu/libssl.so.1.1"
+          echo "LD_LIBRARY_PATH=$HOME/ssl11/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
+      - name: Download Android NDK
+        run: |
+          set -euo pipefail
+          URL="https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
+          echo "NDK URL: $URL"
+          curl -fsSL -o /tmp/ndk.zip "$URL"
+          mkdir -p "$HOME/ndk"
+          unzip -q /tmp/ndk.zip -d "$HOME/ndk"
+          NDK="$HOME/ndk/android-ndk-${NDK_VERSION}"
+          test -f "$NDK/build/cmake/android.toolchain.cmake"
+          echo "NDK=$NDK" >> "$GITHUB_ENV"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n1
+
+      - name: Require HANDOFF.md
+        run: |
+          test -f HANDOFF.md
+          grep -q '^## Stage' HANDOFF.md
+
+      - name: Build the guest .so (NDK, Android x86_64)
+        run: |
+          set -euo pipefail
+          cmake -S spikes/S3 -B build/s3-guest -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=x86_64 \
+            -DANDROID_PLATFORM=android-21 \
+            -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/s3-guest
+          test -f build/s3-guest/libaxiom_s3_guest.so
+          file build/s3-guest/libaxiom_s3_guest.so || true
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h \
+            build/s3-guest/libaxiom_s3_guest.so | grep -E 'Class|Machine|Type'
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D -u \
+            build/s3-guest/libaxiom_s3_guest.so | tee guest-undef.txt
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded \
+            build/s3-guest/libaxiom_s3_guest.so
+          ls -la build/s3-guest/libaxiom_s3_guest.so
+
+      - name: Build and package the S3 host probe
+        run: |
+          set -euo pipefail
+          make -C spikes/S3 GUEST_SO="$PWD/build/s3-guest/libaxiom_s3_guest.so"
+          test -f spikes/S3/build/eboot.bin
+          ls -la spikes/S3/build/*.pkg
+
+      - name: Upload S3 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Axiom-S3
+          path: |
+            spikes/S3/build/*.pkg
+            spikes/S3/build/eboot.bin
+            build/s3-guest/libaxiom_s3_guest.so
+            guest-undef.txt
+          if-no-files-found: error
