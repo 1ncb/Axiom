@@ -2,7 +2,7 @@
 
 ## Stage
 Phase 2: Bionic compatibility shim expansion | status: **IN PROGRESS** | batch 1
-implemented, host-tested (482/509 P1 imports); PS4 build/console re-run pending
+implemented, host-tested (482/509 P1 imports); PS4 build green, console re-run pending
 
 ## Summary
 Started Phase 2 by consolidating the probe-private shims into `src/shims/` and
@@ -17,8 +17,9 @@ the remaining 25 are 21 socket entry points (batch 2) and the four weak
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
-- Latest **code** commit: this Phase 2 commit (hash recorded after push)
-- CI: pending for this commit; the host shim test is now part of the build job
+- Latest **code** commit: `90457b3` (Phase 2 batch 1 + Orbis build fixes)
+- CI run **51385276546** on it is green (build incl. host shim tests, S1v, S3),
+  https://github.com/1ncb/Axiom/actions/runs/51385276546
 - Toolchain: OpenOrbis SDK v0.5.4; Android NDK r28c for the guest side
 
 ## Files created or changed
@@ -50,8 +51,8 @@ the remaining 25 are 21 socket entry points (batch 2) and the four weak
 | 482/509 P1 imports resolve through the shared shim registry | **VERIFIED (host)** | `make -C tests run`: registry 570 symbols, coverage 482/509, RESULT PASS |
 | Guest struct layouts match Bionic x86_64 | **VERIFIED (dev-host headers)** | `static_assert`s in `bionic_abi.h` against `tools/gen_abi.py` output |
 | ABI header matches NDK r28c exactly | **UNVERIFIED** | regenerate with `--ndk` in CI; values came from API 33 Bionic headers on the dev host |
-| PS4 build of the shim layer | **UNVERIFIED** | no OpenOrbis toolchain in this session; CI build is the check |
-| P1 still loads libroblox with the new resolver | **UNVERIFIED (console)** | next P1 run; expected unresolved list = 21 sockets + 4 weak dyninit |
+| PS4 build of the shim layer | **VERIFIED** | compiled for x86_64-pc-freebsd12-elf against the OpenOrbis v0.5.4 SDK locally, linked app + P1 ELFs with ld.lld; CI 51385276546 green |
+| P1 still loads libroblox with the new resolver | **UNVERIFIED (console)** | next P1 run; expected unresolved list = 23 sockets + 4 weak dyninit |
 | Weak dyninit symbols bind to 0 | **FIXED, console pending** | `8acd587`; registry returns 0 for weak unresolved |
 | Roblox `ls_rbx_dyninit*` reached | **NOT REACHED** | needs fake JavaVM/JNIEnv bring-up (Phase 4) |
 | GLES/EGL, media codecs, socket addresses | **DEFERRED** | stubs now; batches 2-4 in `docs/PHASE2-SHIMS.md` |
@@ -65,7 +66,8 @@ plus the four dyninit names. No new files need to be uploaded.
 ## Results received so far
 - 2026-12-23 - P1 run 1 (console): INCONCLUSIVE - libroblox loaded and
   relocated; 509 unresolved imports; 2,378 NULL init entries; clean exit.
-- 2026-12-23 - host shim test: PASS - 570 shim symbols, 482/509 P1 coverage.
+- 2026-12-23 - host shim test: PASS - 570 shim symbols, 482/509 P1 coverage (runs in CI since 51385276546).
+- 2026-12-23 - Orbis cross-build check: every shim, the loader and P1 compile with the SDK headers and link against its libc.
 
 ## Decisions made
 - The shim registry is the single source for the app and every probe; the P1
