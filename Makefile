@@ -73,7 +73,7 @@ OBJS        := $(patsubst $(SRCDIR)/%.cpp, $(INTDIR)/%.o, $(CPPFILES))
 # Flags copied verbatim from the hello_world sample
 # ---------------------------------------------------------------------------
 CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c $(EXTRAFLAGS) -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
-CXXFLAGS    := $(CFLAGS) -DAXIOM_ORBIS=1 -isystem $(TOOLCHAIN)/include/c++/v1
+CXXFLAGS    := $(CFLAGS) -std=c++17 -DAXIOM_ORBIS=1 -isystem $(TOOLCHAIN)/include/c++/v1 -I$(SRCDIR)
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
 # ---------------------------------------------------------------------------
