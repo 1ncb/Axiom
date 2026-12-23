@@ -395,12 +395,33 @@ bionic::Dirent *axiom_readdir(DIR *d)
 // ======================================================================
 // signal
 // ======================================================================
+static const char *guarded_signal_name(int host_sig)
+{
+    switch (host_sig) {
+    case SIGILL: return "SIGILL";
+    case SIGSEGV: return "SIGSEGV";
+    case SIGBUS: return "SIGBUS";
+    case SIGFPE: return "SIGFPE";
+    case SIGABRT: return "SIGABRT";
+    default: return nullptr;
+    }
+}
+
 int axiom_sigaction(int sig, const bionic::SigAction *act, bionic::SigAction *old)
 {
     axiom_host_sigaction ha, hold;
-    if (act) detail::sigaction_to_host(act, &ha);
-    int r = ::sigaction(detail::signal_to_host(sig), act ? &ha : nullptr,
-                        old ? &hold : nullptr);
+    int hs = detail::signal_to_host(sig);
+    if (act) {
+        detail::sigaction_to_host(act, &ha);
+        void *h = (void *)act->sa_handler_fn;
+        detail::logf("sigaction(%d -> host %d) handler=%p flags=0x%x", sig, hs, h,
+                     (unsigned)act->sa_flags_bits);
+        const char *g = guarded_signal_name(hs);
+        if (g && h != (void *)SIG_IGN && h != (void *)SIG_DFL)
+            detail::logf("WARNING: guest installs its own %s handler %p - "
+                         "Axiom's signal guard is replaced from now on", g, h);
+    }
+    int r = ::sigaction(hs, act ? &ha : nullptr, old ? &hold : nullptr);
     if (r != 0) {
         detail::capture_errno();
         return r;
@@ -412,6 +433,11 @@ int axiom_sigaction(int sig, const bionic::SigAction *act, bionic::SigAction *ol
 void (*axiom_signal(int sig, void (*handler)(int)))(int)
 {
     int hs = detail::signal_to_host(sig);
+    detail::logf("signal(%d -> host %d) handler=%p", sig, hs, (void *)handler);
+    const char *g = guarded_signal_name(hs);
+    if (g && handler != SIG_IGN && handler != SIG_DFL)
+        detail::logf("WARNING: guest installs its own %s handler %p - "
+                     "Axiom's signal guard is replaced from now on", g, (void *)handler);
     void (*r)(int) = ::signal(hs, handler);
     if (r == SIG_ERR) detail::capture_errno();
     return r;
@@ -445,6 +471,29 @@ int axiom_sigaltstack(const bionic::Stack *ss, bionic::Stack *old)
     }
     if (old) detail::stack_to_guest(hold, old);
     return 0;
+}
+
+// Process-ending paths. Without these the guest can end the run and leave no
+// trace (a normal close with no SIGNAL line and no result block).
+[[noreturn]] void axiom_exit(int status)
+{
+    detail::logf("exit(%d): guest is ending the process", status);
+    ::exit(status);
+}
+[[noreturn]] void axiom__exit(int status)
+{
+    detail::logf("_exit(%d): guest is ending the process", status);
+    ::_exit(status);
+}
+[[noreturn]] void axiom__Exit(int status)
+{
+    detail::logf("_Exit(%d): guest is ending the process", status);
+    ::_Exit(status);
+}
+[[noreturn]] void axiom_abort()
+{
+    detail::logf("abort(): guest is aborting (SIGABRT follows)");
+    ::abort();
 }
 
 // ======================================================================
@@ -957,12 +1006,12 @@ const Symbol kLibcSymbols[] = {
     AXIOM_SHIM("posix_fallocate", posix_fallocate),
     AXIOM_SHIM("writev", writev),
     AXIOM_SHIM("pipe", pipe),
-    AXIOM_SHIM("_Exit", _Exit),
+    AXIOM_SHIM("_Exit", axiom__Exit),
     AXIOM_SHIM("poll", poll),
     AXIOM_SHIM("getopt_long", getopt_long),
-    AXIOM_SHIM("exit", exit),
-    AXIOM_SHIM("_exit", _exit),
-    AXIOM_SHIM("abort", abort),
+    AXIOM_SHIM("exit", axiom_exit),
+    AXIOM_SHIM("_exit", axiom__exit),
+    AXIOM_SHIM("abort", axiom_abort),
     AXIOM_SHIM("nanosleep", nanosleep),
     AXIOM_SHIM("sched_yield", sched_yield),
     AXIOM_SHIM("gettimeofday", gettimeofday),

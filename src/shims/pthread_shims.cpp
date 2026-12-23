@@ -515,13 +515,19 @@ int axiom_rwlockattr_init(void *a)
 }
 int axiom_rwlockattr_destroy(void *) { return 0; }
 
+[[noreturn]] static void axiom_pthread_exit(void *retval)
+{
+    detail::logf("pthread_exit(%p): guest thread is ending", retval);
+    ::pthread_exit(retval);
+}
+
 const Symbol kPthreadSymbols[] = {
     AXIOM_SHIM("pthread_create", axiom_pthread_create),
     AXIOM_SHIM("pthread_self", axiom_pthread_self),
     AXIOM_SHIM("pthread_equal", axiom_pthread_equal),
     AXIOM_SHIM("pthread_join", axiom_pthread_join),
     AXIOM_SHIM("pthread_detach", axiom_pthread_detach),
-    AXIOM_SHIM("pthread_exit", pthread_exit),
+    AXIOM_SHIM("pthread_exit", axiom_pthread_exit),
     AXIOM_SHIM("pthread_setname_np", axiom_pthread_setname_np),
     AXIOM_SHIM("pthread_getattr_np", axiom_pthread_getattr_np),
     AXIOM_SHIM("pthread_getschedparam", axiom_pthread_getschedparam),

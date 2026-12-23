@@ -41,6 +41,10 @@ int g_fd = -1;
 char g_tag[48] = "axiom";
 volatile sig_atomic_t g_in_handler = 0;
 volatile sig_atomic_t g_fired = 0;
+volatile sig_atomic_t g_probe = 0;
+
+const int kSignals[] = {SIGILL, SIGSEGV, SIGBUS, SIGFPE, SIGABRT};
+constexpr int kSignalCount = (int)(sizeof(kSignals) / sizeof(kSignals[0]));
 
 // ---- async-signal-safe output ------------------------------------------------
 
@@ -159,6 +163,13 @@ bool regs_from(ucontext_t *, uintptr_t *, uintptr_t *, uintptr_t *, uintptr_t *,
 
 void handler(int sig, siginfo_t *info, void *uctx)
 {
+    // Deliberate self-test (signal_guard_selftest): a raise()-generated SIGSEGV
+    // has a valid return context, so logging and returning is safe.
+    if (g_probe && sig == SIGSEGV) {
+        g_probe = 0;
+        emit("GUARD: self-test SIGSEGV delivered to the handler (returning)");
+        return;
+    }
     if (g_in_handler) {
         // A fault inside the handler: give up quietly, the default action follows.
         signal(sig, SIG_DFL);
@@ -212,7 +223,20 @@ void handler(int sig, siginfo_t *info, void *uctx)
 
 }  // namespace
 
-bool signal_guard_install(const char *log_path, const char *tag)
+static bool handler_is_ours(int sig)
+{
+    struct sigaction old;
+    memset(&old, 0, sizeof(old));
+    if (sigaction(sig, nullptr, &old) != 0) return false;
+#if defined(AXIOM_ORBIS)
+    return old.sa_handler == (void (*)(int))handler;
+#else
+    return old.sa_sigaction == handler;
+#endif
+}
+
+bool signal_guard_install(const char *log_path, const char *tag,
+                          GuardStatus *status)
 {
     if (tag) {
         size_t n = strlen(tag);
@@ -231,7 +255,7 @@ bool signal_guard_install(const char *log_path, const char *tag)
     ss.ss_sp = alt_stack;
     ss.ss_size = sizeof(alt_stack);
     ss.ss_flags = 0;
-    sigaltstack(&ss, nullptr);
+    int alt_rc = sigaltstack(&ss, nullptr);
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -246,13 +270,39 @@ bool signal_guard_install(const char *log_path, const char *tag)
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigemptyset(&sa.sa_mask);
 
-    int rc = 0;
-    rc |= sigaction(SIGILL, &sa, nullptr);
-    rc |= sigaction(SIGSEGV, &sa, nullptr);
-    rc |= sigaction(SIGBUS, &sa, nullptr);
-    rc |= sigaction(SIGFPE, &sa, nullptr);
-    rc |= sigaction(SIGABRT, &sa, nullptr);
-    return rc == 0;
+    bool ok = true;
+    if (status) memset(status, 0, sizeof(*status));
+    if (status) {
+        status->altstack_ok = (alt_rc == 0);
+        status->count = kSignalCount;
+    }
+    for (int i = 0; i < kSignalCount; ++i) {
+        int sig = kSignals[i];
+        int rc = sigaction(sig, &sa, nullptr);
+        if (rc != 0) ok = false;
+        if (status) {
+            status->sig[i] = sig;
+            status->install_rc[i] = rc;
+            status->handler_ours[i] = handler_is_ours(sig);
+        }
+    }
+    return ok;
+}
+
+bool signal_guard_owns(int sig)
+{
+    for (int i = 0; i < kSignalCount; ++i)
+        if (kSignals[i] == sig) return handler_is_ours(sig);
+    return false;
+}
+
+bool signal_guard_selftest()
+{
+    if (!signal_guard_owns(SIGSEGV)) return false;
+    g_probe = 1;
+    raise(SIGSEGV);
+    // The handler clears the flag when it was entered.
+    return g_probe == 0;
 }
 
 void signal_guard_add_module(uintptr_t base, uintptr_t end, const char *name)
