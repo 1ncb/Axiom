@@ -66,7 +66,9 @@ GENDIR      := build/gen
 # Sources
 # ---------------------------------------------------------------------------
 CPPFILES    := spike_s3.cpp
-OBJS        := $(patsubst %.cpp, $(INTDIR)/%.o, $(CPPFILES))
+LOADER_SRC  := ../../src/loader.cpp
+LOADER_OBJ  := $(INTDIR)/loader.o
+OBJS        := $(patsubst %.cpp, $(INTDIR)/%.o, $(CPPFILES)) $(LOADER_OBJ)
 GUEST_HDR   := $(GENDIR)/guest_blob.h
 
 # ---------------------------------------------------------------------------
@@ -74,7 +76,7 @@ GUEST_HDR   := $(GENDIR)/guest_blob.h
 # ---------------------------------------------------------------------------
 SRCINC      := -I$(abspath ../../src) -I$(abspath $(GENDIR))
 CFLAGS      := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -c -isysroot $(TOOLCHAIN) -isystem $(TOOLCHAIN)/include
-CXXFLAGS    := $(CFLAGS) -isystem $(TOOLCHAIN)/include/c++/v1 $(SRCINC)
+CXXFLAGS    := $(CFLAGS) -DAXIOM_ORBIS=1 -isystem $(TOOLCHAIN)/include/c++/v1 $(SRCINC)
 LDFLAGS     := -m elf_x86_64 -pie --script $(TOOLCHAIN)/link.x --eh-frame-hdr -L$(TOOLCHAIN)/lib $(LIBS) $(TOOLCHAIN)/lib/crt1.o
 
 # ---------------------------------------------------------------------------
@@ -140,6 +142,9 @@ $(OUTDIR)/eboot.bin: eboot.bin
 
 $(INTDIR)/%.o: %.cpp $(GUEST_HDR)
 	$(CCX) $(CXXFLAGS) -o $@ $<
+
+$(LOADER_OBJ): $(LOADER_SRC) ../../src/loader.h
+	$(CCX) $(CXXFLAGS) -o $@ $(LOADER_SRC)
 
 clean:
 	rm -rf $(OUTDIR) eboot.bin pkg.gp4 $(CONTENT_ID).pkg sce_sys/param.sfo

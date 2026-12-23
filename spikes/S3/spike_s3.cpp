@@ -1,9 +1,9 @@
 // Axiom S3 - TLS and C++ probe (gating).
 //
 // Loads an NDK-built Android x86_64 shared object (guest_s3.cpp, embedded in
-// the pkg as a byte array) with a minimal ELF loader, resolves its undefined
-// libc/libc++ imports against shims in this file, then runs its C++ tests on
-// Orbis threads. It answers docs/SPIKES.md S3:
+// the pkg as a byte array) with the Phase 1 loader (src/loader.cpp), resolves
+// its undefined libc/libc++ imports against shims in this file, then runs its
+// C++ tests on Orbis threads. It answers docs/SPIKES.md S3:
 //
 //   * %fs:0x28 stack canary: readable, non-zero, stable per thread?
 //   * thread_local: per-thread storage, correct init/destruction?
@@ -11,14 +11,13 @@
 //   * pthread mutex/cond: bionic-sized structs work via the side-table shim?
 //   * static constructors: .init_array runs before the tests?
 //
-// Design notes for the Phase 1 loader (deliberate simplifications):
-//   - the guest image is mapped RWX as one block via sceKernelMmap (S2 will
-//     formally answer RWX; this probe only needs it to run);
-//   - the ELF blob is in memory (embedded), so no file I/O;
-//   - general-dynamic TLS only (__tls_get_addr); initial-exec/local-exec TLS
-//     relocations are logged and treated as failures;
-//   - bionic pthread objects are opaque: each guest address gets a host object
-//     in a side table (the Phase 2 plan).
+// The ELF loading itself now lives in src/loader.cpp (mapping, dynamic
+// section, both hash tables, relocations, TLS registry, RELRO, module list).
+// What stays probe-specific here:
+//   - the bionic-to-Orbis shim table (pthread side table, FILE*, libc ABI);
+//   - the per-thread C++ TLS-destructor list (__cxa_thread_atexit_impl);
+//   - the per-thread canary install/restore around the guest run;
+//   - the dl_iterate_phdr bionic struct layout.
 //
 // Log: /data/axiom/logs/S3.log via src/axiom_log.h. Result block at the end.
 
@@ -38,6 +37,7 @@
 #include <orbis/libkernel.h>
 
 #include "axiom_log.h"
+#include "loader.h"
 
 // Generated from the NDK-built .so by tools/bin2c.py.
 #include "guest_blob.h"
@@ -68,12 +68,6 @@
 #ifndef DT_GNU_HASH
 #define DT_GNU_HASH 0x6ffffef5
 #endif
-
-// ======================================================================
-// Small helpers
-// ======================================================================
-static uintptr_t align_up(uintptr_t v, uintptr_t a) { return (v + a - 1) & ~(a - 1); }
-
 
 // ======================================================================
 // Stack canary
@@ -124,45 +118,12 @@ struct CanaryGuard {
 
 
 // ======================================================================
-// Guest module description
-// ======================================================================
-struct GuestModule {
-    uintptr_t bias;              // vaddr V lives at bias + V
-    const Elf64_Ehdr *eh;
-    Elf64_Phdr phdr_copy[16];     // host copy for dl_iterate_phdr
-    uint16_t phnum;
-    uintptr_t map_base;
-    size_t map_size;
-
-    // dynamic
-    Elf64_Sym *symtab;
-    const char *strtab;
-    size_t syment;
-    size_t nsyms;
-    Elf64_Rela *rela;
-    size_t rela_count;
-    Elf64_Rela *jmprel;
-    size_t jmprel_count;
-    void (**init_array)();
-    size_t init_count;
-    void (*init_fn)();
-    const Elf64_Phdr *eh_frame_phdr;
-
-    // TLS (PT_TLS)
-    const unsigned char *tls_init;
-    size_t tls_filesz;
-    size_t tls_memsz;
-    size_t tls_align;
-};
-static GuestModule g_mod;
-
-// ======================================================================
-// Thread-local storage for guest modules
+// C++ thread_local destructors
 //
-// One host pthread key holds a ThreadCtx per thread: the guest TLS block plus
-// the list registered through __cxa_thread_atexit_impl (guest libc++ uses it
-// for thread_local destructors). The key destructor runs the list in reverse
-// and frees the block at thread exit.
+// The guest TLS block itself is owned by src/loader.cpp. This key holds the
+// list registered through __cxa_thread_atexit_impl (guest libc++ uses it for
+// thread_local destructors); the key destructor runs the list in reverse at
+// thread exit.
 // ======================================================================
 struct AtexitNode {
     void (*func)(void *);
@@ -170,7 +131,6 @@ struct AtexitNode {
     AtexitNode *next;
 };
 struct ThreadCtx {
-    unsigned char *tls;
     AtexitNode *atexit;
 };
 
@@ -187,7 +147,6 @@ static void ctx_destructor(void *p)
         if (n->func) n->func(n->obj);
         free(n);
     }
-    free(c->tls);
     free(c);
 }
 
@@ -211,34 +170,12 @@ struct tls_index {
 
 extern "C" void *__tls_get_addr(struct tls_index *ti)
 {
-    if (ti->ti_module != 1) {
-        axiom_log("S3 TLS: __tls_get_addr for unknown module %llu (only module 1 exists)",
-                  (unsigned long long)ti->ti_module);
-        return NULL;
-    }
-    ThreadCtx *c = ctx_get();
-    if (!c) {
-        axiom_log("S3 TLS: no ThreadCtx");
-        return NULL;
-    }
-    if (!c->tls) {
-        void *mem = NULL;
-        // PT_TLS p_align can be as small as 1/2/4 (e.g. a thread_local int).
-        // posix_memalign() requires a power of two that is also a multiple of
-        // sizeof(void *), so clamp instead of passing the ELF value through.
-        size_t align = g_mod.tls_align ? g_mod.tls_align : 16;
-        if (align < sizeof(void *)) align = sizeof(void *);
-        if (posix_memalign(&mem, align, g_mod.tls_memsz ? g_mod.tls_memsz : 1) != 0 || !mem) {
-            axiom_log("S3 TLS: posix_memalign(%zu, %zu) failed", align, g_mod.tls_memsz);
-            return NULL;
-        }
-        memset(mem, 0, g_mod.tls_memsz);
-        if (g_mod.tls_init && g_mod.tls_filesz) {
-            memcpy(mem, g_mod.tls_init, g_mod.tls_filesz);
-        }
-        c->tls = (unsigned char *)mem;
-    }
-    return c->tls + ti->ti_offset;
+    void *p = axiom::tls_get_addr(ti->ti_module, ti->ti_offset);
+    if (!p)
+        axiom_log("S3 TLS: __tls_get_addr(module=%llu, offset=%llu) failed",
+                  (unsigned long long)ti->ti_module,
+                  (unsigned long long)ti->ti_offset);
+    return p;
 }
 
 extern "C" int __cxa_thread_atexit_impl(void (*func)(void *), void *obj, void *dso)
@@ -287,13 +224,22 @@ struct s3_dl_phdr_info {
 extern "C" int s3_dl_iterate_phdr(int (*cb)(struct s3_dl_phdr_info *, size_t, void *),
                                  void *data)
 {
+    axiom::Module *m = axiom::module_at(0);
+    if (!m) return 0;
+    const Elf64_Phdr *phdr = NULL;
+    uint16_t phnum = 0;
+    uintptr_t base = 0;
+    size_t tls_modid = 0;
+    void *tls_data = NULL;
+    if (!axiom::module_phdr(m, &phdr, &phnum, &base, &tls_modid, &tls_data)) return 0;
     struct s3_dl_phdr_info info;
     memset(&info, 0, sizeof(info));
-    info.dlpi_addr = g_mod.bias;
-    info.dlpi_name = "libaxiom_s3_guest.so";
-    info.dlpi_phdr = g_mod.phdr_copy;
-    info.dlpi_phnum = g_mod.phnum;
-    info.dlpi_tls_modid = 1;
+    info.dlpi_addr = base;
+    info.dlpi_name = axiom::module_name(m);
+    info.dlpi_phdr = phdr;
+    info.dlpi_phnum = phnum;
+    info.dlpi_tls_modid = tls_modid;
+    info.dlpi_tls_data = tls_data;
     return cb(&info, sizeof(info), data);
 }
 
@@ -751,261 +697,50 @@ static void *resolve_guest_symbol(const char *name)
 }
 
 // ======================================================================
-// ELF loader
+// ELF loader (src/loader.cpp)
 // ======================================================================
+static axiom::Module *g_guest = NULL;
+
+static void loader_log(const char *line, void *user)
+{
+    (void)user;
+    axiom_log("%s", line);
+}
+
+static bool loader_resolve_needed(const char *soname, void *user)
+{
+    (void)soname;
+    (void)user;
+    // The S3 guest needs libc/libm/libdl: that is the Orbis process itself
+    // plus the shim table, so every NEEDED name is satisfied.
+    return true;
+}
+
+static void *loader_resolve_symbol(const char *name, void *user)
+{
+    (void)user;
+    return resolve_guest_symbol(name);
+}
+
 static bool load_guest(const unsigned char *data, size_t len)
 {
-    axiom_log_step("1 elf header");
-    if (len < sizeof(Elf64_Ehdr)) return false;
-    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)data;
-    if (memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0 || eh->e_ident[EI_CLASS] != ELFCLASS64 ||
-        eh->e_machine != EM_X86_64 || eh->e_type != ET_DYN) {
-        axiom_log("S3 FAIL: guest blob is not an ELF64 x86-64 ET_DYN (magic/class/machine/type)");
-        return false;
-    }
-    g_mod.eh = eh;
-    g_mod.phnum = eh->e_phnum;
-    if (g_mod.phnum > 16) {
-        axiom_log("S3 FAIL: %u program headers > 16", g_mod.phnum);
-        return false;
-    }
-    const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff);
-    memcpy(g_mod.phdr_copy, ph, sizeof(Elf64_Phdr) * g_mod.phnum);
-
-    uintptr_t min_v = ~(uintptr_t)0, max_v = 0;
-    for (int i = 0; i < g_mod.phnum; ++i) {
-        if (ph[i].p_type == PT_LOAD) {
-            if (ph[i].p_vaddr < min_v) min_v = ph[i].p_vaddr;
-            if (ph[i].p_vaddr + ph[i].p_memsz > max_v) max_v = ph[i].p_vaddr + ph[i].p_memsz;
-        }
-    }
-    if (max_v <= min_v) {
-        axiom_log("S3 FAIL: no PT_LOAD segments");
-        return false;
-    }
-    size_t span = (size_t)(max_v - min_v);
-    size_t map_size = align_up(span + 0x4000, 0x4000);
-
-    axiom_log_step("2 map guest image");
-    // Prefer libc mmap (the toolchain's libc knows the platform's MAP_*
-    // values); fall back to sceKernelMmap with the SDK's PROT constants.
-    void *map = mmap(NULL, map_size, PROT_READ | PROT_WRITE | PROT_EXEC,
-                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (map == MAP_FAILED) {
-        axiom_log("S3 mmap(%zu) failed errno=%d (%s); trying sceKernelMmap",
-                  map_size, errno, strerror(errno));
-        void *p = NULL;
-        int rc = sceKernelMmap(NULL, map_size, ORBIS_KERNEL_PROT_CPU_ALL,
-                               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0, &p);
-        if (rc != 0 || !p) {
-            axiom_log("S3 FAIL: sceKernelMmap(%zu) rc=0x%08x map=%p", map_size,
-                      (unsigned)rc, p);
-            return false;
-        }
-        map = p;
-    }
-    g_mod.map_base = (uintptr_t)map;
-    g_mod.map_size = map_size;
-    // Put bias + min_v on a 16 KiB boundary.
-    uintptr_t bias = (uintptr_t)map + ((0x4000 - (min_v & 0x3fff)) & 0x3fff) - min_v;
-    g_mod.bias = bias;
-    axiom_log("S3 guest: map=%p size=0x%zx bias=0x%zx min_vaddr=0x%zx span=0x%zx",
-              map, map_size, bias, min_v, span);
-
-    for (int i = 0; i < g_mod.phnum; ++i) {
-        if (ph[i].p_type != PT_LOAD) continue;
-        unsigned char *dst = (unsigned char *)(bias + ph[i].p_vaddr);
-        if (ph[i].p_filesz) memcpy(dst, data + ph[i].p_offset, ph[i].p_filesz);
-        if (ph[i].p_memsz > ph[i].p_filesz)
-            memset(dst + ph[i].p_filesz, 0, ph[i].p_memsz - ph[i].p_filesz);
-    }
-
-    // ---- dynamic section
-    axiom_log_step("3 dynamic section");
-    const Elf64_Dyn *dyn = NULL;
-    for (int i = 0; i < g_mod.phnum; ++i)
-        if (ph[i].p_type == PT_DYNAMIC) dyn = (const Elf64_Dyn *)(bias + ph[i].p_vaddr);
-    if (!dyn) {
-        axiom_log("S3 FAIL: no PT_DYNAMIC");
-        return false;
-    }
-    Elf64_Addr d_symtab = 0, d_strtab = 0, d_hash = 0, d_gnu_hash = 0;
-    Elf64_Addr d_rela = 0, d_jmprel = 0, d_init_array = 0, d_init = 0;
-    size_t d_relasz = 0, d_jmprelsz = 0, d_init_arraysz = 0, d_pltrel = 0;
-    for (const Elf64_Dyn *d = dyn; d->d_tag != DT_NULL; ++d) {
-        switch (d->d_tag) {
-        case DT_SYMTAB: d_symtab = d->d_un.d_ptr; break;
-        case DT_STRTAB: d_strtab = d->d_un.d_ptr; break;
-        case DT_SYMENT: g_mod.syment = d->d_un.d_val; break;
-        case DT_HASH: d_hash = d->d_un.d_ptr; break;
-        case DT_GNU_HASH: d_gnu_hash = d->d_un.d_ptr; break;
-        case DT_RELA: d_rela = d->d_un.d_ptr; break;
-        case DT_RELASZ: d_relasz = d->d_un.d_val; break;
-        case DT_JMPREL: d_jmprel = d->d_un.d_ptr; break;
-        case DT_PLTRELSZ: d_jmprelsz = d->d_un.d_val; break;
-        case DT_PLTREL: d_pltrel = d->d_un.d_val; break;
-        case DT_INIT_ARRAY: d_init_array = d->d_un.d_ptr; break;
-        case DT_INIT_ARRAYSZ: d_init_arraysz = d->d_un.d_val; break;
-        case DT_INIT: d_init = d->d_un.d_ptr; break;
-        default: break;
-        }
-    }
-    if (!d_symtab || !d_strtab) {
-        axiom_log("S3 FAIL: no DT_SYMTAB/DT_STRTAB");
-        return false;
-    }
-    g_mod.symtab = (Elf64_Sym *)(bias + d_symtab);
-    g_mod.strtab = (const char *)(bias + d_strtab);
-    if (!g_mod.syment) g_mod.syment = sizeof(Elf64_Sym);
-
-    // dynsym count: DT_HASH's nchain is the simple route; else GNU hash.
-    if (d_hash) {
-        g_mod.nsyms = ((const uint32_t *)(bias + d_hash))[1];
-    } else if (d_gnu_hash) {
-        const uint32_t *h = (const uint32_t *)(bias + d_gnu_hash);
-        uint32_t nbuckets = h[0], symoffset = h[1], bloom_size = h[2];
-        const uint32_t *buckets = h + 4 + bloom_size * 2;
-        uint32_t max_sym = symoffset;
-        for (uint32_t i = 0; i < nbuckets; ++i)
-            if (buckets[i] > max_sym) max_sym = buckets[i];
-        const uint32_t *chain = buckets + nbuckets;
-        uint32_t n = max_sym;
-        if (nbuckets && max_sym) {
-            while (!(chain[n - symoffset] & 1)) ++n;
-            ++n;
-        }
-        g_mod.nsyms = n;
-    } else {
-        axiom_log("S3 FAIL: no DT_HASH/DT_GNU_HASH, cannot size .dynsym");
-        return false;
-    }
-    axiom_log("S3 dynsym=%zu entries strtab ok", g_mod.nsyms);
-
-    if (d_rela && d_relasz) {
-        g_mod.rela = (Elf64_Rela *)(bias + d_rela);
-        g_mod.rela_count = d_relasz / sizeof(Elf64_Rela);
-    }
-    if (d_jmprel && d_jmprelsz && d_pltrel == DT_RELA) {
-        g_mod.jmprel = (Elf64_Rela *)(bias + d_jmprel);
-        g_mod.jmprel_count = d_jmprelsz / sizeof(Elf64_Rela);
-    } else if (d_jmprel && d_jmprelsz) {
-        axiom_log("S3 FAIL: DT_JMPREL is not RELA (DT_PLTREL=%zu)", d_pltrel);
-        return false;
-    }
-    if (d_init_array && d_init_arraysz) {
-        g_mod.init_array = (void (**)())(bias + d_init_array);
-        g_mod.init_count = d_init_arraysz / sizeof(void *);
-    }
-    if (d_init) g_mod.init_fn = (void (*)())(bias + d_init);
-
-    // ---- TLS
-    for (int i = 0; i < g_mod.phnum; ++i) {
-        if (ph[i].p_type == PT_TLS) {
-            g_mod.tls_init = (const unsigned char *)(bias + ph[i].p_vaddr);
-            g_mod.tls_filesz = ph[i].p_filesz;
-            g_mod.tls_memsz = ph[i].p_memsz;
-            g_mod.tls_align = ph[i].p_align ? ph[i].p_align : 16;
-        }
-        if (ph[i].p_type == PT_GNU_EH_FRAME) g_mod.eh_frame_phdr = &ph[i];
-    }
-    axiom_log("S3 PT_TLS: filesz=%zu memsz=%zu align=%zu; PT_GNU_EH_FRAME=%s",
-              g_mod.tls_filesz, g_mod.tls_memsz, g_mod.tls_align,
-              g_mod.eh_frame_phdr ? "yes" : "NO");
-
-    // ---- relocations
-    axiom_log_step("4 relocations");
-    unsigned counts[64] = {0};
-    unsigned bad = 0;
-    size_t total = g_mod.rela_count + g_mod.jmprel_count;
-    for (size_t pass = 0; pass < 2; ++pass) {
-        Elf64_Rela *r = pass == 0 ? g_mod.rela : g_mod.jmprel;
-        size_t n = pass == 0 ? g_mod.rela_count : g_mod.jmprel_count;
-        for (size_t i = 0; i < n; ++i) {
-            uintptr_t *where = (uintptr_t *)(bias + r[i].r_offset);
-            uint32_t type = ELF64_R_TYPE(r[i].r_info);
-            uint32_t symi = ELF64_R_SYM(r[i].r_info);
-            int64_t add = r[i].r_addend;
-            if (type < 64) counts[type]++;
-            switch (type) {
-            case R_X86_64_NONE:
-                break;
-            case R_X86_64_RELATIVE:
-                *where = bias + (uintptr_t)add;
-                break;
-            case R_X86_64_GLOB_DAT:
-            case R_X86_64_JUMP_SLOT:
-            case R_X86_64_64: {
-                const Elf64_Sym *s = &g_mod.symtab[symi];
-                const char *name = g_mod.strtab + s->st_name;
-                uintptr_t val;
-                if (s->st_shndx != SHN_UNDEF) {
-                    val = bias + s->st_value;
-                } else {
-                    val = (uintptr_t)resolve_guest_symbol(name);
-                }
-                *where = val + (uintptr_t)add;
-                break;
-            }
-            case R_X86_64_DTPMOD64:
-                *where = 1;
-                break;
-            case R_X86_64_DTPOFF64: {
-                const Elf64_Sym *s = &g_mod.symtab[symi];
-                if (s->st_shndx == SHN_UNDEF) {
-                    axiom_log("S3 FAIL: DTPOFF64 for undefined TLS symbol %s",
-                              g_mod.strtab + s->st_name);
-                    ++bad;
-                    break;
-                }
-                *where = s->st_value + add;
-                break;
-            }
-            case R_X86_64_TPOFF64:
-            case R_X86_64_TLSDESC:
-                axiom_log("S3 FAIL: unsupported relocation type %u at 0x%zx", type,
-                          (size_t)r[i].r_offset);
-                ++bad;
-                break;
-            case R_X86_64_IRELATIVE: {
-                uintptr_t (*resolver)() = (uintptr_t (*)())(bias + (uintptr_t)add);
-                *where = resolver();
-                break;
-            }
-            default:
-                axiom_log("S3 FAIL: unknown relocation type %u at 0x%zx", type,
-                          (size_t)r[i].r_offset);
-                ++bad;
-                break;
-            }
-        }
-    }
-    axiom_log("S3 relocations: total=%zu RELATIVE=%u GLOB_DAT=%u JUMP_SLOT=%u "
-              "64=%u DTPMOD64=%u DTPOFF64=%u TPOFF64=%u TLSDESC=%u unsupported=%u",
-              total, counts[R_X86_64_RELATIVE], counts[R_X86_64_GLOB_DAT],
-              counts[R_X86_64_JUMP_SLOT], counts[R_X86_64_64],
-              counts[R_X86_64_DTPMOD64], counts[R_X86_64_DTPOFF64],
-              counts[R_X86_64_TPOFF64], counts[R_X86_64_TLSDESC], bad);
-    if (bad) return false;
-
-    // ---- constructors
-    axiom_log_step("5 constructors");
-    if (g_mod.init_fn) g_mod.init_fn();
-    for (size_t i = 0; i < g_mod.init_count; ++i)
-        if (g_mod.init_array[i]) g_mod.init_array[i]();
-    axiom_log("S3 .init_array ran %zu entries", g_mod.init_count);
-    return true;
+    axiom_log_step("1 load guest");
+    axiom::LoadOptions opts;
+    opts.name = "libaxiom_s3_guest.so";
+    opts.resolve_symbol = loader_resolve_symbol;
+    opts.resolve_needed = loader_resolve_needed;
+    opts.log = loader_log;
+    opts.run_initializers = true;
+    opts.protect_relro = true;
+    g_guest = axiom::load_module(data, len, opts);
+    return g_guest != NULL;
 }
 
 static void *guest_sym(const char *name)
 {
-    for (size_t i = 0; i < g_mod.nsyms; ++i) {
-        const Elf64_Sym *s = &g_mod.symtab[i];
-        if (s->st_shndx == SHN_UNDEF || s->st_name == 0) continue;
-        if (strcmp(g_mod.strtab + s->st_name, name) == 0)
-            return (void *)(g_mod.bias + s->st_value);
-    }
-    return NULL;
+    return axiom::find_symbol(g_guest, name);
 }
+
 
 // ======================================================================
 // Worker threads
