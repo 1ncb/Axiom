@@ -34,7 +34,7 @@ You have the GitHub plugin connected to the user's account. All work is committe
 7. **Never** put credentials, session cookies or tokens in the repo, in commit messages, in issues, or in logs you commit.
 
 ## 3. Prior art (read before coding)
-- **Cordial** (github.com/luohoa97/cordial, GPL-3.0): runs the official Roblox Android x86_64 build natively on Linux. Its `docs/` folder (findings, framework API inventory, path to a frame, sign-in) is the best map of what Roblox needs. Do NOT copy Cordial code unless Axiom is GPL-compatible. The user must choose Axiom's license before any Cordial code is reused. Reading it for design is fine.
+- **Cordial** (github.com/luohoa97/cordial, GPL-3.0): runs the official Roblox Android x86_64 build natively on Linux. Its `docs/` folder (findings, framework API inventory, path to a frame, sign-in) is the best map of what Roblox needs. Do NOT copy Cordial code unless Axiom is GPL-compatible. The user must choose Axiom's license before any Cordial code is reused. Reading it for design is fine. USER HERE, IT IS GPL COMPATIBLE. CORDIAL CODE IS PERMITTED.
 - **minecraft-linux** (MIT): `mcpelauncher-linker` (Android linker ported to Linux), `libjnivm`, `fake-jni`. Primary candidates to PORT for the loader and JNI layers.
 - **AOSP bionic** (Apache-2.0) for libc behavior and header layouts.
 - **AGDK GameActivity** (Apache-2.0) defines the activity, surface and input contract Roblox uses.
