@@ -27,7 +27,9 @@ struct ProbeError {
     int code;
 };
 
-int g_ctor_value = 0;
+// volatile: otherwise the constructor's store is constant-folded and the
+// .init_array entry disappears, making the constructor check vacuous.
+volatile int g_ctor_value = 0;
 
 struct CtorProbe {
     CtorProbe() { g_ctor_value = 0x53433354; }  // "S3CT"
@@ -40,7 +42,8 @@ thread_local int tls_obj_magic = 0;
 int g_tls_dtor_total = 0;
 
 struct TlsProbe {
-    TlsProbe() { tls_obj_magic = 0x714C5301; }
+    int magic;
+    TlsProbe() : magic(0x714C5301) {}
     ~TlsProbe() { __atomic_add_fetch(&g_tls_dtor_total, 1, __ATOMIC_SEQ_CST); }
 };
 thread_local TlsProbe tls_probe;
@@ -67,7 +70,10 @@ int axiom_s3_ctor_value(void) { return g_ctor_value; }
 // accumulate together.
 int axiom_s3_tls_bump(int delta) {
     tls_counter += delta;
-    tls_obj_magic += delta;
+    // odr-use tls_probe: without it the thread_local object with the
+    // destructor is dropped, no destructor is registered, and the
+    // destructor counts can never be nonzero.
+    tls_obj_magic += delta + tls_probe.magic;
     return tls_counter * 1000 + (tls_obj_magic & 0xFF);
 }
 

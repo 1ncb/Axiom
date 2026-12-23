@@ -76,6 +76,54 @@ static uintptr_t align_up(uintptr_t v, uintptr_t a) { return (v + a - 1) & ~(a -
 
 
 // ======================================================================
+// Stack canary
+//
+// x86-64 code compiled with -fstack-protector reads %fs:0x28 (the canary
+// slot both bionic and musl use). On Orbis threads that slot reads 0, so a
+// guest canary check compares against a predictable value. Install a real
+// per-thread canary for the duration of the guest run and put the original
+// value back before the function that changed it returns - otherwise that
+// function's own epilogue check would fail.
+// ======================================================================
+static uint64_t make_canary(void)
+{
+    static uint64_t counter = 0;
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    uint64_t x = (uint64_t)tv.tv_sec * 1000000ull + (uint64_t)tv.tv_usec;
+    x ^= (uint64_t)(uintptr_t)pthread_self();
+    x ^= (uint64_t)(uintptr_t)&tv;
+    x ^= __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED) * 0x9e3779b97f4a7c15ull;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    x &= ~0xffull;  // low byte zero, like glibc's canary
+    if (!x) x = 0x9e3779b97f4a7c00ull;
+    return x;
+}
+
+static uint64_t install_canary(void)
+{
+    uint64_t old;
+    __asm__ __volatile__("movq %%fs:0x28, %0" : "=r"(old));
+    uint64_t now = make_canary();
+    __asm__ __volatile__("movq %0, %%fs:0x28" ::"r"(now) : "memory");
+    return old;
+}
+
+static void restore_canary(uint64_t old)
+{
+    __asm__ __volatile__("movq %0, %%fs:0x28" ::"r"(old) : "memory");
+}
+
+struct CanaryGuard {
+    uint64_t saved;
+    CanaryGuard() : saved(install_canary()) {}
+    ~CanaryGuard() { restore_canary(saved); }
+};
+
+
+// ======================================================================
 // Guest module description
 // ======================================================================
 struct GuestModule {
@@ -962,6 +1010,7 @@ static int (*p_throw_catch)(int) = NULL;
 
 static void *worker_main(void *p)
 {
+    CanaryGuard canary;
     WorkerArg *a = (WorkerArg *)p;
     uint64_t c1 = 0, c2 = 0;
     p_canary(&c1);
@@ -972,6 +1021,9 @@ static void *worker_main(void *p)
     a->mutex_rc = p_mutex_add(a->mutex_iters);
     a->pingpong_rc = p_pingpong(a->id, a->pingpong_rounds);
     if (a->do_exception) a->exception_rc = p_throw_catch(a->id + 5);
+    // Run this thread's guest TLS destructors while the canary is still
+    // installed; the pthread-key destructor would run them after we return.
+    run_current_thread_dtors();
     return NULL;
 }
 
@@ -981,6 +1033,7 @@ static void *worker_main(void *p)
 int main(void)
 {
     axiom_log_init("S3");
+    CanaryGuard canary;
     axiom_log("S3 guest blob: %u bytes", axiom_s3_guest_so_len);
 
     s3_stdin = stdin;
@@ -1057,8 +1110,11 @@ int main(void)
                          (tls_main2 / 1000) == 4;
     axiom_log("S3 worker TLS: a=%d b=%d main=%d (%s)", wa.tls_rc, wb.tls_rc, tls_main2,
               worker_tls_ok ? "INDEPENDENT" : "WRONG");
-    axiom_log("S3 worker canary: a=0x%016llx b=0x%016llx",
-              (unsigned long long)wa.canary1, (unsigned long long)wb.canary1);
+    bool worker_canary_ok = wa.canary1 != 0 && wa.canary1 == wa.canary2 &&
+                            wb.canary1 != 0 && wb.canary1 == wb.canary2;
+    axiom_log("S3 worker canary: a=0x%016llx b=0x%016llx (%s)",
+              (unsigned long long)wa.canary1, (unsigned long long)wb.canary1,
+              worker_canary_ok ? "STABLE" : "MISMATCH/ZERO");
 
     int counter = p_counter();
     bool mutex_ok = wa.mutex_rc == 0 && wb.mutex_rc == 0 && counter == 10000;
@@ -1092,6 +1148,7 @@ int main(void)
     bool exc_worker_ok = wc.exception_rc == 14;
     axiom_log("S3 exception worker thread: throw/catch(7)=%d expected=14 (%s)",
               wc.exception_rc, exc_worker_ok ? "OK" : "WRONG");
+    worker_canary_ok = worker_canary_ok && wc.canary1 != 0 && wc.canary1 == wc.canary2;
     int dtors_phase2 = p_tls_dtors();
 
     // ---- TLS destructors: workers already exited; main runs now
@@ -1103,15 +1160,16 @@ int main(void)
               dtors_phase1, dtors_phase2, dtors_after, dtors_ok ? "OK" : "WRONG");
 
     // ---- verdict
-    bool pass = ctor_ok && canary_ok && tls_main_ok && worker_tls_ok && mutex_ok &&
-                pp_ok && exc_main_ok && exc_worker_ok && dtors_ok;
+    bool pass = ctor_ok && canary_ok && worker_canary_ok && tls_main_ok && worker_tls_ok &&
+                mutex_ok && pp_ok && exc_main_ok && exc_worker_ok && dtors_ok;
     bool conclusive = g_trap_calls == 0 && g_unresolved == 0;
     const char *verdict = pass ? (conclusive ? "PASS" : "INCONCLUSIVE") : "FAIL";
     char kv[800];
     snprintf(kv, sizeof(kv),
-             "ctor=%s canary=%s main_tls=%s worker_tls=%s mutex=%s cond=%s "
+             "ctor=%s canary=%s worker_canary=%s main_tls=%s worker_tls=%s mutex=%s cond=%s "
              "exc_main=%s exc_worker=%s tls_dtors=%s unresolved=%u trap_calls=%u",
              ctor_ok ? "ok" : "BAD", canary_ok ? "ok" : "BAD",
+             worker_canary_ok ? "ok" : "BAD",
              tls_main_ok ? "ok" : "BAD", worker_tls_ok ? "ok" : "BAD",
              mutex_ok ? "ok" : "BAD", pp_ok ? "ok" : "BAD",
              exc_main_ok ? "ok" : "BAD", exc_worker_ok ? "ok" : "BAD",

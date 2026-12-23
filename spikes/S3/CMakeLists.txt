@@ -6,8 +6,13 @@
 #
 #   cmake -S spikes/S3 -B build/s3-guest -G Ninja \
 #     -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
-#     -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-21 \
+#     -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-23 \
 #     -DANDROID_STL=c++_static
+#
+# android-23 is the first bionic with __cxa_thread_atexit_impl, the function
+# thread_local destructors use at thread exit (the host provides it). At
+# android-21 the runtime falls back to process-exit registration, which cannot
+# pass a per-thread destructor test.
 #   cmake --build build/s3-guest
 #
 # c++_static mirrors libroblox.so: S4 found no libc++_shared.so among its
