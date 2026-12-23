@@ -1,87 +1,115 @@
 # HANDOFF
 
 ## Stage
-Phase 2: Bionic compatibility shim expansion | status: **VERIFIED / COMPLETE**
-Batches 1 (core/libc/libm/pthread/android/media/gles) and 2 (sockets) implemented, host-tested, and console-verified (P1 run 4: 0 strong unresolved symbols remaining).
+Phase 4: fake JavaVM/JNIEnv bring-up | status: **WAITING ON USER** (P4 console run)
 
 ## Summary
-Started Phase 2 by consolidating probe-private shims into `src/shims/` and expanding them against the real 509-name unresolved list from P1 run 1. `tools/gen_abi.py` derives Bionic x86_64 layouts/constants from NDK headers with `static_assert` verification. Batch 1 covered libc/libm/pthread/dl/fortify/time/locale/signal/data plus Android log/property/configuration/assets/looper, media format store, and GLES/EGL stubs. Batch 2 added socket ABI (`sockaddr_in/in6/unix`, socket options, `sendmsg/recvmsg/mmsg`, `accept4`). Host tests verify 505/505 non-weak P1 imports resolve. P1 console run 4 (`docs/logs/P1-run4-20261223.log`) confirmed that all 505 non-weak imports successfully resolve, leaving exactly the four weak `__start/__stop_ls_rbx_dyninit1/4` symbols unresolved (binding to 0).
+Steps 0-4 of the Phase 4 brief are implemented. Step 0: the AVX2 gate's runtime
+half (`src/cpu_features.cpp`, `src/signal_guard.cpp`) reports the real CPU and
+logs a SIGILL with guest library + offset; the gate stays open because dispatch
+is still unproven. Step 1: prior art read at pinned commits and written up in
+`docs/PRIOR-ART.md` (ProsperoBlox / roblox-ps5, both GPL-3.0; FalsoJNI MIT).
+Steps 2-4: `src/android/fake_jni.cpp` populates the whole JNI table, implements
+`RegisterNatives`, and logs every unknown class/method/field with its signature;
+`spikes/P4/spike_p4.cpp` runs constructors -> `JNI_OnLoad` -> settings ->
+`initializeNativeCode` -> lifecycle/surface -> InitParams -> NativeGL boot, with
+a logged step before every call. Host tests pass. The cross-build and the
+console run have not happened yet.
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
-- Latest **code** commit: `e69cf29` (net sockaddr bounds fix); docs/handoff `e33bb07`
-- CI run **51421419708** on `e33bb07` is green (build incl. host shim tests, S1v, S3),
-  https://github.com/1ncb/Axiom/actions/runs/51421419708
-- Toolchain: OpenOrbis SDK v0.5.4; Android NDK r28c for the guest side
+- Latest commits: `9cb2f05` (docs: Phase 4 prior art), `f0bb2aa` (P4 probe),
+  `6b5cd1e` (fake JNI), `5f5681b` (AVX2 guard/CPU audit); handoff commit follows.
+- CI: **pending** for this push (checked after pushing). Previous known green:
+  run `51422463198` on `c4bcb12`.
+- Toolchain: OpenOrbis SDK v0.5.4; Android NDK r28c for guest-side ABI facts.
 
 ## Files created or changed
-- 2026-12-23 - `src/shims/shim.h`, `internal.h` - resolver API and shared helpers.
-- 2026-12-23 - `src/shims/shim_registry.cpp` - symbol tables, lookup, per-symbol
-  x86_64 trap thunks, unresolved bookkeeping, built-in sonames.
-- 2026-12-23 - `src/shims/bionic_abi.h`, `bionic_abi_gen.h` - guest ABI layouts
-  and constants (generated).
-- 2026-12-23 - `src/shims/bionic_abi.cpp` - errno/FILE/stat/dirent/sigaction/
-  statvfs/clock/flag/socket/addrinfo translation.
-- 2026-12-23 - `src/shims/libc_shims.cpp`, `stdio_shims.cpp`,
-  `pthread_shims.cpp`, `dl_shims.cpp`, `math_shims.cpp`, `android_shims.cpp`,
-  `media_shims.cpp`, `gles_shims.cpp`, `linux_shims.cpp`,
-  `runtime_shims.cpp`, `setjmp_x86_64.cpp` - the batch 1 shim modules.
-- 2026-12-23 - `tools/gen_abi.py` - regenerates the ABI header from NDK headers.
-- 2026-12-23 - `tests/shims_host_test.cpp`, `tests/Makefile`,
-  `tests/p1_unresolved.txt` - host test and its P1 symbol input.
-- 2026-12-23 - `Makefile`, `spikes/P1/Makefile` - recursive sources; P1 links the
-  shared shims.
-- 2026-12-23 - `spikes/P1/spike_p1.cpp` - uses `axiom::shim::resolve_symbol`
-  instead of a private shim table.
-- 2026-12-23 - `docs/PHASE2-SHIMS.md` - categorization, ABI analysis, batch plan.
+- 2026-12-23 - `src/cpu_features.{h,cpp}` - real CPUID/OSXSAVE/kernel-view audit;
+  no CPU feature is ever spoofed.
+- 2026-12-23 - `src/signal_guard.{h,cpp}` - SIGILL/SIGSEGV/SIGBUS/SIGFPE/SIGABRT
+  handler on an alternate stack; async-signal-safe module+offset logging.
+- 2026-12-23 - `src/android/jni.h` - AOSP JNI header (Apache-2.0, notice kept).
+- 2026-12-23 - `src/android/fake_jni.{h,cpp}` - full fake `JavaVM`/`JNIEnv`,
+  object model, RegisterNatives, assets/strings/arrays/buffers, logging defaults.
+- 2026-12-23 - `tests/fake_jni_host_test.cpp`, `tests/Makefile` - host test for
+  table completeness, strings, methods, RegisterNatives, arrays, fields, exceptions.
+- 2026-12-23 - `spikes/P4/{spike_p4.cpp,Makefile}` - TITLE_ID `AXIS00005`,
+  content id `IV0000-AXIS00005_00-JNIBRINGUP00000`; `Makefile` builds P4.
+- 2026-12-23 - `docs/PRIOR-ART.md` - pins, licenses, reusable files, startup order,
+  PS5 assumptions not to carry, version comparison.
+- 2026-12-23 - `docs/PHASE4-JNI.md` - AVX2 gate, fake JNI policy, startup order,
+  dyninit note, console file layout.
+- 2026-12-23 - `docs/SPIKES.md` - S4 AVX2 runtime follow-up; S5 note.
+- 2026-12-23 - `THIRD_PARTY.md` - ProsperoBlox, roblox-ps5, FalsoJNI, AOSP jni.h.
 - 2026-12-23 - `HANDOFF.md` (this rewrite; previous archived as
-  `docs/handoff/14-phase1-p1-run1-result.md`).
+  `docs/handoff/15-phase2-complete.md`).
 
 ## Verified vs unverified
 | Item | Status | Evidence or how to verify |
 | --- | --- | --- |
-| 505/505 non-weak P1 imports resolve through the shared shim registry | **VERIFIED (host)** | `make -C tests run`: registry 617 symbols, coverage 505/505, 24/24 previously-resolved still provided, RESULT PASS |
-| P1 run 2 (console): 51 unresolved, all explained | **VERIFIED (console)** | `docs/logs/P1-run2-20261223.log`: 27 expected + 24 core imports since restored |
-| P1 run 3 (console): 27 unresolved as predicted | **VERIFIED (console)** | `docs/logs/P1-run3-20261223.log`: 23 sockets + 4 weak dyninit |
-| Guest struct layouts match Bionic x86_64 | **VERIFIED (dev-host headers)** | `static_assert`s in `bionic_abi.h` against `tools/gen_abi.py` output |
-| ABI header matches NDK r28c exactly | **UNVERIFIED** | regenerate with `--ndk` in CI; values came from API 33 Bionic headers on the dev host |
-| PS4 build of the shim layer | **VERIFIED** | compiled for x86_64-pc-freebsd12-elf against the OpenOrbis v0.5.4 SDK locally, linked app + P1 ELFs with ld.lld; CI 51385276546 green |
-| P1 run 4 after batch 2 | **VERIFIED (console)** | `docs/logs/P1-run4-20261223.log`: `unresolved_names=4`, only the weak dyninit symbols |
-| Weak dyninit symbols bind to 0 | **VERIFIED (console)** | P1 run 4: 4 weak dyninit symbols remain unresolved as expected, binding to 0 |
-| Roblox `ls_rbx_dyninit*` reached | **NOT REACHED** | needs fake JavaVM/JNIEnv bring-up (Phase 4) |
-| Socket address translation & entry points | **VERIFIED (console)** | P1 run 4: all 23 socket entry points resolved successfully |
+| JNI table fully populated (every entry non-null) | **VERIFIED (host)** | `tests/fake_jni_host_test.cpp` checks `table_complete()`; PASS |
+| Fake JNI basics (strings, methods, RegisterNatives, arrays, fields, exceptions) | **VERIFIED (host)** | `make -C tests run`: `fake_jni_host_test: PASS (unimplemented=0)` |
+| Existing shim/loader host tests still pass | **VERIFIED (host)** | `make -C tests run`: `RESULT: PASS`, 505/505 P1 imports |
+| CPU audit reports the real CPU, never a spoof | **VERIFIED (code)** / console UNVERIFIED | CPUID + `/proc/cpuinfo`; shims only spoof Android build properties |
+| AVX2 is behind CPUID dispatch | **UNVERIFIED - gate open** | `docs/S4-avx2-dispatch-20261223.md`: 0 guarded AVX2 functions; runtime guard will name any SIGILL |
+| P4 cross-builds with OpenOrbis v0.5.4 | **UNVERIFIED** | CI `make` (build job); host syntax check passed locally |
+| P4 runs and reaches `initializeNativeCode` on console | **UNVERIFIED** | Needs the user's P4 run |
+| Startup call order is correct for 2.750.2046 | **ASSUMED (prior art)** | Derived from ProsperoBlox `gameactivity_host.c`; the P4 log decides |
+| `ls_rbx_dyninit*` reached | **NOT REACHED** | Weak symbols bind to 0 (P1 run 4); P4 logs what actually runs |
 
 ## What the user must do next
-P1 run 4 has successfully verified all non-weak imports (including sockets). No further P1 runs are needed for symbol resolution. The next stage is starting Phase 4 (fake JavaVM/JNIEnv bring-up).
+1. Wait for CI, then download the `Axiom` artifact from this push's run.
+2. Extract `IV0000-AXIS00005_00-JNIBRINGUP00000.pkg`, FTP it to `/data/pkg`
+   on the console, and install it from GoldHEN's menu (S0 route).
+3. Make sure `/data/axiom/lib/` holds the APK's x86_64 libraries (including
+   `libroblox.so`) and `/data/axiom/assets/` holds the extracted assets.
+4. Optional: put the PC's IP in `/data/axiom/log_target.txt` (`a.b.c.d` or
+   `a.b.c.d:9023`) to receive the log over UDP.
+5. Run P4 **without** `/data/axiom/jni_strict` first (strict traps on the first
+   unknown answer, which is useful only on a second run).
+6. Send back `/data/axiom/logs/P4.log` and `/data/axiom/logs/last_step.txt`.
+   If it crashes, P4.log already contains `SIGNAL:` lines with the library and
+   offset plus the last steps - send the whole file.
+
+Expected: a P4.log with `CPU:` lines, `JNI: REGISTER NATIVE ...` lines, a
+`STEP:` line before every call, and one `=== AXIOM RESULT: P4 ===` block.
+No cookies or tokens are involved in this probe.
 
 ## Results received so far
-- 2026-12-23 - P1 run 1 (console): INCONCLUSIVE - libroblox loaded and relocated; 509 unresolved imports; 2,378 NULL init entries; clean exit.
-- 2026-12-23 - P1 run 2 (console): libroblox still loads/relocates; 51 unresolved names. Log `docs/logs/P1-run2-20261223.log`.
-- 2026-12-23 - P1 run 3 (console): 27 unresolved (23 sockets + 4 weak dyninit). Log `docs/logs/P1-run3-20261223.log`.
-- 2026-12-23 - P1 run 4 (console): **PASS (0 strong unresolved symbols)** — all 505 non-weak imports (including sockets) resolved successfully, leaving only the 4 weak dyninit symbols (`__start/__stop_ls_rbx_dyninit1/4`). Log `docs/logs/P1-run4-20261223.log`.
-- 2026-12-23 - host shim test: PASS - 617 shim symbols, 505/505 non-weak P1 coverage.
-- 2026-12-23 - Orbis cross-build check: every shim, the loader and P1 compile with SDK headers and link against libc.
+- 2026-12-23 - P1 run 4 (console): PASS, 0 strong unresolved symbols (previous
+  stage; `docs/logs/P1-run4-20261223.log`).
+- 2026-12-23 - host tests: shim registry PASS; fake JNI PASS.
+- P4 console run: none yet.
 
 ## Decisions made
-- The shim registry is the single source for the app and every probe; the P1
-  private table is gone.
-- Guest ABI facts are generated from NDK headers, never hand-written without
-  a static assert.
-- pthread/mutex/cond/rwlock/sem objects store a slot pointer in the guest's
-  opaque Bionic struct (CAS on first use), so zero/static initializers work.
-- `setjmp/longjmp` use Axiom's own x86_64 save area inside the guest's 88-byte
-  buffer; a wrapper around the host setjmp would save the wrong frame.
-- Unresolved strong imports bind to a per-symbol trap thunk (logs the exact
-  name); unresolved weak imports bind to 0.
+- Axiom writes its own fake JNI for now (host-tested) instead of porting
+  FalsoJNI. FalsoJNI (MIT) stays the fallback; S5 remains open.
+- The startup order is taken from ProsperoBlox only as a logged hypothesis,
+  never presented as verified for 2.750.2046.
+- Unknown JNI answers log and return a default; `/data/axiom/jni_strict` makes
+  the first one trap. Nothing is silently ignored.
+- The signal guard is our own Orbis implementation; no PS5 system code.
+- DeviceParams defaults are PS4-honest (8 GiB total, API level "33"), not
+  PS5's 16 GiB settings. `osVersion` is the API level string, per prior art.
 
 ## Open questions and blockers
-- How does Roblox drive `ls_rbx_dyninit1..6`? Needs the runtime/JNI bring-up (Phase 4).
-- AVX2 dispatch still unproven.
+- AVX2 dispatch still unproven; the runtime guard now gives evidence on console.
+- S5 port-vs-rewrite still open (own JNI now, FalsoJNI fallback).
 - Exact GoldHEN version string (user item).
+- Which natives the engine actually registers, and whether
+  `initializeNativeCode` returns a non-zero handle.
+- How `ls_rbx_dyninit*` is meant to run (sections absent in this build).
 
 ## Next stage plan
-1. Begin Phase 4: fake JavaVM/JNIEnv bring-up so the engine can reach `ls_rbx_dyninit*` and execute imported code.
-2. Order remaining platform batches (window/GL, media) based on execution feedback.
+1. CI: fix any cross-build error, confirm green.
+2. User runs P4; read P4.log.
+3. Implement the first missing JNI class/method the log names, then re-run.
 
 ## Console profile
-Firmware: 13.52 (PS4 Slim, codename Belize) | GoldHEN: "b19" (UNVERIFIED - exact string pending) | Launch method: browser exploit, semi-untethered (re-run after every reboot); homebrew as .pkg installed from /data/pkg via GoldHEN's menu | Graphics: RADV Vulkan 1.3.359 proven on this console (S1v, 2026-12-23) | Roblox APK: **2.750.2046** (x86_64 split; `libroblox.so` sha256 `606787840e852fcaf8d5707cb1c882246d66036a776ed616841c75f75233343d`)
+Firmware: 13.52 (PS4 Slim, codename Belize) | GoldHEN: "b19" (UNVERIFIED - exact
+string pending) | Launch method: browser exploit, semi-untethered (re-run after
+every reboot); homebrew as .pkg installed from /data/pkg via GoldHEN's menu |
+Graphics: RADV Vulkan 1.3.359 proven on this console (S1v, 2026-12-23) | Roblox
+APK: **2.750.2046** (x86_64 split; `libroblox.so` sha256
+`606787840e852fcaf8d5707cb1c882246d66036a776ed616841c75f75233343d`)
