@@ -206,13 +206,14 @@ From the pivot brief — each with a status and how it gets resolved:
   2. *CPU:* the spec's assumption that Jaguar runs the binary without instruction emulation is **not supported** by this build: BMI2/FMA3 are absent but ~20k AVX2 occurrences are present. Next step is to establish whether they are behind runtime CPU dispatch (analyse the AVX2 call-site clusters) before any emulation plan; Cordial's `libbadcpu` (scalar POPCNT/MOVBE/LZCNT/TZCNT/ANDN/BLS*) would not cover AVX2.
   S4 does not lift S3's gate.
 - Follow-up (2026-12-23, host-side, no console): the AVX2 clusters were checked for `cpuid` dispatch - full report `docs/S4-avx2-dispatch-20261223.md`. Result: **not proven**. The exact matcher gives **22,529** AVX2 instructions in `libroblox.so` (not 15,453: S4's matcher drops half the mnemonics in its extraction regex - a tool bug to fix before quoting the count again), in **187 functions / 37** 64 KiB regions. `cpuid` occurs 121 times (41 functions) and `xgetbv` 17 times, but **0** AVX2 functions have `cpuid` in themselves, a direct caller or a 2-hop caller, and **0** references to the AVX2 feature-flag globals appear inside any AVX2 cluster. A CPU-feature detection routine exists (it sets an AVX2 bit at global `0x7503274`) and WebRTC has an AVX2 kill switch, and 47/187 AVX2 functions are address-taken - so runtime dispatch is plausible for parts of the code, but it is not demonstrated for the clusters. Jaguar safety stays unproven; do not claim it.
+- Follow-up (2026-12-23, Phase 4 Step 0, code only, no console): the runtime half is now in the tree. `src/cpu_features.cpp` logs the real CPUID feature set (and `/proc/cpuinfo`), never a spoofed one; `src/signal_guard.cpp` installs SIGILL/SIGSEGV/SIGBUS/SIGFPE/SIGABRT handlers on an alternate stack that write the fault address, guest module + offset and register state with async-signal-safe `write(2)`, then re-raise. P4 keeps it installed for the whole engine run. The gate stays **open**: only a console SIGILL (or working emulation) can prove which AVX2 path runs.
 
 ## S5 — Port feasibility (not run)
 
 - Question: Do `mcpelauncher-linker`, `libjnivm` and `fake-jni` compile under OpenOrbis (musl, libc++, exceptions, RTTI), and is porting them better than rewriting?
 - Method: Attempt minimal builds against the toolchain; record failures.
-- Result: pending
-- Decision: pending — port vs rewrite for Phase 1/4.
+- Result: pending. Phase 4 bring-up (2026-12-23) wrote Axiom's own fake JNI (`src/android/fake_jni.cpp`, host-tested) instead of porting FalsoJNI; FalsoJNI (MIT, ProsperoBlox `third_party/FalsoJNI`) remains the fallback if the own layer proves too small. See `docs/PRIOR-ART.md`.
+- Decision: pending — port vs rewrite for Phase 1/4 (the loader already chose its own implementation; the JNI layer is still being evaluated against FalsoJNI).
 
 ## S6 — Toolchain Linux pkg step — partially answered 2026-12-21
 

@@ -12,6 +12,10 @@ provided each borrow is recorded here with its origin.
 | musl fork (bundled in toolchain) | MIT | The libc the ELF links against (`-lc`). | Per toolchain docs. |
 | libc++ fork (bundled in toolchain) | LLVM license (Apache-2.0 w/ LLVM exceptions) | C++ standard library (`-lc++`). | License text shipped in the toolchain archive (`LICENSE`); exact terms to re-read when THIRD_PARTY review happens. |
 | Cordial | GPL-3.0 | Design reference only (its `docs/` findings). **No code copied.** | Per PROJECT_SPEC.md. |
+| ProsperoBlox (donoigabriel6-a11y) | GPL-3.0 | Prior-art design reference for Phase 4 (Roblox/GameActivity startup order, Java model fields). Pinned `e2df17555ce996f042933b2fffb4609471349662`. **No code copied**; see `docs/PRIOR-ART.md`. | LICENSE + source files read at the pin (2026-12-23). |
+| roblox-ps5 (OdobGames) | GPL-3.0 | ProsperoBlox's upstream; prior-art reference for the same startup family and per-thread signal stacks. Pinned `6364e8017d1b86c5d891a941d928cdf398c22dca`. **No code copied.** | Repository metadata + commits read (2026-12-23). |
+| FalsoJNI (bundled in ProsperoBlox `third_party/FalsoJNI`) | MIT ("Copyright 2022 Volodymyr Atamanenko") | Evaluated as a fake-JNI fallback. **Not copied**: Axiom's `src/android/fake_jni.cpp` is its own implementation. Keep this notice if any FalsoJNI file is ever taken. | LICENSE read at the pin (2026-12-23). |
+| AOSP `jni.h` | Apache-2.0 | Vendored verbatim as `src/android/jni.h` (Copyright (C) 2006 The Android Open Source Project) so the fake `JNIEnv` table has the exact ABI layout the Roblox NDK build expects. The license header is kept in the file. | Copied from the development host's AOSP-derived header; notice preserved. |
 | minecraft-linux (`mcpelauncher-linker`, `libjnivm`) | MIT | Planned ports for the loader (Phase 1) and JNI layers, pending S5. | Per PROJECT_SPEC.md; re-verify in repos before porting. |
 | fake-jni | MIT (per PROJECT_SPEC.md) | Candidate JNI layer, pending S5. | To verify before use. |
 | AOSP bionic | Apache-2.0 | libc behavior and header-layout reference for the generated ABI tables. | Per PROJECT_SPEC.md. |
