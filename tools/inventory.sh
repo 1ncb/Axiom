@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Axiom — spike S4: PC-side inventory of the Roblox Android x86_64 libraries.
 #
 # WHAT THIS IS FOR. You run this on your PC against the libraries YOU extracted
