@@ -4,9 +4,9 @@
 
 The original graphics plan — Sony's Piglet OpenGL ES module — is **dropped**: Roblox's official Android minimum spec is OpenGL ES 3.0 (not GLES2), Piglet is ES 2.0-class and failed at display acquisition on this console (spike S1, `docs/SPIKES.md`), and the client ships a Vulkan renderer. The pivot rationale, candidate evaluation and exact third-party pins: **[docs/GRAPHICS.md](docs/GRAPHICS.md)**.
 
-## Status: Phase S (feasibility spikes) — S1v Vulkan probe built, first console run pending
+## Status: Phase S (feasibility spikes) — **S1v Vulkan probe PASSED on console (2026-12-23): RADV proven on FW 13.52**; remaining gates: S3 (loader) + S4 (APK inventory)
 
-Nothing renders yet. Feasibility on PS4 hardware is unproven and playable performance is not promised; the first realistic milestone is the Roblox app shell rendering on screen. **Nothing here is claimed to work on FW 13.52 until the user has run it** — S1v is exactly that test. Current state: [HANDOFF.md](HANDOFF.md) (always start there in a new session). Open questions and spike results: [docs/SPIKES.md](docs/SPIKES.md). Full plan, phases and working rules: [PROJECT_SPEC.md](PROJECT_SPEC.md).
+A clear-to-readback and a SPIR-V triangle already render through RADV on the target console (spike S1v, 2026-12-23 — the graphics path is proven; nothing else is yet). Playable performance is not promised; the next realistic milestone is the Roblox app shell rendering on screen, which needs the Android loader (Phase 1, gated by spike S3). Current state: [HANDOFF.md](HANDOFF.md) (always start there in a new session). Open questions and spike results: [docs/SPIKES.md](docs/SPIKES.md). Full plan, phases and working rules: [PROJECT_SPEC.md](PROJECT_SPEC.md).
 
 ## What this is / is not
 

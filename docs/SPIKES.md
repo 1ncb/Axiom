@@ -50,19 +50,56 @@ filled in from user-provided console output only — never invented.
 - Revision (2026-12-22, attempt-5 pkg committed same day): two probe defects fixed and step 6 becomes a prerequisite ladder, because attempt 4 proved everything before display acquisition works. Changes: (a) `src/axiom_log.h` gains `axiom_log_soft()` — expected misses (optional paths, absent modules, failed variants) are logged verbatim but excluded from "first error" tracking; (b) the probe captures `eglGetError()` at every EGL call site, so the failure mode is a code, not a phrase; (c) step 6 walks the only header-visible display prerequisites not yet tried, one per `eglGetDisplay` attempt, first success continues into the unchanged sample flow: A baseline (sample flow) → B `sceSysmoduleLoadModuleInternal(PRECOMPILED_SHADERS 0x80000064)` (system route for the shader stack — the manual sprx load is not necessarily the same registration) → C `sceSysmoduleLoadModuleInternal(VIDEO_OUT 0x80000022)` → D load `libSceGLSlimClientVSH.sprx` (present in the sandbox lib dir; the sample never loads it) → E load `libSceGnmDriver.sprx` → F reconfigure without `ORBIS_PGL_FLAGS_USE_FLEXIBLE_MEMORY`. On a total failure the result block now carries the ladder summary and the last `eglGetError` verbatim. Rebuilt locally against the real v0.5.4 archive (clang 19.1.7 / lld 19.1.7): both pkgs build clean, 6,619,136 bytes each.
 - Decision: still pending — go/no-go for the graphics path. S1 remains gating and the attempt-5 ladder pkg decides: if any ladder attempt yields a display, the remaining GL questions complete this spike in the same run; if all six fail, the verbatim `eglGetError` codes plus the ladder results are the decision basis, and per PROJECT_SPEC.md section 9 the failure is presented to the user with options (e.g. abandoning Piglet for a GNM-based path as the official client does — S7 — or further probe variants). S7 changes nothing here: the official client never exercises Piglet, so this probe's console run remains the only source of truth for feasibility.
 
-## S1v — Vulkan probe (gating, replaces S1) — not yet run
+## S1v — Vulkan probe (gating, replaces S1) — **PASSED on console 2026-12-23**
 
 - Question: Does the RADV graphics path work end to end on FW 13.52 — does a Vulkan instance and device come up on this console, does rasterization reach pixels that can be read back, and does a SPIR-V pipeline draw?
 - Method (go rule: ALL five steps pass, else report the exact error and stop — no fallbacks): the smallest possible program that, on FW 13.52: (1) creates a Vulkan instance and device; (2) logs API version, driver, all instance and device extensions, features, limits, presentation formats and memory heaps; (3) clears the screen to four known colors (0x33/0x66/0x99/0xFF gray, ~1.5 s each) and reads the pixels back (offscreen 256x256 image → host-visible buffer, byte-verified ±1 per channel); (4) draws one triangle with a SPIR-V shader (red/green/blue on dark blue, held ~8 s); (5) exits cleanly (return 0 — the console-proven Axiom pattern). On-screen verdict frame: GREEN ≈ PASS, RED ≈ FAIL. Logging via `src/axiom_log.h` exactly as every other probe (`/data/axiom/logs/S1v.log`, UDP via `log_target.txt`, `last_step.txt`, one `=== AXIOM RESULT: S1v ===` block; this probe's cap is 600 lines because the extension/limit dumps are the point).
 - Prepared (2026-12-22, pivot session): probe written at `spikes/S1v/` (`spike_s1v.c` + `tri.vert`/`tri.frag` compiled to embedded SPIR-V by glslangValidator at build time + CMakeLists.txt + README). Built on the pinned orbis-ports stack chosen in `docs/GRAPHICS.md` §2: OpenOrbis SDK v0.5.4 (unchanged from Phase 0) + orbis-compat `6922a7b6f4291a28edd239f1a4db50ed7aa00359` (overlay, built from source) + orbis-porting-kit `213b0c38ff25ea7ca402c8844a6494086d0f1cae` (toolchain file + vkloader + make-pkg.sh) + orbis-mesa bundle release `orbis-mesa-1a59cc147b54` (= mesa-ps4 `1a59cc147b54e3970814b37313e2f27357672e9d`, headers + static RADV archives + manifest). Presentation is `VK_EXT_headless_surface` (the one platform-specific line; presents flip via `wsi_orbis.c` onto `sceVideoOut`). Packaging: TITLE_ID `AXIS00002`, content id `IV0000-AXIS00002_00-VULKANS1V0000000` (`[A-Z]{4}[0-9]{5}` — the CE-32957-6 rule). CI: new `s1v-vulkan` job, artifact `Axiom-S1v`; the Phase 0 `build` job is untouched. The probe source was syntax-checked against the Khronos Vulkan headers with `gcc -fsyntax-only -Wall -Wextra` (clean); a full cross build runs in CI.
-- Result: pending — first console run.
-- Decision: pending — go/no-go for the graphics path on 13.52. Per the go rule: if any step fails, the exact `VkResult`/error text is the decision basis and nothing else may be tried without the user.
+- Result (2026-12-23, first console run): **PASS — all five steps, first try.**
+  Raw log banked at `docs/logs/S1v-run1-20261223.log` (156 lines, `dropped=0`,
+  `file=ok udp=off`). Pkg from CI artifact `Axiom-S1v` (workflow run 32, job
+  `s1v-vulkan` success on the landed-workflow commit 0da7b0b). Installed and
+  launched from `/data/pkg` per the S0 route — the CE-32957-6 TITLE_ID rule
+  held (`AXIS00002`). User report matches the log: four gray flashes, then the
+  triangle, then the green verdict frame; no crash dialog reported (none mentioned — to be confirmed by the user). Verbatim
+  key data:
+  - Loader: `vkEnumerateInstanceVersion` = 1.4.359 (0x00404167); 14 instance
+    extensions incl. `VK_EXT_headless_surface` + `VK_KHR_surface`; layers empty.
+  - Device: 1 physical device — `'PlayStation 4 Liverpool (RADV ORBIS)
+    (RADV LIVERPOOL)'`, apiVersion **1.3.359**, driverVersion **26.2.99**
+    (0x06802063), vendorID 0x1002 (AMD), deviceID 0x9920, type INTEGRATED;
+    197 device extensions (incl. `VK_KHR_swapchain`, `VK_KHR_dynamic_rendering`,
+    `VK_EXT_descriptor_buffer`, the `VK_AMD_*` family); 55 core features dumped.
+  - Memory: heap[0] 661 MiB host, heap[1] **1322 MiB DEVICE_LOCAL**; 7 memory
+    types (host-visible+coherent and DEVICE_LOCAL+HOST_VISIBLE+COHERENT present).
+  - Notable feature bits: `textureCompressionETC2=0`, `textureCompressionASTC_LDR=0`,
+    `textureCompressionBC=1`; sparse binding/residency all 0; `tessellationShader=1`,
+    `shaderFloat64=1`, `shaderInt64=1`.
+  - Queue: 1 family, flags 0xf, 1 queue, tsValidBits 64, present supported.
+  - Swapchain: 4 images, 1920x1080, format 37 (`VK_FORMAT_R8G8B8A8_UNORM`),
+    present modes: FIFO only (vsync).
+  - Step 3 (clears): 4/4 colors byte-exact on the 256x256 offscreen image —
+    `33 33 33 ff`, `66 66 66 ff`, `99 99 99 ff`, `ff ff ff ff`; 0/4 channels
+    out of tolerance.
+  - Step 4 (triangle): pipeline from embedded SPIR-V; 28 command buffers; grays
+    presented 90 frames each; triangle presented 480 frames (~8 s),
+    red/green/blue on dark background.
+  - Step 5 (exit): clean return-0; verdict frame GREEN held ~2 s; result block
+    `PASS`; `lines=156 dropped=0 err=0`.
+  - Observations feeding later phases (not failures): (a) only ~1.3 GiB of VRAM
+    is exposed as DEVICE_LOCAL although the console has 8 GiB — how much more
+    can be mapped is an open question for the loader phases; (b) no ETC2/ASTC
+    hardware decode (BC only — GCN 1.1) while Roblox Android ships ETC2/ASTC
+    textures → Phase 2 needs transcoding or an RGBA fallback; (c) FIFO-only
+    presentation → latency strategy is vsync-bound; (d) the loader reports
+    1.4.359 while the device caps at 1.3.359.
+- Decision: **GO — the Vulkan/RADV graphics path is proven end to end on FW 13.52** (instance → device → clear+readback → SPIR-V triangle → present → clean exit, first try). Piglet stays dropped; no fallback path is warranted by these results. S1v itself gates nothing further; the next gates are S3 (TLS/C++ loader go/no-go) and S4 (APK inventory).
 
 ## Graphics pivot catches (recorded 2026-12-22, status per item)
 
 From the pivot brief — each with a status and how it gets resolved:
 
-1. **RADV on FW 13.52 unproven** — OPEN by design. No candidate documents a firmware version. Resolved only by S1v passing on the user's console.
+1. **RADV on FW 13.52 unproven** — **RESOLVED 2026-12-23**: S1v PASSED on the user's console (all five steps, first try; raw log at `docs/logs/S1v-run1-20261223.log`).
 2. **Toolchain mismatch** — RESOLVED by choice: the orbis-ports stack uses the same OpenOrbis v0.5.4 SDK we already pin (host clang/lld + overlay), not ps4-kit's PacBrew clang 21. Phase 0 build untouched; S1v builds in its own CI job.
 3. **Roblox may not pick Vulkan** — OPEN/UNVERIFIED. Selection logic unknown (reported Android version, GPU/driver, extensions, server flags). `tools/inventory.sh` (S4) greps the user's APK for Vulkan strings/entry-point names as the first evidence. No assumption encoded.
 4. **The libvulkan.so shim is real work** — PARTLY PRE-SOLVED: the kit's vkloader forwards the Vulkan C ABI to RADV's three ICD symbols for a statically linked eboot (S1v uses it verbatim). The Android half (`VK_KHR_android_surface` translation, swapchain behavior for a dlopen'd guest, Bionic-to-native ABI boundary at callbacks) is Phase 3 work.
@@ -70,7 +107,7 @@ From the pivot brief — each with a status and how it gets resolved:
 6. **Jaguar is weak, ~5 GB RAM** — ACKNOWLEDGED. Not promised playable. orbis-ports evidence says RADV's per-frame overhead is small (OpenGothic 45-60 fps 1080p, CPU-bound) but Roblox's workload is unknown; measured when something renders.
 7. **S3 still gating** — UNCHANGED. Working graphics do not show that `libroblox.so` can load. S3 gates Phase 1 regardless of S1v's outcome. (Useful measured fact from the orbis-ports work to respect when we spawn threads: Orbis default thread stack is 64 KiB and RADV pipeline compiles want ~72 KB — compile pipelines on the main thread or raise the stack.)
 8. **Third-party code runs on the user's console** — AUDIT DONE for the chosen stack (docs/GRAPHICS.md §1.1/§1.2/§4): sources read; licenses checked (MIT + one GPL-3.0-only linker script, BSD-3-Clause header); NO kernel patching or payloads found anywhere; console-side network code exists only as opt-in components we do not link; the one prebuilt artifact (the Mesa bundle) is rebuildable from source and ships a manifest naming its parents. ps4-kit's DNS/SMB/NFS runtime code flagged and avoided.
-9. **Foreign plugin + payload sender** — STILL THE USER'S ITEM: `/data/OrbisNet/OrbisNet.sprx` was still installed and still connecting out in the attempt-3/4 sessions, and whatever sent payloads from 192.168.43.1 was never identified. Both must be confirmed dealt with before the next console test and before any session cookie goes on the console.
+9. **Foreign plugin + payload sender** — **RESOLVED 2026-12-23 (user report)**: the user confirms "orbisnet is disabled" (`/data/OrbisNet/OrbisNet.sprx` — reported disabled; we did not independently observe the file state), and the 192.168.43.1 payload sender is identified: "the payload is just how i install apps" — it is the user's own app-installation tooling, not a third party. The security gate (no session cookie before this is dealt with) is lifted. Operational caution stays: those payloads are what SIGILL-crashed GoldHENLoader threads twice (SPIKES S1, attempt 2) and can contaminate kernel-log evidence — don't run the sender during Axiom test sessions.
 10. **Unofficial client / ToS** — ACKNOWLEDGED in README. Old APKs likely refused by servers eventually; expect to track updates.
 
 ## S2 — RWX (not run)
