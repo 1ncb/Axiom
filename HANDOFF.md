@@ -1,66 +1,65 @@
 # HANDOFF
 
 ## Stage
-Phase 4: fake JavaVM/JNIEnv bring-up | status: **WAITING ON USER** (P4 run 3)
+Phase 4: fake JavaVM/JNIEnv bring-up | status: **WAITING ON USER** (P4 run 4)
 
 ## Summary
-P4 run 2 is classified as far as its two files allow: the signal guard was
-installed for all five signals (alternate stack FAILED), 2378 constructors were
-skipped, then `JNI_OnLoad` was entered at `libroblox.so+0x204e853`. There is no
-`SIGNAL:` block, no `exit`/`abort` shim line, no guest `sigaction` line and no
-`JNI:` line, and the heartbeat file is 0 bytes - so the files do not say whether
-the process exited, was killed or hung, or where.
+Run 3 is classified: it is a **hang** inside constructor 2,
+`libroblox.so+0x1b97b40`, not a crash and not an exit. The APS2 relocation fix
+worked (593998 decoded = header count, no MISMATCH, 2378/2378 constructor slots
+non-null, real `fn=` addresses), and constructor 1 completed. Constructor 2 is a
+guard-protected static initializer that registers a destructor in libc++'s exit
+registry and walks the `pb_defaults` chain; the chain terminates, so the hang is
+in the registry/allocator/mutex path, not in the chain walk. No signal, no exit
+line, heartbeat alive for 133 s.
 
-Reading the user's own `libroblox.so` explained the zero constructors: its
-`.init_array` is zero in the file but is filled by 2378 `R_X86_64_RELATIVE`
-packed relocations at load time. The loader's APS2 decoder applied a group's
-offset/addend deltas once per group instead of once per relocation, so nearly
-all of them were mis-applied. That is fixed, with a host regression test. A
-console run is needed to see whether constructors now run and `JNI_OnLoad`
-returns.
+Run 4 adds a watchdog sampler: every 5 s it sends `SIGUSR1` to the main thread
+and the handler logs RIP/RSP/RBP + module offset, so the next run names the
+exact instruction instead of guessing. `sigaltstack`'s errno is now logged, the
+alternate stack is 16 KiB aligned, and `SA_ONSTACK` is only requested when it was
+installed. The heartbeat also records how long the current step has been stuck.
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
-- Commits: `d45b686` (loader APS2 fix + host test), `8d1ecbc` (docs
-  correction), `f74c766` (test tags for old glibc), and this handoff commit.
-- CI: **GREEN** - run `51440652069` on `f74c766`; jobs `build` (includes the
-  OpenOrbis v0.5.4 P4 cross-build), `s1v-vulkan` and `s3-tls` all success.
-  The first run of the fix, `51440330598` on `8d1ecbc`, failed in `build`
-  because Ubuntu's `<elf.h>` does not define `DT_ANDROID_RELA`; `f74c766` adds
-  the fallback defines to the host test.
+- Commits: `d45b686` (loader APS2 fix + host test), `f74c766` (test tags for old
+  glibc), `41aafc6` (run-2 handoff), `6331c90` (README), and this run-3 commit.
+- CI: was **GREEN** on `f74c766` (run `51440652069`, jobs `build` incl. the
+  OpenOrbis v0.5.4 P4 cross-build, `s1v-vulkan`, `s3-tls`). This push's run is
+  checked after pushing.
 - Toolchain: OpenOrbis SDK v0.5.4 (P4 cross-builds); Android NDK r28c for
   guest-side ABI facts.
 
 ## Files created or changed
-- 2026-12-23 - `src/loader.cpp` - `apply_android_rela`: grouped offset and
-  addend deltas are now added per relocation (bionic semantics), not once per
-  group; logs a MISMATCH if the applied count differs from the header count.
-- 2026-12-23 - `tests/loader_host_test.cpp` - test C encodes an APS2 group of
-  five `GLOB_DAT` relocations and requires every `.init_array` slot to be
-  filled and run once. It FAILs on the old decoder and PASSes on the fixed one.
-- 2026-12-23 - `docs/PHASE4-JNI.md` - corrected the `.init_array` section,
-  added the run-2 classification and the JavaVM table replacement.
-- 2026-12-23 - `docs/handoff/17-phase4-run2-packed-relocations.md` - the
-  previous handoff, archived.
+- 2026-12-23 - `src/signal_guard.{h,cpp}` - added the SIGUSR1 watchdog sampler
+  (logs RIP/RSP/RBP + module offset and the breadcrumb ring); `GuardStatus` now
+  carries the `sigaltstack` errno; the alternate stack is 16 KiB aligned and
+  `SA_ONSTACK` is only set when it was installed.
+- 2026-12-23 - `spikes/P4/spike_p4.cpp` - starts the watchdog thread, logs the
+  main thread's `RLIMIT_STACK` and the shim's thread-stack default, reports the
+  `sigaltstack` errno, and the heartbeat now includes `stuck=<s>` and
+  `samples=<n>`.
+- 2026-12-23 - `docs/PHASE4-JNI.md` - run-3 classification and the static look
+  at constructor 2.
+- 2026-12-23 - `docs/handoff/18-phase4-run3-ctor-hang.md` - the previous handoff,
+  archived.
 - 2026-12-23 - `HANDOFF.md` - this rewrite.
 
 ## Verified vs unverified
 | Item | Status | Evidence or how to verify |
 | --- | --- | --- |
-| The supplied files are from run 2 | **VERIFIED** | `P4.log` has per-signal guard lines and `entries=2378 called=0 skipped=2378`; the old build logged 2378 `fn=0` lines instead |
-| Guard installed for all 5 signals | **VERIFIED (console log)** | `P4 signal guard SIGILL/SIGSEGV/SIGBUS/SIGFPE/SIGABRT: sigaction rc=0 handler_ours=yes` |
-| Alternate signal stack installed | **NO (console log)** | `P4 signal guard: alternate stack=FAILED` |
-| Stop happened right after entering JNI_OnLoad | **VERIFIED (console log)** | last line `STEP: entering JNI_OnLoad fn=0x2097fa853 libroblox.so+0x204e853`; no later line, no result block |
-| No caught signal, no shim-logged exit/abort | **VERIFIED (console log)** | no `SIGNAL:`, no `exit(...)`, `_exit`, `abort()`, `pthread_exit` line |
-| Whether it hung, exited or was killed | **UNKNOWN** | heartbeat file is 0 bytes, so it did not distinguish them |
-| Why the heartbeat is empty | **UNKNOWN** | the thread started (log line 2); the file exists but has no line. Possible: process lifetime under 1 s after start, the thread never ran, or the file was truncated after the fact. Not proven |
-| `.init_array` is filled by packed relocations | **VERIFIED (PC, real library)** | sha256 `6067...343d`; `readelf -r` shows 2378 `R_X86_64_RELATIVE` at `[0x7367940,0x736c390)`, 3 at `.fini_array`, 869 in the dyninit sections; an independent decoder matches readelf on all 593998 relocations (offset and addend) |
-| `DT_INIT` / `DT_PREINIT_ARRAY` present | **NO (PC)** | `readelf -d` lists neither; the 5-byte `.init` is never invoked |
-| No engine code reads those ranges | **VERIFIED (PC)** | full `objdump -d` scan: no RIP-relative operand targets them |
-| APS2 decoder was wrong | **VERIFIED (host test)** | test C fails on `HEAD~2` loader, passes on the fixed one |
-| JNI_OnLoad replaces `vm->functions` | **VERIFIED (static, PC)** | at `0x204f285` it writes Roblox's own table (`0x7ac1590`) into the JavaVM, so the run-2 GetEnv/Attach logging cannot fire afterwards |
-| First possible logged JNI action is `FindClass(.../LoggingProtocol)` | **VERIFIED (static)** | call at `0x204e8a8`; no `JNI:` line in the run-2 log |
-| The relocation fix makes JNI_OnLoad return | **UNVERIFIED** | needs P4 run 3 |
+| The supplied files are from run 3 | **VERIFIED** | real `fn=` constructor addresses (not `fn=0`); heartbeat's last step names the same constructor as the last log line |
+| Relocations applied without MISMATCH | **VERIFIED (console log)** | `DT_ANDROID_RELA: 593998 relocations decoded (header count 593998)`; no `MISMATCH` line; type counts sum consistently |
+| All 2378 `.init_array` slots are non-null | **VERIFIED (console log)** | `DT_INIT_ARRAY ... entries=2378 non-null=2378` |
+| Constructors started running | **VERIFIED (console log)** | `ctor libroblox.so 1/2378` completed, `ctor libroblox.so 2/2378` logged |
+| Stop is a hang in constructor 2 | **VERIFIED (console log)** | `HB 133 s alive step=ctor libroblox.so 2/2378 ... guard=5/5`; no `SIGNAL:` block, no exit/abort line |
+| Constructor 2 never returned | **VERIFIED (console log)** | no later ctor line, no result block, heartbeat repeats ctor 2 |
+| Constructor 2 is a guard-protected static init | **VERIFIED (static, PC)** | `0x1b97b40` = `jmp 0x1b97d20`; `0x1b97d20` = guard `0x74ab378` acquire / body `0x300db73` / release |
+| `pb_defaults` chain walk terminates | **VERIFIED (PC, real library)** | simulated the loop on the file data: 1 iteration |
+| The hang is in the registry/allocator/mutex path | **INFERENCE** | the guard body's only work is `0x1b97d75` (registry lock/push/unlock) plus the terminating chain walk; not pinned to an instruction |
+| Whether the futex wait path was reached | **UNKNOWN** | no `syscall(...) -> ENOSYS` line; it needs contention or guard re-entry, neither proven |
+| Alternate signal stack installed | **NO (console log)** | still `alternate stack=FAILED`; run 4 reports the errno |
+| Exact hung RIP | **UNKNOWN** | run 4's watchdog sampler answers it |
+| Whether the JNI bring-up works | **UNVERIFIED** | JNI_OnLoad is not reached until the constructors finish |
 | AVX2 is behind CPUID dispatch | **UNVERIFIED - gate open** | `docs/S4-avx2-dispatch-20261223.md` |
 | JNI table fully populated | **VERIFIED (host)** | `tests/fake_jni_host_test.cpp`: PASS |
 
@@ -68,49 +67,53 @@ returns.
 1. Download the `Axiom` artifact from the CI run of this push and install
    `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` from `/data/pkg` as before.
 2. Keep `/data/axiom/lib/` and `/data/axiom/assets/` unchanged.
-3. Run P4, then send back **both** `/data/axiom/logs/P4.log` and
-   `/data/axiom/logs/P4.heartbeat`, plus `/data/axiom/logs/last_step.txt`.
+3. Run P4, let it sit at least ~30 s if it looks stuck, then send back
+   `/data/axiom/logs/P4.log`, `/data/axiom/logs/P4.heartbeat` and
+   `/data/axiom/logs/last_step.txt`.
 4. Tell me whether the console closed normally, froze, or showed a CE error.
 
-Expected now: `P4 initializers libroblox.so: entries=2378 called=2378
-skipped=0` with `ctor libroblox.so N/2378 fn=...` lines, then the JNI lines and
-either `returned from JNI_OnLoad`, an `exit`/`abort` line, a `SIGNAL:` block, or
-only heartbeat lines (hang).
+Expected now: ctor lines, then `SAMPLE:` lines every 5 s while stuck, with
+`SAMPLE: module=libroblox.so offset=0x...` and `SAMPLE: rip=0x...`. That names
+the exact instruction. If `samples=` in the heartbeat stays 0, the main thread
+never took SIGUSR1 and the log will say so.
 
 ## Results received so far
 - 2026-12-23 - P1 run 4 (console): PASS (previous stage).
 - 2026-12-23 - host tests: `make -C tests run` - shims PASS, fake JNI PASS,
-  loader PASS (including the new APS2 test C).
+  loader PASS (including the APS2 test C).
 - 2026-12-23 - P4 run 2 (console): guard all 5 ours, alt stack FAILED;
   constructors 2378/0/2378; entered JNI_OnLoad at `+0x204e853`; no SIGNAL,
-  exit, abort, sigaction or JNI line; heartbeat 0 bytes. Log at
-  `/data/data/com.termux/files/home/P4.log`, not committed.
+  exit, abort, sigaction or JNI line; heartbeat 0 bytes.
+- 2026-12-23 - P4 run 3 (console): guard 5/5, alt stack FAILED; relocations
+  593998 = header, no MISMATCH; 2378/2378 slots; ctor 1 done, ctor 2 entered at
+  `libroblox.so+0x1b97b40` and hung; heartbeat 133 s, no SIGNAL/exit/JNI line.
+  Logs at `/data/data/com.termux/files/home/P4.log` and `P4.heartbeat`, not
+  committed.
 
 ## Decisions made
-- The empty `.init_array` was a loader bug, not a property of the library:
-  fix the decoder, do not special-case the library.
-- Do not claim the JNI_OnLoad stop is solved until run 3 shows it.
-- Do not add AVX2 emulation or lift the AVX2 gate from this run.
-- If run 3 still stops silently, add a watchdog timer that logs RIP/RSP
-  periodically instead of guessing (the heartbeat gave no data).
+- Run 3 is a hang, not a crash: the 133 s heartbeat and the absent SIGNAL block
+  say so; do not call it an exit.
+- Do not guess the hung instruction: sample RIP with a watchdog instead.
+- Do not implement futex merely because it is missing: this run shows no
+  evidence it was reached. It stays an open question.
+- Do not add JNI methods before JNI_OnLoad returns.
+- Do not claim AVX2 dispatch; the gate stays open.
 
 ## Open questions and blockers
-- Why `JNI_OnLoad` never returned: still needs run 3.
-- Why the heartbeat file is empty - not explained by the code as written.
-- Alternate signal stack fails on Orbis, so a stack-overflow fault cannot be
-  logged reliably.
-- Whether the dyninit sections are used by the engine at runtime (they are
-  filled by 869 relocations, but no code reads them directly).
+- Where exactly constructor 2 hangs (run 4's `SAMPLE:` lines answer it).
+- Why `sigaltstack` fails on Orbis (run 4 logs the errno).
+- Whether the futex path is needed for the libc++ guard/mutex.
+- Whether the dyninit sections are used by the engine at runtime.
 - AVX2 dispatch still unproven (gate open).
 - S5 port-vs-rewrite still open (own JNI now, FalsoJNI fallback).
 - Exact GoldHEN version string (user item).
 
 ## Next stage plan
-1. Read run 3's `P4.log` + `P4.heartbeat`; check `called=2378`.
-2. If `JNI_OnLoad` returns, continue with the `NativeSettingsInterface`
-   setters in the logged order.
-3. If it still stops silently, add the periodic watchdog (SIGALRM, RIP/RSP +
-   module offset) and re-run.
+1. Read run 4's `SAMPLE:` block and map the RIP to the exact instruction.
+2. If it is a guard/mutex futex wait, implement the futex shim (hashed wait
+   queues over Orbis mutex/condvar) and re-run.
+3. If it is the allocator, instrument the allocation path instead.
+4. Only after the constructors finish, continue with JNI_OnLoad.
 
 ## Console profile
 Firmware: 13.52 (PS4 Slim, codename Belize) | GoldHEN: "b19" (UNVERIFIED - exact

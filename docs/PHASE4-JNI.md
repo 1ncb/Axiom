@@ -172,3 +172,63 @@ Run 2 adds, so the stop can be classified:
   `FindClass(com/roblox/universalapp/logging/LoggingProtocol)` at
   `0x204e8a8`; no such line exists, so the stop is before it.
 
+### Run 3 (console, 2026-12-23) - classification: HANG in constructor 2
+
+Files: `P4.log` (53 lines) and `P4.heartbeat` (133 lines). `last_step.txt` was
+not supplied. The heartbeat's last line names the same constructor as the last
+log line, so both files belong to this run.
+
+Not an old build: the constructor lines carry real addresses
+(`ctor libroblox.so 1/2378 fn=0x20a4569d0 libroblox.so+0x2caa9d0`,
+`ctor libroblox.so 2/2378 fn=0x209343b40 libroblox.so+0x1b97b40`), not the
+run-1/run-2 `fn=0` form.
+
+Relocations: `DT_ANDROID_RELA: 593998 relocations decoded (header count
+593998)` - no `MISMATCH` line - and the by-type counts sum consistently
+(593911 RELATIVE + 65 GLOB_DAT + 22 type 64 = 593998, plus 560 JUMP_SLOT).
+`DT_INIT_ARRAY ... entries=2378 non-null=2378`.
+
+Evidence:
+- Constructor 1 completed (constructor 2 was logged after it) and constructor
+  2 was entered.
+- `HB 133 s alive step=ctor libroblox.so 2/2378 fn=0x209343b40
+  libroblox.so+0x1b97b40 guard=5/5` - the heartbeat kept writing for 133 s,
+  the signal guard still owned all five handlers, and there is no `SIGNAL:`
+  block and no `exit`/`abort`/`pthread_exit` shim line.
+- No `=== AXIOM RESULT` block and no `HB stopped` line.
+
+Inference (not evidence): the process was closed or killed at ~133 s while
+constructor 2 was still running. This is a hang, not a crash and not an exit.
+
+Static look at constructor 2 (`libroblox.so+0x1b97b40`, from the user's own
+library, sha256 `6067...343d`):
+- `0x1b97b40` is a 5-byte thunk: `jmp 0x1b97d20`.
+- `0x1b97d20` is a C++ guard-protected one-time init on guard byte
+  `0x74ab378` (`.bss`, initially zero): `__cxa_guard_acquire`, then body
+  `0x300db73`, then `__cxa_guard_release`.
+- The body registers a destructor (`0x300db57`, object `0x74ab358`) in
+  libc++'s exit registry (`0x1b97d75`, which locks a futex-based internal mutex
+  at `0x1b9c93c` / unlocks at `0x1b9d0aa`), then walks the `pb_defaults`
+  pointer chain `[__start_pb_defaults 0x74473d8, __start_ls_rbx_fstates
+  0x74473f0)`. Simulating that loop on the real file data terminates after
+  1 iteration, so the chain itself is not the loop.
+- The guard/mutex wait path is futex-based. Axiom's `syscall` shim implements
+  only gettid/getpid/getppid/getuid/geteuid and returns `ENOSYS` for anything
+  else (futex = 202). The log contains **no** `syscall(...) -> ENOSYS` line, so
+  this run gives no evidence that the futex path was reached; it requires lock
+  contention or guard re-entry, neither of which is proven.
+
+So the hang is somewhere in the registry/allocator/mutex path of that static
+initializer. It is not attributed to a specific instruction yet.
+
+Instrumentation added for the next run:
+- A watchdog thread sends `SIGUSR1` to the main thread every 5 s; the new
+  sampler handler in `src/signal_guard.cpp` logs RIP/RSP/RBP, the module +
+  offset and the breadcrumb ring with `write(2)`. The heartbeat now also shows
+  `stuck=<seconds>` and `samples=<n>` so a target thread that never takes the
+  signal is visible too.
+- `sigaltstack` failure now reports its errno, the alternate stack is 16 KiB
+  aligned (Orbis mapping granularity), and `SA_ONSTACK` is only requested when
+  the alternate stack was actually installed.
+- P4 logs the main thread's `RLIMIT_STACK` and the shim's thread-stack default.
+
