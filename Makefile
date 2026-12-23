@@ -60,7 +60,7 @@ OUTDIR      := build
 # Spike binaries. Each spike has its own Makefile (spikes/S1/Makefile, derived
 # from samples/piglet). make all builds them too so CI ships every probe pkg
 # in the artifact.
-SPIKES      := S1 P1
+SPIKES      := S1 P1 P4
 
 # ---------------------------------------------------------------------------
 # Sources
@@ -115,6 +115,10 @@ spike-P1:
 	$(MAKE) -C spikes/P1
 	cp spikes/P1/build/*.pkg $(OUTDIR)/
 
+spike-P4:
+	$(MAKE) -C spikes/P4
+	cp spikes/P4/build/*.pkg $(OUTDIR)/
+
 $(OUTDIR)/$(CONTENT_ID).pkg: $(CONTENT_ID).pkg
 	mv $< $@
 
@@ -153,5 +157,6 @@ clean:
 	rm -rf sce_sys/icon0.png sce_sys/about sce_module
 	$(MAKE) -C spikes/S1 clean || true
 	$(MAKE) -C spikes/P1 clean || true
+	$(MAKE) -C spikes/P4 clean || true
 
-.PHONY: all clean app spike-S1 spike-P1
+.PHONY: all clean app spike-S1 spike-P1 spike-P4
