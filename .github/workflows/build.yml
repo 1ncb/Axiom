@@ -116,4 +116,88 @@ jobs:
           path: |
             build/*.pkg
             build/eboot.bin
-          if-no-files-found: error 
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # S1v — the Vulkan probe (gating spike after the Piglet pivot, see
+  # docs/GRAPHICS.md). Separate job on purpose: a failure here must never
+  # break the proven Phase 0 artifact above, and vice versa.
+  #
+  # Third-party stack, pinned in docs/GRAPHICS.md section 2:
+  #   - OpenOrbis SDK v0.5.4 (same as the build job)
+  #   - orbis-compat 6922a7b6f4291a28edd239f1a4db50ed7aa00359 (overlay, built
+  #     from source here with its own checks)
+  #   - orbis-porting-kit 213b0c38ff25ea7ca402c8844a6494086d0f1cae (toolchain
+  #     file + vkloader + make-pkg.sh)
+  #   - mesa-ps4 prebuilt bundle release orbis-mesa-1a59cc147b54
+  #     (= commit 1a59cc147b54e3970814b37313e2f27357672e9d, headers +
+  #     archives + manifest in one asset)
+  # The setup-orbis action installs all of it and asserts Mesa's recorded
+  # orbis-compat imports are still defined by the overlay being linked.
+  # ---------------------------------------------------------------------------
+  s1v-vulkan:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm cmake ninja-build glslang-tools python3 curl jq
+
+      - name: Install libssl 1.1 (PkgTool.Core fallback; make-pkg.sh also self-resolves)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/libssl11.deb \
+            "http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb"
+          mkdir -p "$HOME/ssl11"
+          dpkg-deb -x /tmp/libssl11.deb "$HOME/ssl11"
+          test -f "$HOME/ssl11/usr/lib/x86_64-linux-gnu/libssl.so.1.1"
+          echo "LD_LIBRARY_PATH=$HOME/ssl11/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          # PkgTool.Core aborts without ICU otherwise (SPIKES S6).
+          echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
+
+      - name: Install the orbis-ports stack (SDK v0.5.4 + overlay + Mesa bundle)
+        uses: orbis-ports/orbis-porting-kit/.github/actions/setup-orbis@v1.0.0
+        with:
+          orbis-compat-ref: 6922a7b6f4291a28edd239f1a4db50ed7aa00359
+          mesa-release: orbis-mesa-1a59cc147b54
+          sdk-tag: v0.5.4
+
+      - name: Checkout orbis-porting-kit (toolchain file + vkloader + make-pkg.sh)
+        uses: actions/checkout@v4
+        with:
+          repository: orbis-ports/orbis-porting-kit
+          ref: 213b0c38ff25ea7ca402c8844a6494086d0f1cae
+          path: .orbis/porting-kit
+
+      - name: Require HANDOFF.md
+        run: |
+          test -f HANDOFF.md
+          grep -q '^## Stage' HANDOFF.md
+
+      - name: Configure and build S1v
+        run: |
+          set -euo pipefail
+          test -n "$OO_PS4_TOOLCHAIN" -a -n "$ORBIS_COMPAT_DIR" -a -n "$ORBIS_MESA_SRC" -a -n "$ORBIS_MESA_BUILD"
+          echo "OO_PS4_TOOLCHAIN=$OO_PS4_TOOLCHAIN"
+          echo "ORBIS_COMPAT_DIR=$ORBIS_COMPAT_DIR"
+          echo "ORBIS_MESA_SRC=$ORBIS_MESA_SRC"
+          echo "ORBIS_MESA_BUILD=$ORBIS_MESA_BUILD"
+          cmake -S spikes/S1v -B build/s1v -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/.orbis/porting-kit/cmake/ps4-openorbis.cmake" \
+            -DORBIS_KIT_DIR="$PWD/.orbis/porting-kit" \
+            -DORBIS_MESA_SRC="$ORBIS_MESA_SRC" \
+            -DORBIS_MESA_BUILD="$ORBIS_MESA_BUILD"
+          cmake --build build/s1v
+          test -f build/s1v/eboot.bin
+          ls -la build/s1v/*.pkg
+
+      - name: Upload S1v artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Axiom-S1v
+          path: |
+            build/s1v/*.pkg
+            build/s1v/eboot.bin
+          if-no-files-found: error
