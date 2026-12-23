@@ -491,6 +491,26 @@ static void s3_stack_chk_fail(void)
     abort();
 }
 
+// bionic's pthread_atfork entry point (libc++ references it). dso_handle is
+// bionic bookkeeping the host's atfork does not need.
+static int s3_register_atfork(void (*prepare)(void), void (*parent)(void),
+                              void (*child)(void), void *dso)
+{
+    (void)dso;
+    return pthread_atfork(prepare, parent, child);
+}
+
+// The guest's libc++abi calls syscall(SYS_gettid) in __cxa_guard_acquire
+// (x86_64 number 186). Any stable per-thread value works there; Orbis has no
+// gettid wrapper, so pthread_self() is the id. Everything else is ENOSYS.
+static long s3_syscall(long n, ...)
+{
+    if (n == 186) return (long)(uintptr_t)pthread_self();
+    axiom_log("S3 syscall(%ld) -> ENOSYS", n);
+    errno = ENOSYS;
+    return -1;
+}
+
 static int s3_system_property_get(const char *name, char *value)
 {
     axiom_log("S3 __system_property_get(%s) -> not found", name ? name : "?");
@@ -690,6 +710,8 @@ static const Shim g_shims[] = {
     SH("sysconf", s3_sysconf),
     SH("__android_log_write", s3_android_log_write),
     SH("__android_log_print", s3_android_log_print),
+    SH("__register_atfork", s3_register_atfork),
+    SH("syscall", s3_syscall),
     SH("__stack_chk_fail", s3_stack_chk_fail),
     SH("__system_property_get", s3_system_property_get),
     SH("getauxval", s3_getauxval),
