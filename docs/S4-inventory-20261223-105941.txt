@@ -1,0 +1,1727 @@
+
+===================================================================
+[1] FILE: /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libbacktrace-native.so
+===================================================================
+sha256: 7ee5cb31e9e6c6690ae9828df4c8b7e0bdda1baa0376fe861ff51ff3a19a553e
+size:   5896832 bytes
+
+===================================================================
+[1.1] ELF identity
+===================================================================
+$ readelf -h /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libbacktrace-native.so
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Shared object file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          5894848 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         9
+  Size of section headers:           64 (bytes)
+  Number of section headers:         31
+  Section header string table index: 30
+
+===================================================================
+[1.2] DT_NEEDED (dynamic library dependencies)
+===================================================================
+$ readelf -d /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libbacktrace-native.so
+Dynamic section at offset 0x5592e8 contains 30 entries:
+  Tag                Type           Name/Value
+  0x0000000000000001 (NEEDED)       Shared library: [liblog.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libz.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libdl.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libm.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libc.so]
+  0x000000000000000e (SONAME)       Library soname: [libbacktrace-native.so]
+  0x000000000000001e (FLAGS)        BIND_NOW 
+  0x000000006ffffffb (FLAGS_1)      NOW 
+  0x0000000000000007 (RELA)         0xe0e00
+  0x0000000000000008 (RELASZ)       433608 (bytes)
+  0x0000000000000009 (RELAENT)      24 (bytes)
+  0x000000006ffffff9 (RELACOUNT)    11415
+  0x0000000000000017 (JMPREL)       0x14abc8
+  0x0000000000000002 (PLTRELSZ)     111624 (bytes)
+  0x0000000000000003 (PLTGOT)       0x55ec60
+  0x0000000000000014 (PLTREL)       RELA
+  0x0000000000000006 (SYMTAB)       0x318
+  0x000000000000000b (SYMENT)       24 (bytes)
+  0x0000000000000005 (STRTAB)       0x74044
+  0x000000000000000a (STRSZ)        445884 (bytes)
+  0x000000006ffffef5 (GNU_HASH)     0x48550
+  0x0000000000000004 (HASH)         0x5dd2c
+  0x0000000000000019 (INIT_ARRAY)   0x55d2d8
+  0x000000000000001b (INIT_ARRAYSZ) 16 (bytes)
+  0x000000000000001a (FINI_ARRAY)   0x55d2c8
+  0x000000000000001c (FINI_ARRAYSZ) 16 (bytes)
+  0x000000006ffffff0 (VERSYM)       0x42c48
+  0x000000006ffffffe (VERNEED)      0x4850c
+  0x000000006fffffff (VERNEEDNUM)   2
+  0x0000000000000000 (NULL)         0x0
+NEEDED count: 5
+
+===================================================================
+[1.3] Undefined dynamic symbols (imports)
+===================================================================
+total undefined: 311   gl*: 0   egl*: 0   vk*(imported): 0   android/JNI-ish: 4
+
+===================================================================
+[1.4] gl* imports checked against the OpenGL ES 2.0 function list
+===================================================================
+ES2-list functions imported: 0
+ES3-ONLY functions imported: 0  -> these CANNOT run on an ES2-class backend (Piglet is ES2-class):
+extension/unknown gl* imports (usually via eglGetProcAddress): 0
+
+===================================================================
+[1.5] Vulkan-related strings (Vulkan is dlopen'd; imports will not show it)
+===================================================================
+libvulkan-ish dlopen target strings: 0
+VK_* extension/version strings: 0
+vk* function-name strings: 0
+other 'vulkan' strings (first 80): 0
+
+===================================================================
+[1.6] Entry points (Java_* exports and the known engine-driving natives)
+===================================================================
+Java_* exports: 10
+    Java_backtraceio_library_BacktraceDatabase_addAttribute
+    Java_backtraceio_library_BacktraceDatabase_disable
+    Java_backtraceio_library_BacktraceDatabase_initialize
+    Java_backtraceio_library_BacktraceDatabase_initializeJavaCrashHandler
+    Java_backtraceio_library_base_BacktraceBase_crash
+    Java_backtraceio_library_base_BacktraceBase_dumpWithoutCrash__Ljava_lang_String_2
+    Java_backtraceio_library_base_BacktraceBase_dumpWithoutCrash__Ljava_lang_String_2Z
+    Java_backtraceio_library_nativeCalls_BacktraceCrashHandler_handleCrash
+    Java_backtraceio_library_nativeCalls_BacktraceCrashHandler_initializeCrashHandler
+    Java_backtraceio_library_nativeCalls_BacktraceCrashHandler_initializeJavaCrashHandler
+known engine-driving entry points present:
+    (matched 0 of 26 known names; names may be prefixed by JNI class paths)
+other native*/surface entry points (first 60):
+
+===================================================================
+[1.7] Jaguar-hostile instructions (BMI2 / AVX2 / FMA3) — objdump mnemonic scan
+===================================================================
+(Jaguar: no BMI2, no AVX2, no FMA3. Any hit = SIGILL on the PS4 CPU unless emulated, e.g. Cordial's libbadcpu.)
+BMI2 instruction occurrences:  0
+AVX2 instruction occurrences:  4710
+         45 vpblendd
+          1 vpbroadcastd
+         26 vpbroadcastq
+         16 vperm2i128
+         13 vpermd
+         44 vpermq
+        844 vpaddd
+        328 vpaddq
+         52 vpalignr
+        228 vpand
+         52 vpandn
+         22 vpcmpeqd
+          2 vpcmpgtd
+        209 vpmuludq
+        277 vpor
+         80 vpshufb
+        468 vpslld
+         12 vpslldq
+         34 vpsllq
+        596 vpsrld
+         21 vpsrldq
+        141 vpsrlq
+       1199 vpxor
+FMA3 instruction occurrences:  0
+NOTE: mnemonic grep is an approximation (it misses encodings with unusual suffixes and counts every occurrence). A nonzero count is the decision point; zero is strong evidence the CPU can run the binary.
+
+===================================================================
+[1.8] Segment alignment (PS4 mapping granularity is 0x4000)
+===================================================================
+$ readelf -lW /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libbacktrace-native.so
+
+Elf file type is DYN (Shared object file)
+Entry point 0x0
+There are 9 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x0001f8 0x0001f8 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x51d5a0 0x51d5a0 R E 0x4000
+  LOAD           0x51d5a0 0x00000000005215a0 0x00000000005215a0 0x046830 0x046a60 RW  0x4000
+  LOAD           0x563dd0 0x000000000056bdd0 0x000000000056bdd0 0x03b230 0x040a10 RW  0x4000
+  DYNAMIC        0x5592e8 0x000000000055d2e8 0x000000000055d2e8 0x0001e0 0x0001e0 RW  0x8
+  GNU_RELRO      0x51d5a0 0x00000000005215a0 0x00000000005215a0 0x046830 0x046a60 R   0x1
+  GNU_EH_FRAME   0x1d3da8 0x00000000001d3da8 0x00000000001d3da8 0x0170ac 0x0170ac R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x0
+  NOTE           0x000238 0x0000000000000238 0x0000000000000238 0x0000dc 0x0000dc R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .note.android.ident .note.crashpad.info .note.gnu.build-id .dynsym .gnu.version .gnu.version_r .gnu.hash .hash .dynstr .rela.dyn .rela.plt .gcc_except_table .rodata .eh_frame_hdr .eh_frame .text .init .plt 
+   02     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding 
+   03     .data BACKTRACE_IO_BCD .bss 
+   04     .dynamic 
+   05     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding 
+   06     .eh_frame_hdr 
+   07     
+   08     .note.android.ident .note.crashpad.info .note.gnu.build-id 
+   None   .comment .shstrtab 
+
+===================================================================
+[2] FILE: /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libdatastore_shared_counter.so
+===================================================================
+sha256: fb6c9208988c49ae94943bc3236fa763ba584722e044fa4ea9a12d2941027105
+size:   6224 bytes
+
+===================================================================
+[2.1] ELF identity
+===================================================================
+$ readelf -h /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libdatastore_shared_counter.so
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Shared object file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          4816 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         9
+  Size of section headers:           64 (bytes)
+  Number of section headers:         22
+  Section header string table index: 21
+
+===================================================================
+[2.2] DT_NEEDED (dynamic library dependencies)
+===================================================================
+$ readelf -d /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libdatastore_shared_counter.so
+Dynamic section at offset 0xf38 contains 26 entries:
+  Tag                Type           Name/Value
+  0x0000000000000001 (NEEDED)       Shared library: [libm.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libdl.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libc.so]
+  0x000000000000000e (SONAME)       Library soname: [libdatastore_shared_counter.so]
+  0x000000000000001e (FLAGS)        BIND_NOW 
+  0x000000006ffffffb (FLAGS_1)      NOW 
+  0x0000000000000007 (RELA)         0x848
+  0x0000000000000008 (RELASZ)       72 (bytes)
+  0x0000000000000009 (RELAENT)      24 (bytes)
+  0x000000006ffffff9 (RELACOUNT)    3
+  0x0000000000000017 (JMPREL)       0x890
+  0x0000000000000002 (PLTRELSZ)     264 (bytes)
+  0x0000000000000003 (PLTGOT)       0x50d8
+  0x0000000000000014 (PLTREL)       RELA
+  0x0000000000000006 (SYMTAB)       0x2f8
+  0x000000000000000b (SYMENT)       24 (bytes)
+  0x0000000000000005 (STRTAB)       0x5b4
+  0x000000000000000a (STRSZ)        659 (bytes)
+  0x000000006ffffef5 (GNU_HASH)     0x4d8
+  0x0000000000000004 (HASH)         0x524
+  0x000000000000001a (FINI_ARRAY)   0x4f28
+  0x000000000000001c (FINI_ARRAYSZ) 16 (bytes)
+  0x000000006ffffff0 (VERSYM)       0x490
+  0x000000006ffffffe (VERNEED)      0x4b4
+  0x000000006fffffff (VERNEEDNUM)   1
+  0x0000000000000000 (NULL)         0x0
+NEEDED count: 3
+
+===================================================================
+[2.3] Undefined dynamic symbols (imports)
+===================================================================
+total undefined: 7   gl*: 0   egl*: 0   vk*(imported): 0   android/JNI-ish: 0
+
+===================================================================
+[2.4] gl* imports checked against the OpenGL ES 2.0 function list
+===================================================================
+ES2-list functions imported: 0
+ES3-ONLY functions imported: 0  -> these CANNOT run on an ES2-class backend (Piglet is ES2-class):
+extension/unknown gl* imports (usually via eglGetProcAddress): 0
+
+===================================================================
+[2.5] Vulkan-related strings (Vulkan is dlopen'd; imports will not show it)
+===================================================================
+libvulkan-ish dlopen target strings: 0
+VK_* extension/version strings: 0
+vk* function-name strings: 0
+other 'vulkan' strings (first 80): 0
+
+===================================================================
+[2.6] Entry points (Java_* exports and the known engine-driving natives)
+===================================================================
+Java_* exports: 4
+    Java_androidx_datastore_core_NativeSharedCounter_nativeCreateSharedCounter
+    Java_androidx_datastore_core_NativeSharedCounter_nativeGetCounterValue
+    Java_androidx_datastore_core_NativeSharedCounter_nativeIncrementAndGetCounterValue
+    Java_androidx_datastore_core_NativeSharedCounter_nativeTruncateFile
+known engine-driving entry points present:
+    (matched 0 of 26 known names; names may be prefixed by JNI class paths)
+other native*/surface entry points (first 60):
+
+===================================================================
+[2.7] Jaguar-hostile instructions (BMI2 / AVX2 / FMA3) — objdump mnemonic scan
+===================================================================
+(Jaguar: no BMI2, no AVX2, no FMA3. Any hit = SIGILL on the PS4 CPU unless emulated, e.g. Cordial's libbadcpu.)
+BMI2 instruction occurrences:  0
+AVX2 instruction occurrences:  0
+FMA3 instruction occurrences:  0
+NOTE: mnemonic grep is an approximation (it misses encodings with unusual suffixes and counts every occurrence). A nonzero count is the decision point; zero is strong evidence the CPU can run the binary.
+
+===================================================================
+[2.8] Segment alignment (PS4 mapping granularity is 0x4000)
+===================================================================
+$ readelf -lW /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libdatastore_shared_counter.so
+
+Elf file type is DYN (Shared object file)
+Entry point 0x0
+There are 9 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x0001f8 0x0001f8 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x000f20 0x000f20 R E 0x4000
+  LOAD           0x000f20 0x0000000000004f20 0x0000000000004f20 0x000228 0x000228 RW  0x4000
+  DYNAMIC        0x000f38 0x0000000000004f38 0x0000000000004f38 0x0001a0 0x0001a0 RW  0x8
+  GNU_RELRO      0x000f20 0x0000000000004f20 0x0000000000004f20 0x000228 0x0010e0 R   0x1
+  GNU_EH_FRAME   0x0009ac 0x00000000000009ac 0x00000000000009ac 0x00007c 0x00007c R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x0
+  NOTE           0x000238 0x0000000000000238 0x0000000000000238 0x000098 0x000098 R   0x2
+  NOTE           0x0002d0 0x00000000000002d0 0x00000000000002d0 0x000024 0x000024 R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .note.android.ident .note.gnu.build-id .dynsym .gnu.version .gnu.version_r .gnu.hash .hash .dynstr .rela.dyn .rela.plt .rodata .eh_frame_hdr .eh_frame .text .plt 
+   02     .data.rel.ro .fini_array .dynamic .got.plt 
+   03     .dynamic 
+   04     .data.rel.ro .fini_array .dynamic .got.plt 
+   05     .eh_frame_hdr 
+   06     
+   07     .note.android.ident 
+   08     .note.gnu.build-id 
+   None   .comment .shstrtab 
+
+===================================================================
+[3] FILE: /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libimage_processing_util_jni.so
+===================================================================
+sha256: f5d02c9c50c33a45c2125f63f4d6c954aec0e9b1a6ade25074f146ed92264efe
+size:   49496 bytes
+
+===================================================================
+[3.1] ELF identity
+===================================================================
+$ readelf -h /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libimage_processing_util_jni.so
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Shared object file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          47896 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         9
+  Size of section headers:           64 (bytes)
+  Number of section headers:         25
+  Section header string table index: 24
+
+===================================================================
+[3.2] DT_NEEDED (dynamic library dependencies)
+===================================================================
+$ readelf -d /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libimage_processing_util_jni.so
+Dynamic section at offset 0xb6b8 contains 30 entries:
+  Tag                Type           Name/Value
+  0x0000000000000001 (NEEDED)       Shared library: [liblog.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libandroid.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libjnigraphics.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libm.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libdl.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libc.so]
+  0x000000000000000e (SONAME)       Library soname: [libimage_processing_util_jni.so]
+  0x000000000000001e (FLAGS)        BIND_NOW 
+  0x000000006ffffffb (FLAGS_1)      NOW 
+  0x0000000000000007 (RELA)         0xa40
+  0x0000000000000008 (RELASZ)       96 (bytes)
+  0x0000000000000009 (RELAENT)      24 (bytes)
+  0x000000006ffffff9 (RELACOUNT)    4
+  0x0000000000000017 (JMPREL)       0xaa0
+  0x0000000000000002 (PLTRELSZ)     432 (bytes)
+  0x0000000000000003 (PLTGOT)       0xf8a0
+  0x0000000000000014 (PLTREL)       RELA
+  0x0000000000000006 (SYMTAB)       0x2f8
+  0x000000000000000b (SYMENT)       24 (bytes)
+  0x0000000000000005 (STRTAB)       0x658
+  0x000000000000000a (STRSZ)        998 (bytes)
+  0x000000006ffffef5 (GNU_HASH)     0x610
+  0x000000000000001a (FINI_ARRAY)   0xf6a8
+  0x000000000000001c (FINI_ARRAYSZ) 16 (bytes)
+  0x000000006ffffff0 (VERSYM)       0x580
+  0x000000006ffffffc (VERDEF)       0x5b8
+  0x000000006ffffffd (VERDEFNUM)    2
+  0x000000006ffffffe (VERNEED)      0x5f0
+  0x000000006fffffff (VERNEEDNUM)   1
+  0x0000000000000000 (NULL)         0x0
+NEEDED count: 6
+
+===================================================================
+[3.3] Undefined dynamic symbols (imports)
+===================================================================
+total undefined: 18   gl*: 0   egl*: 0   vk*(imported): 0   android/JNI-ish: 6
+
+===================================================================
+[3.4] gl* imports checked against the OpenGL ES 2.0 function list
+===================================================================
+ES2-list functions imported: 0
+ES3-ONLY functions imported: 0  -> these CANNOT run on an ES2-class backend (Piglet is ES2-class):
+extension/unknown gl* imports (usually via eglGetProcAddress): 0
+
+===================================================================
+[3.5] Vulkan-related strings (Vulkan is dlopen'd; imports will not show it)
+===================================================================
+libvulkan-ish dlopen target strings: 0
+VK_* extension/version strings: 0
+vk* function-name strings: 0
+other 'vulkan' strings (first 80): 0
+
+===================================================================
+[3.6] Entry points (Java_* exports and the known engine-driving natives)
+===================================================================
+Java_* exports: 8
+    Java_androidx_camera_core_ImageProcessingUtil_nativeConvertAndroid420ToABGR
+    Java_androidx_camera_core_ImageProcessingUtil_nativeConvertAndroid420ToBitmap
+    Java_androidx_camera_core_ImageProcessingUtil_nativeCopyBetweenByteBufferAndBitmap
+    Java_androidx_camera_core_ImageProcessingUtil_nativeGetYUVImageVUOff
+    Java_androidx_camera_core_ImageProcessingUtil_nativeNewDirectByteBuffer
+    Java_androidx_camera_core_ImageProcessingUtil_nativeRotateYUV
+    Java_androidx_camera_core_ImageProcessingUtil_nativeShiftPixel
+    Java_androidx_camera_core_ImageProcessingUtil_nativeWriteJpegToSurface
+known engine-driving entry points present:
+    (matched 0 of 26 known names; names may be prefixed by JNI class paths)
+other native*/surface entry points (first 60):
+
+===================================================================
+[3.7] Jaguar-hostile instructions (BMI2 / AVX2 / FMA3) — objdump mnemonic scan
+===================================================================
+(Jaguar: no BMI2, no AVX2, no FMA3. Any hit = SIGILL on the PS4 CPU unless emulated, e.g. Cordial's libbadcpu.)
+BMI2 instruction occurrences:  0
+AVX2 instruction occurrences:  73
+          4 vpbroadcastb
+          6 vpbroadcastq
+          1 vpermd
+         22 vpermq
+          6 vpaddsw
+          3 vpaddw
+          2 vpand
+          4 vpcmpeqb
+          3 vpmulhuw
+          1 vpor
+          2 vpshufb
+          1 vpsllw
+          9 vpsraw
+          3 vpsrlw
+          3 vpsubb
+          3 vpsubsw
+FMA3 instruction occurrences:  0
+NOTE: mnemonic grep is an approximation (it misses encodings with unusual suffixes and counts every occurrence). A nonzero count is the decision point; zero is strong evidence the CPU can run the binary.
+
+===================================================================
+[3.8] Segment alignment (PS4 mapping granularity is 0x4000)
+===================================================================
+$ readelf -lW /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libimage_processing_util_jni.so
+
+Elf file type is DYN (Shared object file)
+Entry point 0x0
+There are 9 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x0001f8 0x0001f8 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x00b6a0 0x00b6a0 R E 0x4000
+  LOAD           0x00b6a0 0x000000000000f6a0 0x000000000000f6a0 0x0002a8 0x000960 RW  0x4000
+  LOAD           0x00b948 0x0000000000013948 0x0000000000013948 0x000000 0x000004 RW  0x4000
+  DYNAMIC        0x00b6b8 0x000000000000f6b8 0x000000000000f6b8 0x0001e0 0x0001e0 RW  0x8
+  GNU_RELRO      0x00b6a0 0x000000000000f6a0 0x000000000000f6a0 0x0002a8 0x000960 R   0x1
+  GNU_EH_FRAME   0x001028 0x0000000000001028 0x0000000000001028 0x0002fc 0x0002fc R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x0
+  NOTE           0x000238 0x0000000000000238 0x0000000000000238 0x0000bc 0x0000bc R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .note.android.ident .note.gnu.build-id .dynsym .gnu.version .gnu.version_d .gnu.version_r .gnu.hash .dynstr .rela.dyn .rela.plt .rodata .eh_frame_hdr .eh_frame .text .plt 
+   02     .data.rel.ro .fini_array .dynamic .got .got.plt .relro_padding 
+   03     .bss 
+   04     .dynamic 
+   05     .data.rel.ro .fini_array .dynamic .got .got.plt .relro_padding 
+   06     .eh_frame_hdr 
+   07     
+   08     .note.android.ident .note.gnu.build-id 
+   None   .comment .shstrtab 
+
+===================================================================
+[4] FILE: /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/librenderscript-toolkit.so
+===================================================================
+sha256: ee074e890762edbaefa38c073ee04700fe80a5dc873f23bd96642a826a623d0d
+size:   384952 bytes
+
+===================================================================
+[4.1] ELF identity
+===================================================================
+$ readelf -h /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/librenderscript-toolkit.so
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Shared object file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          383224 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         9
+  Size of section headers:           64 (bytes)
+  Number of section headers:         27
+  Section header string table index: 26
+
+===================================================================
+[4.2] DT_NEEDED (dynamic library dependencies)
+===================================================================
+$ readelf -d /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/librenderscript-toolkit.so
+Dynamic section at offset 0x5cba8 contains 27 entries:
+  Tag                Type           Name/Value
+  0x0000000000000001 (NEEDED)       Shared library: [libjnigraphics.so]
+  0x0000000000000001 (NEEDED)       Shared library: [liblog.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libdl.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libm.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libc.so]
+  0x000000000000000e (SONAME)       Library soname: [librenderscript-toolkit.so]
+  0x000000000000001e (FLAGS)        BIND_NOW 
+  0x000000006ffffffb (FLAGS_1)      NOW 
+  0x0000000000000007 (RELA)         0xd768
+  0x0000000000000008 (RELASZ)       44088 (bytes)
+  0x0000000000000009 (RELAENT)      24 (bytes)
+  0x000000006ffffff9 (RELACOUNT)    1263
+  0x0000000000000017 (JMPREL)       0x183a0
+  0x0000000000000002 (PLTRELSZ)     5088 (bytes)
+  0x0000000000000003 (PLTGOT)       0x60ee0
+  0x0000000000000014 (PLTREL)       RELA
+  0x0000000000000006 (SYMTAB)       0x2f8
+  0x000000000000000b (SYMENT)       24 (bytes)
+  0x0000000000000005 (STRTAB)       0x6b6c
+  0x000000000000000a (STRSZ)        27639 (bytes)
+  0x000000006ffffef5 (GNU_HASH)     0x5548
+  0x000000000000001a (FINI_ARRAY)   0x60b98
+  0x000000000000001c (FINI_ARRAYSZ) 16 (bytes)
+  0x000000006ffffff0 (VERSYM)       0x4eb8
+  0x000000006ffffffe (VERNEED)      0x5508
+  0x000000006fffffff (VERNEEDNUM)   2
+  0x0000000000000000 (NULL)         0x0
+NEEDED count: 5
+
+===================================================================
+[4.3] Undefined dynamic symbols (imports)
+===================================================================
+total undefined: 86   gl*: 0   egl*: 0   vk*(imported): 0   android/JNI-ish: 1
+
+===================================================================
+[4.4] gl* imports checked against the OpenGL ES 2.0 function list
+===================================================================
+ES2-list functions imported: 0
+ES3-ONLY functions imported: 0  -> these CANNOT run on an ES2-class backend (Piglet is ES2-class):
+extension/unknown gl* imports (usually via eglGetProcAddress): 0
+
+===================================================================
+[4.5] Vulkan-related strings (Vulkan is dlopen'd; imports will not show it)
+===================================================================
+libvulkan-ish dlopen target strings: 0
+VK_* extension/version strings: 0
+vk* function-name strings: 0
+other 'vulkan' strings (first 80): 0
+
+===================================================================
+[4.6] Entry points (Java_* exports and the known engine-driving natives)
+===================================================================
+Java_* exports: 4
+    Java_com_google_android_renderscript_Toolkit_createNative
+    Java_com_google_android_renderscript_Toolkit_destroyNative
+    Java_com_google_android_renderscript_Toolkit_nativeConvolve
+    Java_com_google_android_renderscript_Toolkit_nativeConvolveBitmap
+known engine-driving entry points present:
+    (matched 0 of 26 known names; names may be prefixed by JNI class paths)
+other native*/surface entry points (first 60):
+
+===================================================================
+[4.7] Jaguar-hostile instructions (BMI2 / AVX2 / FMA3) — objdump mnemonic scan
+===================================================================
+(Jaguar: no BMI2, no AVX2, no FMA3. Any hit = SIGILL on the PS4 CPU unless emulated, e.g. Cordial's libbadcpu.)
+BMI2 instruction occurrences:  0
+AVX2 instruction occurrences:  0
+FMA3 instruction occurrences:  0
+NOTE: mnemonic grep is an approximation (it misses encodings with unusual suffixes and counts every occurrence). A nonzero count is the decision point; zero is strong evidence the CPU can run the binary.
+
+===================================================================
+[4.8] Segment alignment (PS4 mapping granularity is 0x4000)
+===================================================================
+$ readelf -lW /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/librenderscript-toolkit.so
+
+Elf file type is DYN (Shared object file)
+Entry point 0x0
+There are 9 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x0001f8 0x0001f8 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x058d80 0x058d80 R E 0x4000
+  LOAD           0x058d80 0x000000000005cd80 0x000000000005cd80 0x004818 0x005280 RW  0x4000
+  LOAD           0x05d5a0 0x00000000000655a0 0x00000000000655a0 0x000170 0x0011d0 RW  0x4000
+  DYNAMIC        0x05cba8 0x0000000000060ba8 0x0000000000060ba8 0x0001b0 0x0001b0 RW  0x8
+  GNU_RELRO      0x058d80 0x000000000005cd80 0x000000000005cd80 0x004818 0x005280 R   0x1
+  GNU_EH_FRAME   0x01ea14 0x000000000001ea14 0x000000000001ea14 0x001bb4 0x001bb4 R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x0
+  NOTE           0x000238 0x0000000000000238 0x0000000000000238 0x0000bc 0x0000bc R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .note.android.ident .note.gnu.build-id .dynsym .gnu.version .gnu.version_r .gnu.hash .dynstr .rela.dyn .rela.plt .rodata .gcc_except_table .eh_frame_hdr .eh_frame .text __lcxx_override .plt 
+   02     .data.rel.ro .fini_array .dynamic .got .got.plt .relro_padding 
+   03     .data .bss 
+   04     .dynamic 
+   05     .data.rel.ro .fini_array .dynamic .got .got.plt .relro_padding 
+   06     .eh_frame_hdr 
+   07     
+   08     .note.android.ident .note.gnu.build-id 
+   None   .comment .shstrtab 
+
+===================================================================
+[5] FILE: /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libroblox.so
+===================================================================
+sha256: 606787840e852fcaf8d5707cb1c882246d66036a776ed616841c75f75233343d
+size:   121905560 bytes
+
+===================================================================
+[5.1] ELF identity
+===================================================================
+$ readelf -h /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libroblox.so
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Shared object file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          121902872 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         9
+  Size of section headers:           64 (bytes)
+  Number of section headers:         42
+  Section header string table index: 41
+
+===================================================================
+[5.2] DT_NEEDED (dynamic library dependencies)
+===================================================================
+$ readelf -d /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libroblox.so
+Dynamic section at offset 0x7368390 contains 35 entries:
+  Tag                Type             Name/Value
+  0x0000000000000001 (NEEDED)         Shared library: [libandroid.so]
+  0x0000000000000001 (NEEDED)         Shared library: [liblog.so]
+  0x0000000000000001 (NEEDED)         Shared library: [libOpenMAXAL.so]
+  0x0000000000000001 (NEEDED)         Shared library: [libmediandk.so]
+  0x0000000000000001 (NEEDED)         Shared library: [libGLESv2.so]
+  0x0000000000000001 (NEEDED)         Shared library: [libEGL.so]
+  0x0000000000000001 (NEEDED)         Shared library: [libOpenSLES.so]
+  0x0000000000000001 (NEEDED)         Shared library: [libdl.so]
+  0x0000000000000001 (NEEDED)         Shared library: [libm.so]
+  0x0000000000000001 (NEEDED)         Shared library: [libc.so]
+  0x000000000000000e (SONAME)         Library soname: [libroblox.so]
+  0x000000000000001e (FLAGS)          BIND_NOW 
+  0x000000006ffffffb (FLAGS_1)        NOW 
+  0x0000000060000011 (ANDROID_RELA)   0x17c38
+  0x0000000060000012 (ANDROID_RELASZ) 2172773 (bytes)
+  0x0000000000000009 (RELAENT)        24 (bytes)
+  0x0000000000000017 (JMPREL)         0x22a3a0
+  0x0000000000000002 (PLTRELSZ)       13440 (bytes)
+  0x0000000000000003 (PLTGOT)         0x736d878
+  0x0000000000000014 (PLTREL)         RELA
+  0x0000000000000006 (SYMTAB)         0x318
+  0x000000000000000b (SYMENT)         24 (bytes)
+  0x0000000000000005 (STRTAB)         0x8f44
+  0x000000000000000a (STRSZ)          60659 (bytes)
+  0x000000006ffffef5 (GNU_HASH)       0x7f20
+  0x0000000000000019 (INIT_ARRAY)     0x7367940
+  0x000000000000001b (INIT_ARRAYSZ)   19024 (bytes)
+  0x000000000000001a (FINI_ARRAY)     0x7367928
+  0x000000000000001c (FINI_ARRAYSZ)   24 (bytes)
+  0x000000006ffffff0 (VERSYM)         0x74e8
+  0x000000006ffffffc (VERDEF)         0x7e64
+  0x000000006ffffffd (VERDEFNUM)      2
+  0x000000006ffffffe (VERNEED)        0x7e9c
+  0x000000006fffffff (VERNEEDNUM)     3
+  0x0000000000000000 (NULL)           0x0
+NEEDED count: 10
+
+===================================================================
+[5.3] Undefined dynamic symbols (imports)
+===================================================================
+total undefined: 582   gl*: 74   egl*: 17   vk*(imported): 0   android/JNI-ish: 15
+
+===================================================================
+[5.4] gl* imports checked against the OpenGL ES 2.0 function list
+===================================================================
+ES2-list functions imported: 74
+ES3-ONLY functions imported: 0  -> these CANNOT run on an ES2-class backend (Piglet is ES2-class):
+extension/unknown gl* imports (usually via eglGetProcAddress): 0
+
+===================================================================
+[5.5] Vulkan-related strings (Vulkan is dlopen'd; imports will not show it)
+===================================================================
+libvulkan-ish dlopen target strings: 2
+    dlopen target: libvulkan.so
+    dlopen target: libvulkan.so.1
+VK_* extension/version strings: 29
+    VK_ANDROID_external_memory_android_hardware_buffer
+    VK_EXT_dH
+    VK_EXT_debug_marker
+    VK_EXT_debug_report
+    VK_EXT_debug_utils
+    VK_EXT_device_fa
+    VK_EXT_device_fault
+    VK_EXT_efM
+    VK_EXT_extended_dynamic_state
+    VK_EXT_queue_family_foreign
+    VK_EXT_sfH
+    VK_EXT_texture_compression_astc_hdr
+    VK_EXT_validation_features
+    VK_GOOGLE_display_timing
+    VK_KHR_android_surface
+    VK_KHR_bind_memory2
+    VK_KHR_dI
+    VK_KHR_ffM
+    VK_KHR_get_memory_requirements2
+    VK_KHR_get_physical_device_properties2
+    VK_KHR_mH1
+    VK_KHR_maintenance1
+    VK_KHR_maintenance2
+    VK_KHR_multiview
+    VK_KHR_sI
+    VK_KHR_sampler_ycbcr_conversion
+    VK_KHR_surface
+    VK_KHR_swapchain
+    VK_KHR_tfM
+vk* function-name strings: 619
+    vkAcquireDrmDisplayEXT
+    vkAcquireNextImage2KHR
+    vkAcquireNextImageKHR
+    vkAcquireNextImageKHR(device, windowData->swapChain, UINT64_MAX, acquireSemaphore, VK_NULL_HANDLE, &windowData->imageIndex)
+    vkAcquirePerformanceConfigurationINTEL
+    vkAcquireProfilingLockKHR
+    vkAllocateCommandBuffers
+    vkAllocateCommandBuffers(device, &allocInfo, &commandBuffer)
+    vkAllocateDescriptorSets
+    vkAllocateDescriptorSets(deviceVk, &allocInfo, pass.descriptorSets + setOffset)
+    vkAllocateMemory
+    vkBeginCommandBuffer
+    vkBeginCommandBuffer(commandBuffer, &beginInfo)
+    vkBindAccelerationStructureMemoryNV
+    vkBindBufferMemory
+    vkBindBufferMemory(deviceVk, object, memory->memory, memory->offset)
+    vkBindBufferMemory(deviceVk, object.buffer, object.memory->memory, object.memory->offset)
+    vkBindBufferMemory2
+    vkBindBufferMemory2KHR
+    vkBindImageMemory
+    vkBindImageMemory(deviceVk, image, memory->memory, memory->offset)
+    vkBindImageMemory2
+    vkBindImageMemory2KHR
+    vkBindOpticalFlowSessionImageNV
+    vkBindVideoSessionMemoryKHR
+    vkCmdBeginConditionalRenderingEXT
+    vkCmdBeginDebugUtilsLabelEXT
+    vkCmdBeginQuery
+    vkCmdBeginQueryIndexedEXT
+    vkCmdBeginRenderPass
+    vkCmdBeginRenderPass2
+    vkCmdBeginRenderPass2KHR
+    vkCmdBeginRendering
+    vkCmdBeginRenderingKHR
+    vkCmdBeginTransformFeedbackEXT
+    vkCmdBeginVideoCodingKHR
+    vkCmdBindDescriptorBufferEmbeddedSamplersEXT
+    vkCmdBindDescriptorBuffersEXT
+    vkCmdBindDescriptorSets
+    vkCmdBindIndexBuffer
+    vkCmdBindInvocationMaskHUAWEI
+    vkCmdBindPipeline
+    vkCmdBindPipelineShaderGroupNV
+    vkCmdBindShadersEXT
+    vkCmdBindShadingRateImageNV
+    vkCmdBindTransformFeedbackBuffersEXT
+    vkCmdBindVertexBuffers
+    vkCmdBindVertexBuffers2
+    vkCmdBindVertexBuffers2EXT
+    vkCmdBlitImage
+    vkCmdBlitImage2
+    vkCmdBlitImage2KHR
+    vkCmdBuildAccelerationStructureNV
+    vkCmdBuildAccelerationStructuresIndirectKHR
+    vkCmdBuildAccelerationStructuresKHR
+    vkCmdBuildMicromapsEXT
+    vkCmdClearAttachments
+    vkCmdClearColorImage
+    vkCmdClearDepthStencilImage
+    vkCmdControlVideoCodingKHR
+    vkCmdCopyAccelerationStructureKHR
+    vkCmdCopyAccelerationStructureNV
+    vkCmdCopyAccelerationStructureToMemoryKHR
+    vkCmdCopyBuffer
+    vkCmdCopyBuffer2
+    vkCmdCopyBuffer2KHR
+    vkCmdCopyBufferToImage
+    vkCmdCopyBufferToImage2
+    vkCmdCopyBufferToImage2KHR
+    vkCmdCopyImage
+    vkCmdCopyImage2
+    vkCmdCopyImage2KHR
+    vkCmdCopyImageToBuffer
+    vkCmdCopyImageToBuffer2
+    vkCmdCopyImageToBuffer2KHR
+    vkCmdCopyMemoryIndirectNV
+    vkCmdCopyMemoryToAccelerationStructureKHR
+    vkCmdCopyMemoryToImageIndirectNV
+    vkCmdCopyMemoryToMicromapEXT
+    vkCmdCopyMicromapEXT
+    vkCmdCopyMicromapToMemoryEXT
+    vkCmdCopyQueryPoolResults
+    vkCmdCuLaunchKernelNVX
+    vkCmdDebugMarkerBeginEXT
+    vkCmdDebugMarkerEndEXT
+    vkCmdDebugMarkerInsertEXT
+    vkCmdDecodeVideoKHR
+    vkCmdDecompressMemoryIndirectCountNV
+    vkCmdDecompressMemoryNV
+    vkCmdDispatch
+    vkCmdDispatchBase
+    vkCmdDispatchBaseKHR
+    vkCmdDispatchIndirect
+    vkCmdDraw
+    vkCmdDrawClusterHUAWEI
+    vkCmdDrawClusterIndirectHUAWEI
+    vkCmdDrawIndexed
+    vkCmdDrawIndexedIndirect
+    vkCmdDrawIndexedIndirectCount
+    vkCmdDrawIndexedIndirectCountAMD
+    vkCmdDrawIndexedIndirectCountKHR
+    vkCmdDrawIndirect
+    vkCmdDrawIndirectByteCountEXT
+    vkCmdDrawIndirectCount
+    vkCmdDrawIndirectCountAMD
+    vkCmdDrawIndirectCountKHR
+    vkCmdDrawMeshTasksEXT
+    vkCmdDrawMeshTasksIndirectCountEXT
+    vkCmdDrawMeshTasksIndirectCountNV
+    vkCmdDrawMeshTasksIndirectEXT
+    vkCmdDrawMeshTasksIndirectNV
+    vkCmdDrawMeshTasksNV
+    vkCmdDrawMultiEXT
+    vkCmdDrawMultiIndexedEXT
+    vkCmdEncodeVideoKHR
+    vkCmdEndConditionalRenderingEXT
+    vkCmdEndDebugUtilsLabelEXT
+    vkCmdEndQuery
+    vkCmdEndQueryIndexedEXT
+    vkCmdEndRenderPass
+    vkCmdEndRenderPass2
+    vkCmdEndRenderPass2KHR
+    vkCmdEndRendering
+    vkCmdEndRenderingKHR
+    vkCmdEndTransformFeedbackEXT
+    vkCmdEndVideoCodingKHR
+    vkCmdExecuteCommands
+    vkCmdExecuteGeneratedCommandsNV
+    vkCmdFillBuffer
+    vkCmdInsertDebugUtilsLabelEXT
+    vkCmdNextSubpass
+    vkCmdNextSubpass2
+    vkCmdNextSubpass2KHR
+    vkCmdOpticalFlowExecuteNV
+    vkCmdPipelineBarrier
+    vkCmdPipelineBarrier2
+    vkCmdPipelineBarrier2KHR
+    vkCmdPreprocessGeneratedCommandsNV
+    vkCmdPushConstants
+    vkCmdPushDescriptorSetKHR
+    vkCmdPushDescriptorSetWithTemplateKHR
+    vkCmdResetEvent
+    vkCmdResetEvent2
+    vkCmdResetEvent2KHR
+    vkCmdResetQueryPool
+    vkCmdResolveImage
+    vkCmdResolveImage2
+    vkCmdResolveImage2KHR
+    vkCmdSetAlphaToCoverageEnableEXT
+    vkCmdSetAlphaToOneEnableEXT
+    vkCmdSetAttachmentFeedbackLoopEnableEXT
+    vkCmdSetBlendConstants
+    vkCmdSetCheckpointNV
+    vkCmdSetCoarseSampleOrderNV
+    vkCmdSetColorBlendAdvancedEXT
+    vkCmdSetColorBlendEnableEXT
+    vkCmdSetColorBlendEquationEXT
+    vkCmdSetColorWriteEnableEXT
+    vkCmdSetColorWriteMaskEXT
+    vkCmdSetConservativeRasterizationModeEXT
+other 'vulkan' strings (first 80): 80
+    Android version is too old to activate Vulkan
+    DebugGraphicsDisableVulkan
+    DebugGraphicsDisableVulkan11
+    DebugGraphicsPreferVulkan
+    DebugGraphicsVulkanDisableVWarning
+    DebugGraphicsVulkanEnableMSAAPVR
+    DebugGraphicsVulkanRobustBufferAccess
+    DebugVulkanDisablePreRotate
+    DebugVulkanMtSubmitRandomSleep
+    DebugVulkanTransitionResourceAllShaders
+    DebugVulkanValidationExtensions
+    Device %s is blacklisted for Vulkan
+    EnableFIB3VulkanHundredthPercent
+    FixVulkanCaptureFlowSwapchainSizeCrash
+    FixVulkanGetSwapChainSizeCrash
+    FutureIsBrightPhase3Vulkan
+    GraphicsTextureReductionVulkan
+    GraphicsVulkanARMVaryingBufferMb
+    GraphicsVulkanAnalyticsHundredthPercent
+    GraphicsVulkanBlacklistDevicePattern
+    GraphicsVulkanBlacklistDevicePatternV2
+    GraphicsVulkanBlacklistVendorDeviceDriverIDs
+    GraphicsVulkanBlacklistVendorDeviceDriverIDsV2
+    GraphicsVulkanCachedSamplersNoTextureFormat
+    GraphicsVulkanExtendedDynamicState
+    GraphicsVulkanFutureDenyPattern
+    GraphicsVulkanHQShadersBlacklistV2
+    GraphicsVulkanMinAndroidVersion
+    GraphicsVulkanMinDriverVersionPVR
+    GraphicsVulkanMtSubmit
+    GraphicsVulkanMtSubmitResizing
+    GraphicsVulkanMtSubmitWaitLater
+    GraphicsVulkanPipelineCacheVersion
+    GraphicsVulkanShaderMTDenyPattern
+    GraphicsVulkanUseBlacklistV2
+    GraphicsVulkanVaryingBufferLimitMiB
+    GraphicsVulkanVertexOutputsBufferLimitMiB
+    GraphicsVulkanVideoMemoryFromHeaps
+    Invalid texture dimensions %dx%d on Vulkan
+    N3RBX8Graphics12BufferVulkanE
+    N3RBX8Graphics12DeviceVulkanE
+    N3RBX8Graphics12ShaderVulkanE
+    N3RBX8Graphics13TextureVulkan14DownloadBufferE
+    N3RBX8Graphics13TextureVulkanE
+    N3RBX8Graphics14GeometryVulkanE
+    N3RBX8Graphics17FramebufferVulkanE
+    N3RBX8Graphics18VertexLayoutVulkanE
+    N3RBX8Graphics19DeviceContextVulkanE
+    N3RBX8Graphics19ShaderProgramVulkanE
+    N3RBX8Graphics22PersistentBufferVulkanE
+    NSt6__ndk110shared_ptrIN3RBX8Graphics17FramebufferVulkanEE27__shared_ptr_default_deleteIS3_S3_EE
+    NSt6__ndk110shared_ptrIN3RBX8Graphics21TextureDownloadBufferEE27__shared_ptr_default_deleteIS3_NS2_13TextureVulkan14DownloadBufferEEE
+    NSt6__ndk110shared_ptrIN3RBX8Graphics22PersistentBufferVulkanEE27__shared_ptr_default_deleteIS3_S3_EE
+    NSt6__ndk110shared_ptrIN3RBX8Graphics6ShaderEE27__shared_ptr_default_deleteIS3_NS2_12ShaderVulkanEEE
+    NSt6__ndk110shared_ptrIN3RBX8Graphics7TextureEE27__shared_ptr_default_deleteIS3_NS2_13TextureVulkanEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics12BufferVulkanEN3RSL6Detail9AllocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics12BufferVulkanENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics12ShaderVulkanEN3RSL6Detail9AllocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics12ShaderVulkanENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics13TextureVulkanEN3RSL6Detail9AllocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics13TextureVulkanENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics14GeometryVulkanEN3RSL6Detail9AllocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics14GeometryVulkanENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics17FramebufferVulkanEN3RSL6Detail9AllocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics17FramebufferVulkanENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics18VertexLayoutVulkanEN3RSL6Detail9AllocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics18VertexLayoutVulkanENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics19ShaderProgramVulkanEN3RSL6Detail9AllocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_emplaceIN3RBX8Graphics19ShaderProgramVulkanENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_pointerIPN3RBX8Graphics12ShaderVulkanENS_10shared_ptrINS2_6ShaderEE27__shared_ptr_default_deleteIS6_S3_EENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_pointerIPN3RBX8Graphics13TextureVulkan14DownloadBufferENS_10shared_ptrINS2_21TextureDownloadBufferEE27__shared_ptr_default_deleteIS7_S4_EENS_9allocatorIS4_EEEE
+    NSt6__ndk120__shared_ptr_pointerIPN3RBX8Graphics13TextureVulkanENS_10shared_ptrINS2_7TextureEE27__shared_ptr_default_deleteIS6_S3_EENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_pointerIPN3RBX8Graphics17FramebufferVulkanENS_10shared_ptrIS3_E27__shared_ptr_default_deleteIS3_S3_EENS_9allocatorIS3_EEEE
+    NSt6__ndk120__shared_ptr_pointerIPN3RBX8Graphics22PersistentBufferVulkanENS_10shared_ptrIS3_E27__shared_ptr_default_deleteIS3_S3_EENS_9allocatorIS3_EEEE
+    RenderEnableGlobalInstancingVulkan
+    StudioDisableVulkanGraphicsMode
+    StudioOnlyHideVulkanFromSettingsDropdown
+    SupportHeadlessDeviceVulkan
+    TextureVulkan::DownloadBuffer
+    Unable to create Vulkan device
+
+===================================================================
+[5.6] Entry points (Java_* exports and the known engine-driving natives)
+===================================================================
+Java_* exports: 597
+    Java_com_google_androidgamesdk_GameActivity_initializeNativeCode
+    Java_com_roblox_client_JNIAAssetManagerSetup_initNative
+    Java_com_roblox_client_LocalStorageManager_initStorageManagerNative
+    Java_com_roblox_client_LocalStorageManager_initStorageManagerNativeV3
+    Java_com_roblox_client_flags_FlagJniInterface_nativeGetFFlag
+    Java_com_roblox_client_flags_FlagJniInterface_nativeGetFInt
+    Java_com_roblox_client_flags_FlagJniInterface_nativeGetFString
+    Java_com_roblox_client_flags_FlagJniInterface_nativeInitializeNativeFlags
+    Java_com_roblox_client_flags_FlagJniInterface_nativeRegisterFFlag
+    Java_com_roblox_client_flags_FlagJniInterface_nativeRegisterFInt
+    Java_com_roblox_client_flags_FlagJniInterface_nativeRegisterFString
+    Java_com_roblox_client_flags_FlagJniInterface_nativeRegisterJavaFlagProvider
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeBeginPaymentsProtocolPurchase
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeBeginPaymentsProtocolPurchaseV2
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeFinishPaymentsProtocolPurchase
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeFinishPaymentsProtocolPurchaseV2
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeFinishPaymentsProtocolPurchaseWithReturn
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeInvokeStore
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativePerformSubscriptionPurchase
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeSetCheckoutSessionId
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeSetMetricsPurchaseType
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeSetPaymentSessionId
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeSetPaymentsProtocolIsInApp
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeSetProviderCurrencyCode
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeSetPurchaseId
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeSetPurchaseTokenAndPackageNamePaymentsProtocol
+    Java_com_roblox_client_purchase_IAPPurchaseManager_nativeSetUserId
+    Java_com_roblox_client_scheduledwork_OtaConfigHandler_nativeCommitOtaConfig
+    Java_com_roblox_client_scheduledwork_OtaConfigHandler_nativeGetEngineVersion
+    Java_com_roblox_client_scheduledwork_OtaConfigHandler_nativeVerifyAndPromoteBlob
+    Java_com_roblox_client_startup_MainGameActivity_nativeAppBridgeSetInitParams
+    Java_com_roblox_client_startup_MainGameActivity_nativeEnableVersionBFlagCache
+    Java_com_roblox_client_startup_MainGameActivity_nativePreloadFlagOverrides
+    Java_com_roblox_client_startup_MainGameActivity_nativeRetryInit
+    Java_com_roblox_client_startup_MainGameActivity_nativeSetAssetPath
+    Java_com_roblox_engine_jni_InputTraceBridge_nativeRecordTouchEvent
+    Java_com_roblox_engine_jni_NativeAppBridgeInterface_nativeAppBridgeAppStart__Ljava_lang_String_2Ljava_lang_String_2ZLjava_lang_String_2Ljava_lang_String_2Ljava_lang_String_2
+    Java_com_roblox_engine_jni_NativeAppBridgeInterface_setEnableConnectivityV2ForAndroid
+    Java_com_roblox_engine_jni_NativeAppBridgeInterface_setIsFirstInstall
+    Java_com_roblox_engine_jni_NativeGLInterface_enableVRVirtualInput
+    Java_com_roblox_engine_jni_NativeGLInterface_getActiveShaders
+    Java_com_roblox_engine_jni_NativeGLInterface_getIxpEnrolledExperiments
+    Java_com_roblox_engine_jni_NativeGLInterface_getRolloutFlagsInControl
+    Java_com_roblox_engine_jni_NativeGLInterface_getRolloutFlagsInVariant
+    Java_com_roblox_engine_jni_NativeGLInterface_initMaquettesSDK
+    Java_com_roblox_engine_jni_NativeGLInterface_isColdStartDeeplinkToGame
+    Java_com_roblox_engine_jni_NativeGLInterface_isVRVirtualInputFlagEnabled
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeStartLuaAppDM
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2DestroyApp
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2InitWithParams
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2LeaveGame
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2LeaveGameAfterIdle
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2OnLowMemory
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2OnLowMemoryForRenderView
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2PauseApp
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2PauseGame
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2ResumeGameWithPlatformParams
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2ReturnToLuaAppFromExperience
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2SendAppEventOnAppReady
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2SendAppEventOnGameLoaded
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2StartAppWithParams
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2StartGameWithParam
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2UpdateSurfaceGameWithPlatformParams
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2UserDidLogout
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeBroadcastConnection
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeBroadcastEventWithNamespace
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeCallMessagesFromMainThread
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeFetchLmkdProperties
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeGameGlobalInit
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeGetTextBoxInfo
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeHandleBackPressed
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeImageSavedToAlbumFinished
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeInGamePurchaseFinished
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeInGamePurchaseFinishedV2
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeInitBenchmarkSettings
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettings
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettingsSigned
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeMarketplacePurchaseFinished
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeOOAPPurchaseFinished
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeOnExperienceSessionPause
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeOnExperienceSessionResume
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeOnFragmentStart
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeOnFragmentStop
+    Java_com_roblox_engine_jni_NativeGLInterface_nativePassCurrentDisplayRefreshRate
+    Java_com_roblox_engine_jni_NativeGLInterface_nativePassDisplayLowPowerMode
+    Java_com_roblox_engine_jni_NativeGLInterface_nativePassKeyEvent
+    Java_com_roblox_engine_jni_NativeGLInterface_nativePassSupportedRefreshRates
+    Java_com_roblox_engine_jni_NativeGLInterface_nativePassText
+    Java_com_roblox_engine_jni_NativeGLInterface_nativePostClientSettingsLoadedInitialization3
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeReleaseAllRbxEventStreams
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeReleaseFocus
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeReportToDiagByCountryCode
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeReturnPressedFromOnScreenKeyboard
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeScheduleOnFirstFrame
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeSendExtendedAnalytics
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeSendExtendedAnalyticsJoinData
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeSetAppPreviousExitReasons
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeUpdateAdapterInit
+    Java_com_roblox_engine_jni_NativeGLInterface_nativeUpdateMobileHapticsState
+known engine-driving entry points present:
+    FOUND: initializeNativeCode
+    FOUND: nativeAppBridgeSetInitParams
+    FOUND: nativeAppBridgeStartLuaAppDM
+    FOUND: nativeAppBridgeV2InitWithParams
+    FOUND: nativeAppBridgeV2StartAppWithParams
+    FOUND: nativePreloadFlagOverrides
+    FOUND: nativeRetryInit
+    FOUND: nativeSetAssetPath
+    FOUND: nativeSetBaseDataDirectories
+    FOUND: nativeSetCacheDirectory
+    FOUND: nativeSetDeviceInfo
+    FOUND: nativeSetExternalDirectory
+    FOUND: nativeSetFilesDirectory
+    FOUND: nativeSetMultipleCookies
+    FOUND: nativeSetRobloxChannel
+    FOUND: nativeSetRobloxVersion
+    FOUND: nativeSetUserId
+    FOUND: updateOnSetCookieHandler
+    (matched 18 of 26 known names; names may be prefixed by JNI class paths)
+other native*/surface entry points (first 60):
+
+===================================================================
+[5.7] Jaguar-hostile instructions (BMI2 / AVX2 / FMA3) — objdump mnemonic scan
+===================================================================
+(Jaguar: no BMI2, no AVX2, no FMA3. Any hit = SIGILL on the PS4 CPU unless emulated, e.g. Cordial's libbadcpu.)
+BMI2 instruction occurrences:  0
+AVX2 instruction occurrences:  15453
+        127 vpblendd
+         33 vpbroadcastb
+        174 vpbroadcastd
+        164 vpbroadcastq
+         85 vpbroadcastw
+         36 vperm2i128
+         30 vpermd
+        282 vpermq
+         70 vpsadbw
+         38 vpsllvq
+         38 vpsrlvq
+          9 vpabsw
+          6 vpaddb
+       2607 vpaddd
+        796 vpaddq
+         73 vpaddsw
+          4 vpaddusw
+        593 vpaddw
+         60 vpalignr
+        254 vpand
+         53 vpandn
+        138 vpandq
+         75 vpavgb
+         10 vpavgw
+         30 vpcmpeqb
+         35 vpcmpeqd
+          6 vpcmpeqq
+         69 vpcmpequq
+          2 vpcmpeqw
+          4 vpcmpgtd
+         31 vpcmpgtw
+         20 vpmulhuw
+         14 vpmulhw
+         12 vpmullw
+        633 vpmuludq
+        452 vpor
+        606 vpshufb
+        619 vpslld
+         18 vpslldq
+         34 vpsllq
+         73 vpsllw
+        688 vpsrad
+        170 vpsraw
+        809 vpsrld
+         46 vpsrldq
+        235 vpsrlq
+        120 vpsrlw
+         44 vpsubb
+        126 vpsubd
+         69 vpsubq
+         14 vpsubsw
+        417 vpsubw
+       1632 vpxor
+        238 vpxord
+       2432 vpxorq
+FMA3 instruction occurrences:  0
+NOTE: mnemonic grep is an approximation (it misses encodings with unusual suffixes and counts every occurrence). A nonzero count is the decision point; zero is strong evidence the CPU can run the binary.
+
+===================================================================
+[5.8] Segment alignment (PS4 mapping granularity is 0x4000)
+===================================================================
+$ readelf -lW /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libroblox.so
+
+Elf file type is DYN (Shared object file)
+Entry point 0x0
+There are 9 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x0001f8 0x0001f8 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x6e21d60 0x6e21d60 R E 0x4000
+  LOAD           0x6e21d80 0x0000000006e25d80 0x0000000006e25d80 0x548c90 0x549280 RW  0x4000
+  LOAD           0x736aa80 0x0000000007372a80 0x0000000007372a80 0x0d6760 0x10a39b8 RW  0x4000
+  DYNAMIC        0x7368390 0x000000000736c390 0x000000000736c390 0x000230 0x000230 RW  0x8
+  GNU_RELRO      0x6e21d80 0x0000000006e25d80 0x0000000006e25d80 0x548c90 0x549280 R   0x1
+  GNU_EH_FRAME   0x105fb40 0x000000000105fb40 0x000000000105fb40 0x1c65e4 0x1c65e4 R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x0
+  NOTE           0x000238 0x0000000000000238 0x0000000000000238 0x0000dc 0x0000dc R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .note.android.ident .note.crashpad.info .note.gnu.build-id .dynsym .gnu.version .gnu.version_d .gnu.version_r .gnu.hash .dynstr .rela.dyn .rela.plt .rodata .gcc_except_table protodesc_cold .eh_frame_hdr .eh_frame .text .init malloc_hook .plt 
+   02     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding 
+   03     .data ls_rbx_fflags ls_rbx_fvers pb_defaults ls_rbx_fstates ls_rbx_dyninit3 ls_rbx_cls_meta ls_rbx_mem_meta ls_rbx_dyninit6 ls_rbx_dyninit2 ls_rbx_dyninit5 .bss 
+   04     .dynamic 
+   05     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding 
+   06     .eh_frame_hdr 
+   07     
+   08     .note.android.ident .note.crashpad.info .note.gnu.build-id 
+   None   .comment .shstrtab 
+
+===================================================================
+[6] FILE: /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libsurface_util_jni.so
+===================================================================
+sha256: 84d8ca201f2160b2ca3a5bd2886994f7287ee7cd09fe73b081f5b236dda8496d
+size:   4912 bytes
+
+===================================================================
+[6.1] ELF identity
+===================================================================
+$ readelf -h /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libsurface_util_jni.so
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Shared object file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          3504 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         8
+  Size of section headers:           64 (bytes)
+  Number of section headers:         22
+  Section header string table index: 21
+
+===================================================================
+[6.2] DT_NEEDED (dynamic library dependencies)
+===================================================================
+$ readelf -d /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libsurface_util_jni.so
+Dynamic section at offset 0x9d8 contains 28 entries:
+  Tag                Type           Name/Value
+  0x0000000000000001 (NEEDED)       Shared library: [libandroid.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libm.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libdl.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libc.so]
+  0x000000000000000e (SONAME)       Library soname: [libsurface_util_jni.so]
+  0x000000000000001e (FLAGS)        BIND_NOW 
+  0x000000006ffffffb (FLAGS_1)      NOW 
+  0x0000000000000007 (RELA)         0x5a8
+  0x0000000000000008 (RELASZ)       72 (bytes)
+  0x0000000000000009 (RELAENT)      24 (bytes)
+  0x000000006ffffff9 (RELACOUNT)    3
+  0x0000000000000017 (JMPREL)       0x5f0
+  0x0000000000000002 (PLTRELSZ)     216 (bytes)
+  0x0000000000000003 (PLTGOT)       0x4b98
+  0x0000000000000014 (PLTREL)       RELA
+  0x0000000000000006 (SYMTAB)       0x2c0
+  0x000000000000000b (SYMENT)       24 (bytes)
+  0x0000000000000005 (STRTAB)       0x458
+  0x000000000000000a (STRSZ)        329 (bytes)
+  0x000000006ffffef5 (GNU_HASH)     0x438
+  0x000000000000001a (FINI_ARRAY)   0x49c8
+  0x000000000000001c (FINI_ARRAYSZ) 16 (bytes)
+  0x000000006ffffff0 (VERSYM)       0x3c8
+  0x000000006ffffffc (VERDEF)       0x3e0
+  0x000000006ffffffd (VERDEFNUM)    2
+  0x000000006ffffffe (VERNEED)      0x418
+  0x000000006fffffff (VERNEEDNUM)   1
+  0x0000000000000000 (NULL)         0x0
+NEEDED count: 4
+
+===================================================================
+[6.3] Undefined dynamic symbols (imports)
+===================================================================
+total undefined: 9   gl*: 0   egl*: 0   vk*(imported): 0   android/JNI-ish: 5
+
+===================================================================
+[6.4] gl* imports checked against the OpenGL ES 2.0 function list
+===================================================================
+ES2-list functions imported: 0
+ES3-ONLY functions imported: 0  -> these CANNOT run on an ES2-class backend (Piglet is ES2-class):
+extension/unknown gl* imports (usually via eglGetProcAddress): 0
+
+===================================================================
+[6.5] Vulkan-related strings (Vulkan is dlopen'd; imports will not show it)
+===================================================================
+libvulkan-ish dlopen target strings: 0
+VK_* extension/version strings: 0
+vk* function-name strings: 0
+other 'vulkan' strings (first 80): 0
+
+===================================================================
+[6.6] Entry points (Java_* exports and the known engine-driving natives)
+===================================================================
+Java_* exports: 1
+    Java_androidx_camera_core_impl_utils_SurfaceUtil_nativeGetSurfaceInfo
+known engine-driving entry points present:
+    (matched 0 of 26 known names; names may be prefixed by JNI class paths)
+other native*/surface entry points (first 60):
+
+===================================================================
+[6.7] Jaguar-hostile instructions (BMI2 / AVX2 / FMA3) — objdump mnemonic scan
+===================================================================
+(Jaguar: no BMI2, no AVX2, no FMA3. Any hit = SIGILL on the PS4 CPU unless emulated, e.g. Cordial's libbadcpu.)
+BMI2 instruction occurrences:  0
+AVX2 instruction occurrences:  0
+FMA3 instruction occurrences:  0
+NOTE: mnemonic grep is an approximation (it misses encodings with unusual suffixes and counts every occurrence). A nonzero count is the decision point; zero is strong evidence the CPU can run the binary.
+
+===================================================================
+[6.8] Segment alignment (PS4 mapping granularity is 0x4000)
+===================================================================
+$ readelf -lW /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libsurface_util_jni.so
+
+Elf file type is DYN (Shared object file)
+Entry point 0x0
+There are 8 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x0001c0 0x0001c0 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x0009c0 0x0009c0 R E 0x4000
+  LOAD           0x0009c0 0x00000000000049c0 0x00000000000049c0 0x000238 0x000640 RW  0x4000
+  DYNAMIC        0x0009d8 0x00000000000049d8 0x00000000000049d8 0x0001c0 0x0001c0 RW  0x8
+  GNU_RELRO      0x0009c0 0x00000000000049c0 0x00000000000049c0 0x000238 0x000640 R   0x1
+  GNU_EH_FRAME   0x0006c8 0x00000000000006c8 0x00000000000006c8 0x000044 0x000044 R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x0
+  NOTE           0x000200 0x0000000000000200 0x0000000000000200 0x0000bc 0x0000bc R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .note.android.ident .note.gnu.build-id .dynsym .gnu.version .gnu.version_d .gnu.version_r .gnu.hash .dynstr .rela.dyn .rela.plt .eh_frame_hdr .eh_frame .text .plt 
+   02     .data.rel.ro .fini_array .dynamic .got.plt .relro_padding 
+   03     .dynamic 
+   04     .data.rel.ro .fini_array .dynamic .got.plt .relro_padding 
+   05     .eh_frame_hdr 
+   06     
+   07     .note.android.ident .note.gnu.build-id 
+   None   .comment .shstrtab 
+
+===================================================================
+[7] FILE: /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libtrampoline.so
+===================================================================
+sha256: cb176fc08ae392022275773961c2b95df95fcdce716bf219ab3ca245369d8020
+size:   4920 bytes
+
+===================================================================
+[7.1] ELF identity
+===================================================================
+$ readelf -h /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libtrampoline.so
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Shared object file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x4760
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          3384 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         11
+  Size of section headers:           64 (bytes)
+  Number of section headers:         24
+  Section header string table index: 23
+
+===================================================================
+[7.2] DT_NEEDED (dynamic library dependencies)
+===================================================================
+$ readelf -d /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libtrampoline.so
+Dynamic section at offset 0x9a0 contains 24 entries:
+  Tag                Type         Name/Value
+  0x0000000000000001 (NEEDED)     Shared library: [liblog.so]
+  0x0000000000000001 (NEEDED)     Shared library: [libdl.so]
+  0x0000000000000001 (NEEDED)     Shared library: [libc.so]
+  0x000000000000001e (FLAGS)      BIND_NOW 
+  0x000000006ffffffb (FLAGS_1)    NOW PIE 
+  0x0000000000000015 (DEBUG)      0x0
+  0x0000000000000007 (RELA)       0x540
+  0x0000000000000008 (RELASZ)     48 (bytes)
+  0x0000000000000009 (RELAENT)    24 (bytes)
+  0x000000006ffffff9 (RELACOUNT)  2
+  0x0000000000000017 (JMPREL)     0x570
+  0x0000000000000002 (PLTRELSZ)   168 (bytes)
+  0x0000000000000003 (PLTGOT)     0x8b28
+  0x0000000000000014 (PLTREL)     RELA
+  0x0000000000000006 (SYMTAB)     0x358
+  0x000000000000000b (SYMENT)     24 (bytes)
+  0x0000000000000005 (STRTAB)     0x4cc
+  0x000000000000000a (STRSZ)      116 (bytes)
+  0x000000006ffffef5 (GNU_HASH)   0x468
+  0x0000000000000004 (HASH)       0x484
+  0x000000006ffffff0 (VERSYM)     0x418
+  0x000000006ffffffe (VERNEED)    0x428
+  0x000000006fffffff (VERNEEDNUM) 2
+  0x0000000000000000 (NULL)       0x0
+NEEDED count: 3
+
+===================================================================
+[7.3] Undefined dynamic symbols (imports)
+===================================================================
+total undefined: 7   gl*: 0   egl*: 0   vk*(imported): 0   android/JNI-ish: 1
+
+===================================================================
+[7.4] gl* imports checked against the OpenGL ES 2.0 function list
+===================================================================
+ES2-list functions imported: 0
+ES3-ONLY functions imported: 0  -> these CANNOT run on an ES2-class backend (Piglet is ES2-class):
+extension/unknown gl* imports (usually via eglGetProcAddress): 0
+
+===================================================================
+[7.5] Vulkan-related strings (Vulkan is dlopen'd; imports will not show it)
+===================================================================
+libvulkan-ish dlopen target strings: 0
+VK_* extension/version strings: 0
+vk* function-name strings: 0
+other 'vulkan' strings (first 80): 0
+
+===================================================================
+[7.6] Entry points (Java_* exports and the known engine-driving natives)
+===================================================================
+Java_* exports: 0
+known engine-driving entry points present:
+    (matched 0 of 26 known names; names may be prefixed by JNI class paths)
+other native*/surface entry points (first 60):
+
+===================================================================
+[7.7] Jaguar-hostile instructions (BMI2 / AVX2 / FMA3) — objdump mnemonic scan
+===================================================================
+(Jaguar: no BMI2, no AVX2, no FMA3. Any hit = SIGILL on the PS4 CPU unless emulated, e.g. Cordial's libbadcpu.)
+BMI2 instruction occurrences:  0
+AVX2 instruction occurrences:  0
+FMA3 instruction occurrences:  0
+NOTE: mnemonic grep is an approximation (it misses encodings with unusual suffixes and counts every occurrence). A nonzero count is the decision point; zero is strong evidence the CPU can run the binary.
+
+===================================================================
+[7.8] Segment alignment (PS4 mapping granularity is 0x4000)
+===================================================================
+$ readelf -lW /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libtrampoline.so
+
+Elf file type is DYN (Shared object file)
+Entry point 0x4760
+There are 11 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x000268 0x000268 R   0x8
+  INTERP         0x0002a8 0x00000000000002a8 0x00000000000002a8 0x000015 0x000015 R   0x1
+      [Requesting program interpreter: /system/bin/linker64]
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x00075c 0x00075c R   0x4000
+  LOAD           0x000760 0x0000000000004760 0x0000000000004760 0x000240 0x000240 R E 0x4000
+  LOAD           0x0009a0 0x00000000000089a0 0x00000000000089a0 0x0001d8 0x000660 RW  0x4000
+  LOAD           0x000b80 0x000000000000cb80 0x000000000000cb80 0x000018 0x000020 RW  0x4000
+  DYNAMIC        0x0009a0 0x00000000000089a0 0x00000000000089a0 0x000180 0x000180 RW  0x8
+  GNU_RELRO      0x0009a0 0x00000000000089a0 0x00000000000089a0 0x0001d8 0x000660 R   0x1
+  GNU_EH_FRAME   0x000670 0x0000000000000670 0x0000000000000670 0x000034 0x000034 R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x0
+  NOTE           0x0002c0 0x00000000000002c0 0x00000000000002c0 0x000098 0x000098 R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .interp 
+   02     .interp .note.android.ident .dynsym .gnu.version .gnu.version_r .gnu.hash .hash .dynstr .rela.dyn .rela.plt .rodata .eh_frame_hdr .eh_frame 
+   03     .text .plt 
+   04     .dynamic .got .got.plt .relro_padding 
+   05     .data .bss 
+   06     .dynamic 
+   07     .dynamic .got .got.plt .relro_padding 
+   08     .eh_frame_hdr 
+   09     
+   10     .note.android.ident 
+   None   .comment .shstrtab 
+
+===================================================================
+[8] FILE: /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libzstd-jni-1.5.7-6.so
+===================================================================
+sha256: a46e460d8a6b1fde9865806812ddcf1d958bb5bbc7d96f984ba6b75730068990
+size:   726088 bytes
+
+===================================================================
+[8.1] ELF identity
+===================================================================
+$ readelf -h /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libzstd-jni-1.5.7-6.so
+ELF Header:
+  Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              DYN (Shared object file)
+  Machine:                           Advanced Micro Devices X86-64
+  Version:                           0x1
+  Entry point address:               0x0
+  Start of program headers:          64 (bytes into file)
+  Start of section headers:          724488 (bytes into file)
+  Flags:                             0x0
+  Size of this header:               64 (bytes)
+  Size of program headers:           56 (bytes)
+  Number of program headers:         8
+  Size of section headers:           64 (bytes)
+  Number of section headers:         25
+  Section header string table index: 24
+
+===================================================================
+[8.2] DT_NEEDED (dynamic library dependencies)
+===================================================================
+$ readelf -d /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libzstd-jni-1.5.7-6.so
+Dynamic section at offset 0xafdb8 contains 25 entries:
+  Tag                Type           Name/Value
+  0x0000000000000003 (PLTGOT)       0xb3fe8
+  0x0000000000000002 (PLTRELSZ)     9120 (bytes)
+  0x0000000000000017 (JMPREL)       0xc5e0
+  0x0000000000000014 (PLTREL)       RELA
+  0x0000000000000007 (RELA)         0xbe18
+  0x0000000000000008 (RELASZ)       1992 (bytes)
+  0x0000000000000009 (RELAENT)      24 (bytes)
+  0x000000006ffffff9 (RELACOUNT)    23
+  0x0000000000000006 (SYMTAB)       0x298
+  0x000000000000000b (SYMENT)       24 (bytes)
+  0x0000000000000005 (STRTAB)       0x4990
+  0x000000000000000a (STRSZ)        23131 (bytes)
+  0x0000000000000004 (HASH)         0xa3f0
+  0x0000000000000001 (NEEDED)       Shared library: [libm.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libdl.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libc.so]
+  0x000000000000000e (SONAME)       Library soname: [libzstd-jni-1.5.7-6.so]
+  0x000000000000001a (FINI_ARRAY)   0xb3b00
+  0x000000000000001c (FINI_ARRAYSZ) 16 (bytes)
+  0x000000006ffffff0 (VERSYM)       0xb7f0
+  0x000000006ffffffc (VERDEF)       0xbddc
+  0x000000006ffffffd (VERDEFNUM)    1
+  0x000000006ffffffe (VERNEED)      0xbdf8
+  0x000000006fffffff (VERNEEDNUM)   1
+  0x0000000000000000 (NULL)         0x0
+NEEDED count: 3
+
+===================================================================
+[8.3] Undefined dynamic symbols (imports)
+===================================================================
+total undefined: 28   gl*: 0   egl*: 0   vk*(imported): 0   android/JNI-ish: 0
+
+===================================================================
+[8.4] gl* imports checked against the OpenGL ES 2.0 function list
+===================================================================
+ES2-list functions imported: 0
+ES3-ONLY functions imported: 0  -> these CANNOT run on an ES2-class backend (Piglet is ES2-class):
+extension/unknown gl* imports (usually via eglGetProcAddress): 0
+
+===================================================================
+[8.5] Vulkan-related strings (Vulkan is dlopen'd; imports will not show it)
+===================================================================
+libvulkan-ish dlopen target strings: 0
+VK_* extension/version strings: 0
+vk* function-name strings: 0
+other 'vulkan' strings (first 80): 0
+
+===================================================================
+[8.6] Entry points (Java_* exports and the known engine-driving natives)
+===================================================================
+Java_* exports: 148
+    Java_com_github_luben_zstd_ZstdBufferDecompressingStreamNoFinalizer_createDStreamNative
+    Java_com_github_luben_zstd_ZstdBufferDecompressingStreamNoFinalizer_decompressStreamNative
+    Java_com_github_luben_zstd_ZstdBufferDecompressingStreamNoFinalizer_freeDStreamNative
+    Java_com_github_luben_zstd_ZstdBufferDecompressingStreamNoFinalizer_initDStreamNative
+    Java_com_github_luben_zstd_ZstdBufferDecompressingStreamNoFinalizer_recommendedDOutSizeNative
+    Java_com_github_luben_zstd_ZstdCompressCtx_compressByteArray0
+    Java_com_github_luben_zstd_ZstdCompressCtx_compressDirectByteBuffer0
+    Java_com_github_luben_zstd_ZstdCompressCtx_compressDirectByteBufferStream0
+    Java_com_github_luben_zstd_ZstdCompressCtx_free
+    Java_com_github_luben_zstd_ZstdCompressCtx_getFrameProgression0
+    Java_com_github_luben_zstd_ZstdCompressCtx_init
+    Java_com_github_luben_zstd_ZstdCompressCtx_loadCDict0
+    Java_com_github_luben_zstd_ZstdCompressCtx_loadCDictFast0
+    Java_com_github_luben_zstd_ZstdCompressCtx_reset0
+    Java_com_github_luben_zstd_ZstdCompressCtx_setChecksum0
+    Java_com_github_luben_zstd_ZstdCompressCtx_setContentSize0
+    Java_com_github_luben_zstd_ZstdCompressCtx_setDictID0
+    Java_com_github_luben_zstd_ZstdCompressCtx_setLevel0
+    Java_com_github_luben_zstd_ZstdCompressCtx_setPledgedSrcSize0
+    Java_com_github_luben_zstd_ZstdDecompressCtx_decompressByteArray0
+    Java_com_github_luben_zstd_ZstdDecompressCtx_decompressByteArrayToDirectByteBuffer0
+    Java_com_github_luben_zstd_ZstdDecompressCtx_decompressDirectByteBuffer0
+    Java_com_github_luben_zstd_ZstdDecompressCtx_decompressDirectByteBufferStream0
+    Java_com_github_luben_zstd_ZstdDecompressCtx_decompressDirectByteBufferToByteArray0
+    Java_com_github_luben_zstd_ZstdDecompressCtx_free
+    Java_com_github_luben_zstd_ZstdDecompressCtx_init
+    Java_com_github_luben_zstd_ZstdDecompressCtx_loadDDict0
+    Java_com_github_luben_zstd_ZstdDecompressCtx_loadDDictFast0
+    Java_com_github_luben_zstd_ZstdDecompressCtx_reset0
+    Java_com_github_luben_zstd_ZstdDictCompress_free
+    Java_com_github_luben_zstd_ZstdDictCompress_init
+    Java_com_github_luben_zstd_ZstdDictCompress_initDirect
+    Java_com_github_luben_zstd_ZstdDictDecompress_free
+    Java_com_github_luben_zstd_ZstdDictDecompress_init
+    Java_com_github_luben_zstd_ZstdDictDecompress_initDirect
+    Java_com_github_luben_zstd_ZstdDirectBufferCompressingStreamNoFinalizer_compressDirectByteBuffer
+    Java_com_github_luben_zstd_ZstdDirectBufferCompressingStreamNoFinalizer_createCStream
+    Java_com_github_luben_zstd_ZstdDirectBufferCompressingStreamNoFinalizer_endStream
+    Java_com_github_luben_zstd_ZstdDirectBufferCompressingStreamNoFinalizer_flushStream
+    Java_com_github_luben_zstd_ZstdDirectBufferCompressingStreamNoFinalizer_freeCStream
+    Java_com_github_luben_zstd_ZstdDirectBufferCompressingStreamNoFinalizer_initCStream
+    Java_com_github_luben_zstd_ZstdDirectBufferCompressingStreamNoFinalizer_initCStreamWithDict
+    Java_com_github_luben_zstd_ZstdDirectBufferCompressingStreamNoFinalizer_initCStreamWithFastDict
+    Java_com_github_luben_zstd_ZstdDirectBufferCompressingStreamNoFinalizer_recommendedCOutSize
+    Java_com_github_luben_zstd_ZstdDirectBufferDecompressingStreamNoFinalizer_createDStreamNative
+    Java_com_github_luben_zstd_ZstdDirectBufferDecompressingStreamNoFinalizer_decompressStreamNative
+    Java_com_github_luben_zstd_ZstdDirectBufferDecompressingStreamNoFinalizer_freeDStreamNative
+    Java_com_github_luben_zstd_ZstdDirectBufferDecompressingStreamNoFinalizer_initDStreamNative
+    Java_com_github_luben_zstd_ZstdDirectBufferDecompressingStreamNoFinalizer_recommendedDOutSizeNative
+    Java_com_github_luben_zstd_ZstdInputStreamNoFinalizer_createDStream
+    Java_com_github_luben_zstd_ZstdInputStreamNoFinalizer_decompressStream
+    Java_com_github_luben_zstd_ZstdInputStreamNoFinalizer_freeDStream
+    Java_com_github_luben_zstd_ZstdInputStreamNoFinalizer_initDStream
+    Java_com_github_luben_zstd_ZstdInputStreamNoFinalizer_recommendedDInSize
+    Java_com_github_luben_zstd_ZstdInputStreamNoFinalizer_recommendedDOutSize
+    Java_com_github_luben_zstd_ZstdOutputStreamNoFinalizer_compressStream
+    Java_com_github_luben_zstd_ZstdOutputStreamNoFinalizer_createCStream
+    Java_com_github_luben_zstd_ZstdOutputStreamNoFinalizer_endStream
+    Java_com_github_luben_zstd_ZstdOutputStreamNoFinalizer_flushStream
+    Java_com_github_luben_zstd_ZstdOutputStreamNoFinalizer_freeCStream
+    Java_com_github_luben_zstd_ZstdOutputStreamNoFinalizer_recommendedCOutSize
+    Java_com_github_luben_zstd_ZstdOutputStreamNoFinalizer_resetCStream
+    Java_com_github_luben_zstd_Zstd_blockSizeMax
+    Java_com_github_luben_zstd_Zstd_chainLogMax
+    Java_com_github_luben_zstd_Zstd_chainLogMin
+    Java_com_github_luben_zstd_Zstd_compressBound
+    Java_com_github_luben_zstd_Zstd_compressDirectByteBufferFastDict0
+    Java_com_github_luben_zstd_Zstd_compressFastDict0
+    Java_com_github_luben_zstd_Zstd_compressUnsafe
+    Java_com_github_luben_zstd_Zstd_decompressDirectByteBufferFastDict0
+    Java_com_github_luben_zstd_Zstd_decompressFastDict0
+    Java_com_github_luben_zstd_Zstd_decompressUnsafe
+    Java_com_github_luben_zstd_Zstd_decompressedDirectByteBufferSize
+    Java_com_github_luben_zstd_Zstd_decompressedSize0
+    Java_com_github_luben_zstd_Zstd_defaultCompressionLevel
+    Java_com_github_luben_zstd_Zstd_errChecksumWrong
+    Java_com_github_luben_zstd_Zstd_errCorruptionDetected
+    Java_com_github_luben_zstd_Zstd_errDictionaryCorrupted
+    Java_com_github_luben_zstd_Zstd_errDictionaryCreationFailed
+    Java_com_github_luben_zstd_Zstd_errDictionaryWrong
+    Java_com_github_luben_zstd_Zstd_errDstBufferNull
+    Java_com_github_luben_zstd_Zstd_errDstSizeTooSmall
+    Java_com_github_luben_zstd_Zstd_errFrameParameterUnsupported
+    Java_com_github_luben_zstd_Zstd_errFrameParameterWindowTooLarge
+    Java_com_github_luben_zstd_Zstd_errGeneric
+    Java_com_github_luben_zstd_Zstd_errInitMissing
+    Java_com_github_luben_zstd_Zstd_errMaxSymbolValueTooLarge
+    Java_com_github_luben_zstd_Zstd_errMaxSymbolValueTooSmall
+    Java_com_github_luben_zstd_Zstd_errMemoryAllocation
+    Java_com_github_luben_zstd_Zstd_errNoError
+    Java_com_github_luben_zstd_Zstd_errParameterOutOfBound
+    Java_com_github_luben_zstd_Zstd_errParameterUnsupported
+    Java_com_github_luben_zstd_Zstd_errPrefixUnknown
+    Java_com_github_luben_zstd_Zstd_errSrcSizeWrong
+    Java_com_github_luben_zstd_Zstd_errStageWrong
+    Java_com_github_luben_zstd_Zstd_errTableLogTooLarge
+    Java_com_github_luben_zstd_Zstd_errVersionUnsupported
+    Java_com_github_luben_zstd_Zstd_errWorkSpaceTooSmall
+    Java_com_github_luben_zstd_Zstd_findDirectByteBufferFrameCompressedSize
+    Java_com_github_luben_zstd_Zstd_findFrameCompressedSize0
+known engine-driving entry points present:
+    (matched 0 of 26 known names; names may be prefixed by JNI class paths)
+other native*/surface entry points (first 60):
+
+===================================================================
+[8.7] Jaguar-hostile instructions (BMI2 / AVX2 / FMA3) — objdump mnemonic scan
+===================================================================
+(Jaguar: no BMI2, no AVX2, no FMA3. Any hit = SIGILL on the PS4 CPU unless emulated, e.g. Cordial's libbadcpu.)
+BMI2 instruction occurrences:  0
+AVX2 instruction occurrences:  0
+FMA3 instruction occurrences:  0
+NOTE: mnemonic grep is an approximation (it misses encodings with unusual suffixes and counts every occurrence). A nonzero count is the decision point; zero is strong evidence the CPU can run the binary.
+
+===================================================================
+[8.8] Segment alignment (PS4 mapping granularity is 0x4000)
+===================================================================
+$ readelf -lW /data/data/com.termux/files/home/axiom_apk/x86_64/lib/x86_64/libzstd-jni-1.5.7-6.so
+
+Elf file type is DYN (Shared object file)
+Entry point 0x0
+There are 8 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x0001c0 0x0001c0 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x0acc58 0x0acc58 R E 0x4000
+  LOAD           0x0afb00 0x00000000000b3b00 0x00000000000b3b00 0x0010e8 0x00117c RW  0x4000
+  DYNAMIC        0x0afdb8 0x00000000000b3db8 0x00000000000b3db8 0x0001e0 0x0001e0 RW  0x8
+  NOTE           0x000200 0x0000000000000200 0x0000000000000200 0x000098 0x000098 R   0x2
+  GNU_EH_FRAME   0x0aa91c 0x00000000000aa91c 0x00000000000aa91c 0x00233c 0x00233c R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x10
+  GNU_RELRO      0x0afb00 0x00000000000b3b00 0x00000000000b3b00 0x000500 0x000500 RW  0x10
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .note.android.ident .dynsym .dynstr .hash .gnu.version .gnu.version_d .gnu.version_r .rela.dyn .rela.plt .plt .text .rodata .eh_frame .eh_frame_hdr 
+   02     .fini_array .data.rel.ro .dynamic .got .got.plt .data .bss 
+   03     .dynamic 
+   04     .note.android.ident 
+   05     .eh_frame_hdr 
+   06     
+   07     .fini_array .data.rel.ro .dynamic .got 
+   None   .comment .note.gnu.gold-version .shstrtab 
+
+===================================================================
+SUMMARY across all 8 files
+===================================================================
+ES2-list gl* imports total:            74
+ES3-ONLY gl* imports total:            0   (0 = an ES2-class backend could in principle serve this build; >0 = it cannot)
+Vulkan-related strings total:          650   (0 = no evidence the client even ships a Vulkan path; >0 = list which kinds above)
+BMI2 / AVX2 / FMA3 occurrences:        0 / 20236 / 0   (any >0 = Jaguar needs instruction emulation)
+
+Paste the whole report back into the project (do NOT commit the libraries).
+The report contains symbol/string names only — no proprietary code or assets.

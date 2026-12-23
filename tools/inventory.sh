@@ -82,8 +82,9 @@ glCheckFramebufferStatus glClear glClearColor glClearDepthf glClearStencil
 glColorMask glCompileShader glCompressedTexImage2D glCompressedTexSubImage2D
 glCopyTexImage2D glCopyTexSubImage2D glCreateBuffer glCreateFramebuffer
 glCreateProgram glCreateRenderbuffer glCreateShader glCreateTexture
-glCullFace glDeleteBuffer glDeleteFramebuffer glDeleteProgram glDeleteRenderbuffer
-glDeleteShader glDeleteTexture glDepthFunc glDepthMask glDepthRangf glDepthRangef
+glCullFace glDeleteBuffer glDeleteBuffers glDeleteFramebuffer glDeleteFramebuffers
+glDeleteProgram glDeleteRenderbuffer glDeleteRenderbuffers glDeleteShader
+glDeleteTexture glDeleteTextures glDepthFunc glDepthMask glDepthRangf glDepthRangef
 glDetachShader glDisable glDisableVertexAttribArray glDrawArrays glDrawElements
 glEnable glEnableVertexAttribArray glFinish glFlush glFramebufferRenderbuffer
 glFramebufferTexture2D glFrontFace glGenBuffers glGenFramebuffers glGenRenderbuffers
@@ -228,7 +229,9 @@ EOF
 
   # Entry point names (defined dynamic symbols)
   section "[$i.6] Entry points (Java_* exports and the known engine-driving natives)"
-  jni_exp="$(nm -D --defined-only "$f" 2>/dev/null | awk '$2=="T"||$2=="W"||$3=="T"||$3=="W"{print $NF}' | grep '^Java_' | LC_ALL=C sort -u)"
+  # Strip the ELF symbol-version suffix (e.g. "@@LIBROBLOX") before matching, or
+  # every versioned Java_* export misses the known-entry-point comparison.
+  jni_exp="$(nm -D --defined-only "$f" 2>/dev/null | awk '$2=="T"||$2=="W"||$3=="T"||$3=="W"{print $NF}' | grep '^Java_' | sed 's/@.*//' | LC_ALL=C sort -u)"
   line "Java_* exports: $(printf '%s\n' "$jni_exp" | grep -c . || true)"
   printf '%s\n' "$jni_exp" | head -100 | while IFS= read -r s; do [ -n "$s" ] && line "    $s"; done
   line "known engine-driving entry points present:"
