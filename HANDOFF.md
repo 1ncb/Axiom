@@ -35,7 +35,7 @@ console run have not happened yet.
 - 2026-12-23 - `tests/fake_jni_host_test.cpp`, `tests/Makefile` - host test for
   table completeness, strings, methods, RegisterNatives, arrays, fields, exceptions.
 - 2026-12-23 - `spikes/P4/{spike_p4.cpp,Makefile}` - TITLE_ID `AXIS00005`,
-  content id `IV0000-AXIS00005_00-JNIBRINGUP00000`; `Makefile` builds P4.
+  content id `IV0000-AXIS00005_00-JNIBRINGUP000000`; `Makefile` builds P4.
 - 2026-12-23 - `docs/PRIOR-ART.md` - pins, licenses, reusable files, startup order,
   PS5 assumptions not to carry, version comparison.
 - 2026-12-23 - `docs/PHASE4-JNI.md` - AVX2 gate, fake JNI policy, startup order,
@@ -60,7 +60,7 @@ console run have not happened yet.
 
 ## What the user must do next
 1. Wait for CI, then download the `Axiom` artifact from this push's run.
-2. Extract `IV0000-AXIS00005_00-JNIBRINGUP00000.pkg`, FTP it to `/data/pkg`
+2. Extract `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`, FTP it to `/data/pkg`
    on the console, and install it from GoldHEN's menu (S0 route).
 3. Make sure `/data/axiom/lib/` holds the APK's x86_64 libraries (including
    `libroblox.so`) and `/data/axiom/assets/` holds the extracted assets.
