@@ -18,10 +18,11 @@ console run have not happened yet.
 
 ## Repo state
 - GitHub account and repo: 1ncb/Axiom, branch `main`
-- Latest commits: `9cb2f05` (docs: Phase 4 prior art), `f0bb2aa` (P4 probe),
-  `6b5cd1e` (fake JNI), `5f5681b` (AVX2 guard/CPU audit); handoff commit follows.
-- CI: **pending** for this push (checked after pushing). Previous known green:
-  run `51422463198` on `c4bcb12`.
+- Latest commits: `a4a46f1` (P4 content id fix), `35add1d` (sigaction slot),
+  `9cb2f05` (docs: Phase 4 prior art), `f0bb2aa` (P4 probe), `6b5cd1e` (fake
+  JNI), `5f5681b` (AVX2 guard/CPU audit); this handoff commit follows.
+- CI: **GREEN** - run `51429519447` on `a4a46f1` (jobs: build, s1v-vulkan,
+  s3-tls all success), https://github.com/1ncb/Axiom/actions/runs/51429519447
 - Toolchain: OpenOrbis SDK v0.5.4; Android NDK r28c for guest-side ABI facts.
 
 ## Files created or changed
@@ -53,7 +54,7 @@ console run have not happened yet.
 | Existing shim/loader host tests still pass | **VERIFIED (host)** | `make -C tests run`: `RESULT: PASS`, 505/505 P1 imports |
 | CPU audit reports the real CPU, never a spoof | **VERIFIED (code)** / console UNVERIFIED | CPUID + `/proc/cpuinfo`; shims only spoof Android build properties |
 | AVX2 is behind CPUID dispatch | **UNVERIFIED - gate open** | `docs/S4-avx2-dispatch-20261223.md`: 0 guarded AVX2 functions; runtime guard will name any SIGILL |
-| P4 cross-builds with OpenOrbis v0.5.4 | **UNVERIFIED** | CI `make` (build job); host syntax check passed locally |
+| P4 cross-builds with OpenOrbis v0.5.4 | **VERIFIED** | CI run `51429519447` build job success (P4 elf, fself and pkg); host syntax check also passed |
 | P4 runs and reaches `initializeNativeCode` on console | **UNVERIFIED** | Needs the user's P4 run |
 | Startup call order is correct for 2.750.2046 | **ASSUMED (prior art)** | Derived from ProsperoBlox `gameactivity_host.c`; the P4 log decides |
 | `ls_rbx_dyninit*` reached | **NOT REACHED** | Weak symbols bind to 0 (P1 run 4); P4 logs what actually runs |
