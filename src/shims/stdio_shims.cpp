@@ -138,6 +138,27 @@ FILE *axiom_fdopen(int fd, const char *mode)
     return r;
 }
 
+FILE *axiom_fopen(const char *path, const char *mode)
+{
+    FILE *f = fopen(path, mode);
+    if (!f) detail::capture_errno();
+    return f;
+}
+
+int axiom_fclose(FILE *f)
+{
+    int r = fclose(detail::file_to_host(f));
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_fputs(const char *s, FILE *f)
+{
+    int r = fputs(s, detail::file_to_host(f));
+    if (r == EOF) detail::capture_errno();
+    return r;
+}
+
 int axiom_fscanf(FILE *f, const char *fmt, ...)
 {
     va_list ap;
@@ -234,6 +255,12 @@ const Symbol kStdioSymbols[] = {
     AXIOM_SHIM("ftello", axiom_ftello),
     AXIOM_SHIM("setvbuf", axiom_setvbuf),
     AXIOM_SHIM("fdopen", axiom_fdopen),
+    AXIOM_SHIM("fopen", axiom_fopen),
+    AXIOM_SHIM("fclose", axiom_fclose),
+    AXIOM_SHIM("fputs", axiom_fputs),
+    AXIOM_SHIM("printf", printf),
+    AXIOM_SHIM("snprintf", snprintf),
+    AXIOM_SHIM("vsnprintf", vsnprintf),
     AXIOM_SHIM("fscanf", axiom_fscanf),
     AXIOM_SHIM("sscanf", sscanf),
     AXIOM_SHIM("vsscanf", vsscanf),

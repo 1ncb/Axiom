@@ -12,6 +12,9 @@
 
 #include "loader.h"  // axiom::tls_get_addr
 
+extern "C" int __cxa_atexit(void (*)(void *), void *, void *);
+extern "C" void __cxa_finalize(void *);
+
 namespace axiom {
 namespace shim {
 
@@ -153,6 +156,8 @@ const Symbol kRuntimeSymbols[] = {
     AXIOM_SHIM("__tls_get_addr", axiom_tls_get_addr),
     AXIOM_SHIM("__cxa_thread_atexit_impl", axiom_cxa_thread_atexit_impl),
     AXIOM_SHIM("__register_atfork", axiom_register_atfork),
+    AXIOM_SHIM("__cxa_atexit", __cxa_atexit),
+    AXIOM_SHIM("__cxa_finalize", __cxa_finalize),
     AXIOM_SHIM("__stack_chk_fail", axiom_stack_chk_fail),
     {"__stack_chk_guard", reinterpret_cast<void *>(&g_stack_chk_guard)},
 };

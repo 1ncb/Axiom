@@ -65,6 +65,28 @@ void axiom_android_log_assert(const char *cond, const char *tag, const char *fmt
     abort();
 }
 
+void axiom_android_set_abort_message(const char *msg)
+{
+    detail::logf("android_set_abort_message: %s", msg ? msg : "(null)");
+}
+
+void axiom_openlog(const char *ident, int option, int facility)
+{
+    (void)option;
+    (void)facility;
+    detail::logf("[openlog] %s", ident ? ident : "");
+}
+void axiom_closelog() {}
+void axiom_syslog(int prio, const char *fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    detail::logf("[syslog %d] %s", prio, buf);
+}
+
 struct Property {
     const char *name;
     const char *value;
@@ -429,6 +451,10 @@ const Symbol kAndroidSymbols[] = {
     AXIOM_SHIM("__android_log_assert", axiom_android_log_assert),
     AXIOM_SHIM("__system_property_get", axiom_system_property_get),
     AXIOM_SHIM("getauxval", axiom_getauxval),
+    AXIOM_SHIM("android_set_abort_message", axiom_android_set_abort_message),
+    AXIOM_SHIM("openlog", axiom_openlog),
+    AXIOM_SHIM("closelog", axiom_closelog),
+    AXIOM_SHIM("syslog", axiom_syslog),
 
     AXIOM_SHIM("AConfiguration_new", axiom_AConfiguration_new),
     AXIOM_SHIM("AConfiguration_fromAssetManager", axiom_AConfiguration_fromAssetManager),

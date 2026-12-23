@@ -82,6 +82,32 @@ static void test_coverage()
     CHECK(total == 0 || provided * 100 >= total * 55);
 }
 
+// These were already provided by the old P1 probe table; they must stay
+// resolved now that the probe uses the shared registry.
+static void test_previously_resolved()
+{
+    FILE *f = fopen("p1_resolved.txt", "r");
+    if (!f) {
+        printf("SKIP previously-resolved list\n");
+        return;
+    }
+    char line[256];
+    size_t total = 0, provided = 0;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!line[0]) continue;
+        ++total;
+        if (shim::find_symbol(line)) {
+            ++provided;
+        } else {
+            printf("FAIL regressed: %s\n", line);
+            ++g_failures;
+        }
+    }
+    fclose(f);
+    printf("previously resolved: %zu/%zu still provided\n", provided, total);
+}
+
 static void test_errno()
 {
     CHECK(shim::detail::errno_to_guest(EAGAIN) == AX_EAGAIN);
@@ -239,6 +265,7 @@ int main()
 {
     test_duplicates();
     test_errno();
+    test_previously_resolved();
     test_stat();
     test_file_mapping();
     test_pthread();

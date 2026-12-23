@@ -35,6 +35,7 @@
 #include <sys/select.h>
 #include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
 #include <sys/uio.h>
@@ -43,6 +44,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <utime.h>
+#include <pthread.h>
 #include <wchar.h>
 #include <wctype.h>
 
@@ -694,6 +696,146 @@ void axiom_noop() {}
 void axiom_gcov_dump() { detail::logf("__gcov_dump: no-op"); }
 void axiom_gcov_flush() { detail::logf("__gcov_flush: no-op"); }
 
+// ======================================================================
+// mmap / munmap / mprotect (16 KB Orbis granularity)
+// ======================================================================
+struct MapRecord {
+    void *addr;
+    size_t len;
+    bool used;
+};
+MapRecord g_maps[256];
+pthread_mutex_t g_maps_lock = PTHREAD_MUTEX_INITIALIZER;
+
+size_t align_up_16k(size_t v) { return (v + 0x3fff) & ~(size_t)0x3fff; }
+
+int mmap_flags_to_host(int g)
+{
+    int h = 0;
+    if (g & AX_MAP_SHARED) h |= MAP_SHARED;
+    if (g & AX_MAP_PRIVATE) h |= MAP_PRIVATE;
+    if (g & AX_MAP_FIXED) h |= MAP_FIXED;
+    if (g & AX_MAP_ANONYMOUS) h |= MAP_ANONYMOUS;
+#ifdef MAP_NORESERVE
+    if (g & AX_MAP_NORESERVE) h |= MAP_NORESERVE;
+#endif
+#ifdef MAP_POPULATE
+    if (g & AX_MAP_POPULATE) h |= MAP_POPULATE;
+#endif
+#ifdef MAP_STACK
+    if (g & AX_MAP_STACK) h |= MAP_STACK;
+#endif
+    return h;
+}
+
+void map_record(void *addr, size_t len)
+{
+    pthread_mutex_lock(&g_maps_lock);
+    for (size_t i = 0; i < 256; ++i)
+        if (!g_maps[i].used) {
+            g_maps[i] = {addr, len, true};
+            break;
+        }
+    pthread_mutex_unlock(&g_maps_lock);
+}
+
+size_t map_forget(void *addr)
+{
+    size_t len = 0;
+    pthread_mutex_lock(&g_maps_lock);
+    for (size_t i = 0; i < 256; ++i)
+        if (g_maps[i].used && g_maps[i].addr == addr) {
+            len = g_maps[i].len;
+            g_maps[i].used = false;
+            break;
+        }
+    pthread_mutex_unlock(&g_maps_lock);
+    return len;
+}
+
+void *axiom_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
+{
+    size_t alen = align_up_16k(len ? len : 1);
+    void *p = mmap(addr, alen, prot, mmap_flags_to_host(flags), fd, off);
+    if (p == MAP_FAILED) {
+        detail::capture_errno();
+        return p;
+    }
+    map_record(p, alen);
+    return p;
+}
+
+int axiom_munmap(void *addr, size_t len)
+{
+    size_t recorded = map_forget(addr);
+    int r = munmap(addr, recorded ? recorded : align_up_16k(len));
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_mprotect(void *addr, size_t len, int prot)
+{
+    uintptr_t start = (uintptr_t)addr & ~(uintptr_t)0x3fff;
+    uintptr_t end = align_up_16k((uintptr_t)addr + len);
+    int r = mprotect((void *)start, end - start, prot);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+// ======================================================================
+// sysconf: Bionic selector numbers -> host selector names
+// ======================================================================
+long axiom_sysconf(int name)
+{
+#define AX_SC(n) \
+    if (name == AX__SC_##n) { \
+        _Pragma("GCC diagnostic push") \
+        _Pragma("GCC diagnostic ignored \"-Wundef\"") \
+        long r = sysconf(_SC_##n); \
+        _Pragma("GCC diagnostic pop") \
+        return r; \
+    }
+    AX_SC(ARG_MAX)
+    AX_SC(PAGESIZE)
+    AX_SC(PAGE_SIZE)
+    AX_SC(PHYS_PAGES)
+    AX_SC(AVPHYS_PAGES)
+    AX_SC(NPROCESSORS_CONF)
+    AX_SC(NPROCESSORS_ONLN)
+    AX_SC(OPEN_MAX)
+    AX_SC(CLK_TCK)
+#undef AX_SC
+    detail::logf("sysconf: bionic selector %d not translated -> -1", name);
+    return -1;
+}
+
+// ======================================================================
+// syscall: only the identity queries Roblox uses during startup
+// ======================================================================
+long axiom_syscall(long n, ...)
+{
+    switch (n) {
+    case 186:  // SYS_gettid
+#if defined(AXIOM_ORBIS)
+        return (long)(uintptr_t)pthread_self();
+#elif defined(SYS_gettid)
+        return (long)syscall(SYS_gettid);
+#else
+        return (long)(uintptr_t)pthread_self();
+#endif
+    case 39: return (long)getpid();
+    case 110: return (long)getppid();
+    case 102: return (long)getuid();
+    case 107: return (long)geteuid();
+    default:
+        detail::logf("syscall(%ld) -> ENOSYS", n);
+        *detail::guest_errno() = AX_ENOSYS;
+        return -1;
+    }
+}
+
+int *axiom_errno() { return detail::guest_errno(); }
+
 int axiom_isspace(int c) { return isspace(c); }
 int axiom_tolower(int c) { return tolower(c); }
 
@@ -818,6 +960,18 @@ const Symbol kLibcSymbols[] = {
     AXIOM_SHIM("_Exit", _Exit),
     AXIOM_SHIM("poll", poll),
     AXIOM_SHIM("getopt_long", getopt_long),
+    AXIOM_SHIM("exit", exit),
+    AXIOM_SHIM("_exit", _exit),
+    AXIOM_SHIM("abort", abort),
+    AXIOM_SHIM("nanosleep", nanosleep),
+    AXIOM_SHIM("sched_yield", sched_yield),
+    AXIOM_SHIM("gettimeofday", gettimeofday),
+    AXIOM_SHIM("__errno", axiom_errno),
+    AXIOM_SHIM("mmap", axiom_mmap),
+    AXIOM_SHIM("munmap", axiom_munmap),
+    AXIOM_SHIM("mprotect", axiom_mprotect),
+    AXIOM_SHIM("sysconf", axiom_sysconf),
+    AXIOM_SHIM("syscall", axiom_syscall),
     AXIOM_SHIM("select", select),
     AXIOM_SHIM("gethostname", gethostname),
     AXIOM_SHIM("inet_pton", inet_pton),
