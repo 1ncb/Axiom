@@ -34,9 +34,9 @@ struct ErrnoMap {
     int guest;
 };
 
-#define AX_ERRNO_ENTRY(n) {E##n, AX_E##n},
-const ErrnoMap kErrnoMap[] = {AX_ERRNO_NAMES(AX_ERRNO_ENTRY)};
-#undef AX_ERRNO_ENTRY
+const ErrnoMap kErrnoMap[] = {
+#include "errno_map.inc"
+};
 
 thread_local int g_guest_errno = 0;
 
@@ -45,9 +45,9 @@ struct SigMap {
     int guest;
 };
 
-#define AX_SIGNAL_ENTRY(n) {SIG##n, AX_SIG##n},
-const SigMap kSigMap[] = {AX_SIGNAL_NAMES(AX_SIGNAL_ENTRY)};
-#undef AX_SIGNAL_ENTRY
+const SigMap kSigMap[] = {
+#include "signal_map.inc"
+};
 
 }  // namespace
 
