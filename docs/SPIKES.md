@@ -180,8 +180,13 @@ From the pivot brief — each with a status and how it gets resolved:
   is nonzero and stable per Orbis thread when the loader installs it, and
   `thread_local` destructors run at thread exit and main exit through
   `__cxa_thread_atexit_impl` + the pthread-key shim. Phase 1 (the full ELF loader)
-  starts from this PASS. The Phase 1 loader (`src/loader.cpp`) now backs the same
-  probe; its console re-run is pending.
+  starts from this PASS.
+- Follow-up (2026-12-23, console run 3): the same probe rebuilt on the Phase 1
+  loader (`src/loader.cpp`) **PASSed again** — raw log
+  `docs/logs/S3-run3-20261223.log` (35 lines; the log shows the loader's own
+  map/hash/TLS/RELRO lines, `PT_GNU_RELRO protected (0x8000 bytes)`, canary stable,
+  destructors 2/3/4, `unresolved=0 trap_calls=0`). The Phase 1 loader path is
+  console-validated.
 
 ## S4 — PC-side inventory, no console — **COMPLETE (2026-12-23)**
 
