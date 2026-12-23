@@ -24,6 +24,6 @@ target_compile_options(axiom_s3_guest PRIVATE
     -fno-omit-frame-pointer -fvisibility=default
     -mtls-dialect=gnu -fno-emulated-tls
     -ftls-model=global-dynamic)
-target_link_options(axiom_s3_guest PRIVATE -Wl,--eh-frame-hdr)
+target_link_options(axiom_s3_guest PRIVATE -Wl,--eh-frame-hdr -Wl,-z,undefs)
 set_target_properties(axiom_s3_guest PROPERTIES
     OUTPUT_NAME axiom_s3_guest)
