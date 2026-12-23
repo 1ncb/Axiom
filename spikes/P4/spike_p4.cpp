@@ -21,6 +21,9 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -178,9 +181,87 @@ static axiom::Module *load_one(const char *path, const char *soname)
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
+// Heartbeat on its own descriptor and file: if the process is killed or exits,
+// the heartbeat simply stops; if it hangs, the lines keep coming. That tells a
+// hang apart from an exit even when nothing else is logged. It also re-checks
+// every second that the signal guard still owns its handlers (guest code may
+// replace them).
+static volatile sig_atomic_t g_hb_stop = 0;
+static int g_hb_fd = -1;
+static char g_hb_step[160] = "start";
+static pthread_mutex_t g_hb_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t g_hb_thread;
+
+static const int kGuardSignals[5] = {SIGILL, SIGSEGV, SIGBUS, SIGFPE, SIGABRT};
+static const char *const kGuardNames[5] = {"SIGILL", "SIGSEGV", "SIGBUS",
+                                          "SIGFPE", "SIGABRT"};
+
+static int guard_owned_count()
+{
+    int n = 0;
+    for (int i = 0; i < 5; ++i)
+        if (axiom::signal_guard_owns(kGuardSignals[i])) ++n;
+    return n;
+}
+
+static void hb_step(const char *s)
+{
+    pthread_mutex_lock(&g_hb_lock);
+    snprintf(g_hb_step, sizeof(g_hb_step), "%s", s);
+    pthread_mutex_unlock(&g_hb_lock);
+}
+
+static void *heartbeat_main(void *)
+{
+    for (int t = 1; !g_hb_stop; ++t) {
+        for (int k = 0; k < 10 && !g_hb_stop; ++k) usleep(100000);
+        if (g_hb_stop) break;
+        char step[160];
+        pthread_mutex_lock(&g_hb_lock);
+        snprintf(step, sizeof(step), "%s", g_hb_step);
+        pthread_mutex_unlock(&g_hb_lock);
+        char line[400];
+        int n = snprintf(line, sizeof(line), "HB %d s alive step=%s guard=%d/5\n",
+                         t, step, guard_owned_count());
+        if (g_hb_fd >= 0 && n > 0) {
+            ssize_t w = write(g_hb_fd, line, (size_t)n);
+            (void)w;
+            fsync(g_hb_fd);
+        }
+    }
+    return NULL;
+}
+
+static void heartbeat_start()
+{
+    g_hb_fd = open("/data/axiom/logs/P4.heartbeat",
+                   O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (pthread_create(&g_hb_thread, NULL, heartbeat_main, NULL) != 0) {
+        axiom_log("P4 heartbeat: pthread_create failed - no hang/exit marker");
+        g_hb_fd = -1;
+        return;
+    }
+    axiom_log("P4 heartbeat: started (P4.heartbeat, 1 line/s)");
+}
+
+static void heartbeat_stop()
+{
+    g_hb_stop = 1;
+    if (g_hb_fd >= 0) {
+        pthread_join(g_hb_thread, NULL);
+        const char *end = "HB stopped: end of main reached\n";
+        ssize_t w = write(g_hb_fd, end, strlen(end));
+        (void)w;
+        fsync(g_hb_fd);
+        close(g_hb_fd);
+        g_hb_fd = -1;
+    }
+}
+
 #define NOTE(...) do { \
     char _b[180]; \
     snprintf(_b, sizeof(_b), __VA_ARGS__); \
+    hb_step(_b); \
     axiom::signal_guard_note(_b); \
     axiom_log_step(_b); \
 } while (0)
@@ -189,7 +270,16 @@ static void init_observer(axiom::Module *m, size_t index, size_t count, void *fn
                           void *user)
 {
     (void)user;
-    NOTE("ctor %s %zu/%zu fn=%p", axiom::module_name(m), index + 1, count, fn);
+    if (!fn) {
+        // After the loader fix this cannot happen; keep it visible if it does.
+        NOTE("ctor %s %zu/%zu SKIP (null slot)", axiom::module_name(m), index + 1,
+             count);
+        return;
+    }
+    uintptr_t base = axiom::module_base(m);
+    NOTE("ctor %s %zu/%zu fn=%p %s+0x%llx", axiom::module_name(m), index + 1,
+         count, fn, axiom::module_name(m),
+         (unsigned long long)((uintptr_t)fn - base));
 }
 
 static void *exported(axiom::Module *m, const char *name)
@@ -218,12 +308,30 @@ int main(void)
     axiom::shim::set_logger([](const char *line) { axiom_log("%s", line); });
     axiom::shim::set_asset_directory(ASSETDIR);
     axiom::shim::thread_init();
+    heartbeat_start();
 
     mkdir(FILESDIR, 0777);
     mkdir(CACHEDIR, 0777);
     mkdir(ASSETDIR, 0777);
 
-    axiom::signal_guard_install("/data/axiom/logs/P4.log", "P4");
+    {
+        axiom::GuardStatus gs;
+        axiom::signal_guard_install("/data/axiom/logs/P4.log", "P4", &gs);
+        axiom_log("P4 signal guard: alternate stack=%s", gs.altstack_ok ? "ok" : "FAILED");
+        for (int i = 0; i < gs.count; ++i)
+            axiom_log("P4 signal guard %s: sigaction rc=%d handler_ours=%s",
+                      kGuardNames[i], gs.install_rc[i],
+                      gs.handler_ours[i] ? "yes" : "NO");
+        if (file_exists("/data/axiom/signal_selftest")) {
+            bool entered = axiom::signal_guard_selftest();
+            axiom_log("P4 signal self-test: %s", entered
+                          ? "SIGSEGV delivered to the guard and returned"
+                          : "NOT delivered (handler missing or not ours)");
+        } else {
+            axiom_log("P4 signal self-test: off (create /data/axiom/signal_selftest "
+                      "to raise one recoverable SIGSEGV)");
+        }
+    }
     axiom::jni::set_logger([](const char *line) { axiom_log("%s", line); });
     axiom::jni::init();
     axiom::jni::set_asset_directory(ASSETDIR);
@@ -259,7 +367,10 @@ int main(void)
     NOTE("step 2: run all constructors");
     for (size_t i = 0; i < g_loaded_count; ++i) {
         axiom_log("P4 initializers for %s", g_loaded_names[i]);
-        axiom::run_initializers(g_loaded[i], init_observer, nullptr);
+        axiom::InitStats st = {0, 0, 0};
+        axiom::run_initializers(g_loaded[i], init_observer, nullptr, &st);
+        axiom_log("P4 initializers %s: entries=%zu called=%zu skipped=%zu",
+                  g_loaded_names[i], st.entries, st.called, st.skipped);
         axiom::protect_relro(g_loaded[i]);
     }
 
@@ -271,8 +382,14 @@ int main(void)
         typedef jint (*onload_fn)(JavaVM *, void *);
         onload_fn on = (onload_fn)exported(rbx, "JNI_OnLoad");
         if (on) {
+            uintptr_t base = axiom::module_base(rbx);
+            NOTE("entering JNI_OnLoad fn=%p libroblox.so+0x%llx", (void *)on,
+                 (unsigned long long)((uintptr_t)on - base));
             jint v = on(vm, nullptr);
+            NOTE("returned from JNI_OnLoad");
             axiom_log("P4 JNI_OnLoad -> 0x%x", (unsigned)v);
+            axiom_log("P4 signal guard after JNI_OnLoad: owns %d/5",
+                      guard_owned_count());
         }
     }
     axiom::jni::dump_natives();
@@ -448,6 +565,8 @@ int main(void)
                      "bring-up run: send P4.log and the last STEP line");
     axiom::jni::dump_summary();
 
+    axiom_log("P4 main: end of probe reached");
+    heartbeat_stop();
     axiom::shim::thread_fini();
     axiom_log_shutdown();
     return 0;
