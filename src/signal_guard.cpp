@@ -283,15 +283,24 @@ bool signal_guard_install(const char *log_path, const char *tag,
         g_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     }
 
-    // Alternate stack so a stack overflow still gets a log line. Orbis is
-    // FreeBSD-derived: the stack is 16 KiB-aligned like the SDK's mappings, and
-    // a misaligned or unsupported request is exactly what makes sigaltstack
-    // fail. The errno is reported so the failure is diagnosable.
-    alignas(16384) static char alt_stack[64 * 1024];
+    // Alternate stack so a stack overflow still gets a log line.
+    //
+    // Do not add a large alignas to this array. A 16 KiB-aligned .bss symbol
+    // raises the whole section's alignment, and OpenOrbis create-fself
+    // computes the read-write PT_LOAD Memsz as
+    //   (last .data addr - first .data addr) + last .data size
+    //     + aligned .bss size
+    // without the alignment gap before .bss. That left the tail of .bss
+    // outside the mapped segment (P4 run 4 faulted in .init_array before
+    // main, so no log was opened). Keep the storage naturally aligned and
+    // round ss_sp up by hand instead.
+    static char alt_stack_storage[64 * 1024 + 16384];
+    uintptr_t alt_stack_addr =
+        ((uintptr_t)alt_stack_storage + 16383) & ~(uintptr_t)16383;
     stack_t ss;
     memset(&ss, 0, sizeof(ss));
-    ss.ss_sp = alt_stack;
-    ss.ss_size = sizeof(alt_stack);
+    ss.ss_sp = (void *)alt_stack_addr;
+    ss.ss_size = 64 * 1024;
     ss.ss_flags = 0;
     errno = 0;
     int alt_rc = sigaltstack(&ss, nullptr);
