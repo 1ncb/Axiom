@@ -515,6 +515,178 @@ int axiom_rwlockattr_init(void *a)
 }
 int axiom_rwlockattr_destroy(void *) { return 0; }
 
+// ---- thread-specific keys (guest-facing, Axiom's own table) -------------
+//
+// Bionic's pthread_key_t is a 32-bit int and musl's is an unsigned - the same
+// four bytes on x86_64, so one signature serves both headers.
+//
+// These symbols are NOT bound to the host any more. The Orbis libkernel's
+// pthread-specific storage does not interoperate with guest code: ProsperoBlox
+// (which runs this same libroblox.so on the PS5) measured its
+// pthread_setspecific reading 0x70 in every thread the guest made and replaced
+// the keys with its own table (src/x86_imports.c, x_pthread_key_create).
+// jemalloc's one-time bootstrap inside libroblox.so stores its TSD in
+// pthread-specific storage and uses it to recognize the bootstrapping thread;
+// when pthread_getspecific does not return that record, a nested allocation
+// made while malloc_init_hard is in progress cannot be served from the
+// bootstrap path and spins for ever on the init guard (P4 run 5: the main
+// thread sat in the loser-wait loop at libroblox.so+0x2c826b3 with the guard
+// word libroblox.so+0x7467700 stuck at 1). Axiom's own table removes the
+// Orbis pthread layer from that path.
+//
+// The per-thread value array is deliberately NOT thread_local: a .tbss
+// section changes the ELF layout in ways OpenOrbis create-fself does not
+// cover (the P4 run-4 .bss under-mapping crash). One host pthread key holds
+// the array instead - host code may keep using host keys; only the
+// guest-facing symbols are served from this table.
+constexpr unsigned kMaxKeys = 256;
+
+struct KeyTable {
+    pthread_mutex_t lock;
+    void (*dtors[kMaxKeys])(void *);
+    unsigned char used[kMaxKeys];
+};
+
+KeyTable g_keys = {PTHREAD_MUTEX_INITIALIZER, {}, {}};
+
+pthread_key_t g_key_vals_key;
+pthread_once_t g_key_vals_once = PTHREAD_ONCE_INIT;
+bool g_key_vals_ok = false;
+
+struct KeyVals {
+    void *v[kMaxKeys];
+};
+
+void key_vals_run_dtors(KeyVals *vals)
+{
+    if (!vals) return;
+    // POSIX: a destructor may set its key again, for up to 4 rounds. The
+    // array stays attached to the thread while the rounds run, so a
+    // destructor's setspecific lands back in the same array the loop scans.
+    for (int round = 0; round < 4; ++round) {
+        bool any = false;
+        pthread_mutex_lock(&g_keys.lock);
+        for (unsigned k = 0; k < kMaxKeys; ++k) {
+            if (!g_keys.used[k] || !g_keys.dtors[k]) continue;
+            void *v = vals->v[k];
+            if (!v) continue;
+            vals->v[k] = nullptr;
+            void (*d)(void *) = g_keys.dtors[k];
+            pthread_mutex_unlock(&g_keys.lock);
+            d(v);  // outside the lock: a destructor may create keys
+            any = true;
+            pthread_mutex_lock(&g_keys.lock);
+        }
+        pthread_mutex_unlock(&g_keys.lock);
+        if (!any) break;
+    }
+}
+
+void key_vals_destroy(void *p)
+{
+    KeyVals *vals = (KeyVals *)p;
+    if (!vals) return;
+    key_vals_run_dtors(vals);
+    free(vals);
+}
+
+void key_vals_init(void)
+{
+    g_key_vals_ok = pthread_key_create(&g_key_vals_key, key_vals_destroy) == 0;
+}
+
+KeyVals *key_vals_get()
+{
+    pthread_once(&g_key_vals_once, key_vals_init);
+    if (!g_key_vals_ok) return nullptr;
+    KeyVals *vals = (KeyVals *)pthread_getspecific(g_key_vals_key);
+    if (!vals) {
+        vals = (KeyVals *)calloc(1, sizeof(*vals));
+        if (!vals) return nullptr;
+        pthread_setspecific(g_key_vals_key, vals);
+    }
+    return vals;
+}
+
+int axiom_key_create(unsigned *key, void (*dtor)(void *))
+{
+    pthread_mutex_lock(&g_keys.lock);
+    unsigned slot = kMaxKeys;
+    for (unsigned k = 0; k < kMaxKeys; ++k) {
+        if (!g_keys.used[k]) {
+            slot = k;
+            break;
+        }
+    }
+    if (slot == kMaxKeys) {
+        pthread_mutex_unlock(&g_keys.lock);
+        detail::logf("pthread_key_create: all %u keys in use", kMaxKeys);
+        return EAGAIN;
+    }
+    g_keys.used[slot] = 1;
+    g_keys.dtors[slot] = dtor;
+    pthread_mutex_unlock(&g_keys.lock);
+    if (key) *key = slot;
+    return 0;
+}
+
+int axiom_key_delete(unsigned key)
+{
+    if (key >= kMaxKeys) return EINVAL;
+    pthread_mutex_lock(&g_keys.lock);
+    if (!g_keys.used[key]) {
+        pthread_mutex_unlock(&g_keys.lock);
+        return EINVAL;
+    }
+    g_keys.used[key] = 0;
+    g_keys.dtors[key] = nullptr;
+    pthread_mutex_unlock(&g_keys.lock);
+    return 0;
+}
+
+void *axiom_getspecific(unsigned key)
+{
+    if (key >= kMaxKeys) return nullptr;
+    KeyVals *vals = key_vals_get();
+    return vals ? vals->v[key] : nullptr;
+}
+
+int axiom_setspecific(unsigned key, const void *value)
+{
+    if (key >= kMaxKeys) return EINVAL;
+    KeyVals *vals = key_vals_get();
+    if (!vals) return ENOMEM;
+    vals->v[key] = (void *)value;
+    return 0;
+}
+
+void key_vals_thread_fini()
+{
+    pthread_once(&g_key_vals_once, key_vals_init);
+    if (!g_key_vals_ok) return;
+    KeyVals *vals = (KeyVals *)pthread_getspecific(g_key_vals_key);
+    if (!vals) return;
+    // Detach only after the rounds: a destructor's setspecific must reach the
+    // same array the loop is scanning.
+    key_vals_run_dtors(vals);
+    pthread_setspecific(g_key_vals_key, nullptr);
+    free(vals);
+}
+
+// jemalloc's bootstrap calls pthread_atfork during malloc_init_hard. On
+// Bionic it feeds fork(), which Axiom refuses on Orbis anyway; handing guest
+// function pointers to the host pthread layer buys nothing, and the
+// unresolved-import trap would log from inside the allocator bootstrap.
+// Answer with a plain success, as ProsperoBlox does (src/linux_abi.c:
+// L("pthread_atfork", l_zero)).
+int axiom_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void))
+{
+    (void)prepare;
+    (void)parent;
+    (void)child;
+    return 0;
+}
+
 [[noreturn]] static void axiom_pthread_exit(void *retval)
 {
     detail::logf("pthread_exit(%p): guest thread is ending", retval);
@@ -579,12 +751,15 @@ const Symbol kPthreadSymbols[] = {
     AXIOM_SHIM("sem_wait", axiom_sem_wait),
     AXIOM_SHIM("sem_post", axiom_sem_post),
 
-    // ABI-identical on the host pthread implementation
+    // pthread_once is a plain CAS/store protocol on the guest's control word,
+    // which the host implementation matches; the keys below are Axiom's own
+    // table (see the block above for why the host's are not usable here).
     AXIOM_SHIM("pthread_once", pthread_once),
-    AXIOM_SHIM("pthread_key_create", pthread_key_create),
-    AXIOM_SHIM("pthread_key_delete", pthread_key_delete),
-    AXIOM_SHIM("pthread_getspecific", pthread_getspecific),
-    AXIOM_SHIM("pthread_setspecific", pthread_setspecific),
+    AXIOM_SHIM("pthread_key_create", axiom_key_create),
+    AXIOM_SHIM("pthread_key_delete", axiom_key_delete),
+    AXIOM_SHIM("pthread_getspecific", axiom_getspecific),
+    AXIOM_SHIM("pthread_setspecific", axiom_setspecific),
+    AXIOM_SHIM("pthread_atfork", axiom_atfork),
 
     // Bionic's internal aliases used by older libc++/NDK objects
     AXIOM_SHIM("__pthread_mutex_lock", axiom_mutex_lock),
@@ -602,6 +777,8 @@ const Symbol kPthreadSymbols[] = {
 };
 
 }  // namespace
+
+void pthread_keys_thread_fini() { key_vals_thread_fini(); }
 
 const Symbol *pthread_symbols() { return kPthreadSymbols; }
 size_t pthread_symbol_count()

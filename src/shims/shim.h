@@ -56,6 +56,11 @@ void log(const char *fmt, ...);
 void thread_init();
 void thread_fini();
 
+// Runs the guest-facing pthread-key destructors for the calling thread (the
+// POSIX 4 destructor rounds). thread_fini() calls it; exposed separately so
+// the test suite can exercise the key table without a guest trampoline.
+void pthread_keys_thread_fini();
+
 }  // namespace shim
 }  // namespace axiom
 

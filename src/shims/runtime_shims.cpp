@@ -97,6 +97,9 @@ void thread_init()
 
 void thread_fini()
 {
+    // Guest-facing pthread-key destructors first: guest thread_local objects
+    // may hold the last references the destructors below release.
+    pthread_keys_thread_fini();
     pthread_once(&g_ctx_once, ctx_key_init);
     ThreadCtx *c = (ThreadCtx *)pthread_getspecific(g_ctx_key);
     if (!c) return;
@@ -142,8 +145,17 @@ extern "C" int axiom_cxa_thread_atexit_impl(void (*func)(void *), void *obj,
 extern "C" int axiom_register_atfork(void (*prepare)(void), void (*parent)(void),
                                     void (*child)(void), void *dso)
 {
+    // Bionic's __register_atfork only feeds fork(), which Axiom refuses on
+    // Orbis. The old answer handed guest function pointers to the host
+    // pthread layer for nothing; ProsperoBlox answers this with a plain
+    // success too (src/libc_extra.c: X("__register_atfork", x_zero)). Keep
+    // the allocator bootstrap and every other guest init path free of host
+    // calls that hold guest pointers.
+    (void)prepare;
+    (void)parent;
+    (void)child;
     (void)dso;
-    return pthread_atfork(prepare, parent, child);
+    return 0;
 }
 
 extern "C" void axiom_stack_chk_fail()
