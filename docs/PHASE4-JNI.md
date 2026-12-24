@@ -1,6 +1,6 @@
 # Phase 4 - fake JavaVM/JNIEnv bring-up
 
-Status 2026-12-23: **first bring-up implemented, console run pending.**
+Status 2026-12-24: **run 6 reached constructor 2's allocator-init failure path; anonymous `mmap` ABI fixed in `d321c7c`, run 7 pending.**
 Sources: `src/android/fake_jni.{h,cpp}` (with the AOSP `jni.h`),
 `src/cpu_features.{h,cpp}`, `src/signal_guard.{h,cpp}`,
 `spikes/P4/spike_p4.cpp`.
