@@ -83,7 +83,7 @@ void *axiom_memmove_chk(void *dst, const void *src, size_t n, size_t dstlen)
 void *axiom_memset_chk(void *dst, int c, size_t n, size_t dstlen)
 {
     if (n > dstlen) chk_fail("__memset_chk");
-    return memset(dst, src, n);
+    return memset(dst, c, n);
 }
 size_t axiom_strlen_chk(const char *s, size_t maxlen)
 {
@@ -544,7 +544,18 @@ locale_t axiom_newlocale(int mask, const char *name, locale_t base)
 int axiom_strcoll_l(const char *a, const char *b, locale_t) { return strcoll(a, b); }
 size_t axiom_strxfrm_l(char *a, const char *b, size_t n, locale_t) { return strxfrm(a, b, n); }
 int axiom_wcscoll_l(const wchar_t *a, const wchar_t *b, locale_t) { return wcscoll(a, b); }
-size_t axiom_wcsxfrm_l(wchar_t *a, const char *b, size_t n, locale_t) { return wcsxfrm(a, b, n); }
+size_t axiom_wcsxfrm_l(wchar_t *a, const char *b, size_t n, locale_t)
+{
+    if (!b) return 0;
+    size_t len = strlen(b) + 1;
+    wchar_t *wide = new wchar_t[len];
+    mbstate_t state{};
+    const char *src_ptr = b;
+    size_t converted = mbsrtowcs(wide, &src_ptr, len, &state);
+    size_t out = (converted == static_cast<size_t>(-1)) ? 0 : wcsxfrm(a, wide, n);
+    delete[] wide;
+    return out;
+}
 size_t axiom_strftime_l(char *s, size_t n, const char *fmt, const struct tm *tm, locale_t)
 {
     return strftime(s, n, fmt, tm);
