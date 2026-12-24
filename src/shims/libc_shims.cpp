@@ -83,7 +83,7 @@ void *axiom_memmove_chk(void *dst, const void *src, size_t n, size_t dstlen)
 void *axiom_memset_chk(void *dst, int c, size_t n, size_t dstlen)
 {
     if (n > dstlen) chk_fail("__memset_chk");
-    return memset(dst, c, n);
+    return memset(dst, src, n);
 }
 size_t axiom_strlen_chk(const char *s, size_t maxlen)
 {
@@ -544,7 +544,7 @@ locale_t axiom_newlocale(int mask, const char *name, locale_t base)
 int axiom_strcoll_l(const char *a, const char *b, locale_t) { return strcoll(a, b); }
 size_t axiom_strxfrm_l(char *a, const char *b, size_t n, locale_t) { return strxfrm(a, b, n); }
 int axiom_wcscoll_l(const wchar_t *a, const wchar_t *b, locale_t) { return wcscoll(a, b); }
-size_t axiom_wcsxfrm_l(wchar_t *a, const wchar_t *b, size_t n, locale_t) { return wcsxfrm(a, b, n); }
+size_t axiom_wcsxfrm_l(wchar_t *a, const char *b, size_t n, locale_t) { return wcsxfrm(a, b, n); }
 size_t axiom_strftime_l(char *s, size_t n, const char *fmt, const struct tm *tm, locale_t)
 {
     return strftime(s, n, fmt, tm);
@@ -747,16 +747,55 @@ void axiom_gcov_flush() { detail::logf("__gcov_flush: no-op"); }
 
 // ======================================================================
 // mmap / munmap / mprotect (16 KB Orbis granularity)
+//
+// jemalloc in the guest maps a chunk and then commits it with mprotect at
+// the same base, and trims alignment slack with munmap on sub-ranges.  The
+// host kernel hands out 4 KB-aligned bases, so the shim must keep the real
+// mappings and this table in step, or the Orbis 16 KB rounding walks into
+// unmapped pages and mprotect fails with ENOMEM.  jemalloc treats that as a
+// fatal allocation error (munmap + its error callback); inside
+// malloc_init_hard the callback's operator new re-enters the bootstrap and
+// spins forever (P4 run 6: mprotect@libroblox+0x2c8c852 -> munmap ->
+// callback 0x6d56ff7 -> malloc).
+//
+// Invariants kept here:
+//   * every guest mmap returns a 16 KB-aligned base spanning a multiple of
+//     16 KB: one extra 16 KB page is mapped up front and the head/tail
+//     slack is unmapped before the guest ever sees the base, so guest-side
+//     16 KB arithmetic can never leave the mapping;
+//   * MAP_FIXED keeps the guest's exact address and records what the host
+//     actually mapped (page-rounded length);
+//   * the table tracks the mappings exactly (shrunk, split or dropped as
+//     munmap consumes them), so mprotect and munmap never touch pages
+//     outside a live mapping.  Memory the shim did not map (the loader's
+//     image, host stacks) is foreign: those calls pass through at host page
+//     rounding.
 // ======================================================================
 struct MapRecord {
     void *addr;
     size_t len;
     bool used;
 };
-MapRecord g_maps[256];
+constexpr size_t kMapCount = 2048;
+MapRecord g_maps[kMapCount];
 pthread_mutex_t g_maps_lock = PTHREAD_MUTEX_INITIALIZER;
 
-size_t align_up_16k(size_t v) { return (v + 0x3fff) & ~(size_t)0x3fff; }
+constexpr uintptr_t kGran = 0x4000;  // 16 KB: the Orbis granularity unit
+
+uintptr_t align_up_16k(uintptr_t v) { return (v + kGran - 1) & ~(kGran - 1); }
+uintptr_t align_down_16k(uintptr_t v) { return v & ~(kGran - 1); }
+
+long host_page_size()
+{
+    static long ps = ::sysconf(_SC_PAGESIZE);
+    return ps > 0 ? ps : 4096;
+}
+
+uintptr_t align_up_ps(uintptr_t v)
+{
+    const uintptr_t ps = (uintptr_t)host_page_size();
+    return (v + ps - 1) & ~(ps - 1);
+}
 
 int mmap_flags_to_host(int g)
 {
@@ -777,55 +816,185 @@ int mmap_flags_to_host(int g)
     return h;
 }
 
-void map_record(void *addr, size_t len)
+// Table lock held.
+void map_record_locked(void *addr, size_t len)
 {
-    pthread_mutex_lock(&g_maps_lock);
-    for (size_t i = 0; i < 256; ++i)
+    for (size_t i = 0; i < kMapCount; ++i)
         if (!g_maps[i].used) {
             g_maps[i] = {addr, len, true};
-            break;
+            return;
         }
-    pthread_mutex_unlock(&g_maps_lock);
+    static bool warned;
+    if (!warned) {
+        warned = true;
+        detail::logf("mmap: tracking table full (%zu) - later mprotect/munmap "
+                     "on new mappings runs untracked", kMapCount);
+    }
 }
 
-size_t map_forget(void *addr)
+// Table lock held.  The record that fully contains [start, end), if any.
+MapRecord *map_containing_locked(uintptr_t start, uintptr_t end)
 {
-    size_t len = 0;
-    pthread_mutex_lock(&g_maps_lock);
-    for (size_t i = 0; i < 256; ++i)
-        if (g_maps[i].used && g_maps[i].addr == addr) {
-            len = g_maps[i].len;
-            g_maps[i].used = false;
-            break;
+    for (size_t i = 0; i < kMapCount; ++i)
+        if (g_maps[i].used && (uintptr_t)g_maps[i].addr <= start &&
+            end <= (uintptr_t)g_maps[i].addr + g_maps[i].len)
+            return &g_maps[i];
+    return nullptr;
+}
+
+// Table lock held.  Drop [addr, end) from the record that holds it: shrink,
+// split, or remove it, so the table keeps matching the host mappings.
+void map_consume_locked(uintptr_t addr, uintptr_t end)
+{
+    for (size_t i = 0; i < kMapCount; ++i) {
+        MapRecord &r = g_maps[i];
+        if (!r.used) continue;
+        const uintptr_t start = (uintptr_t)r.addr, stop = start + r.len;
+        if (addr < start || end > stop) continue;
+        if (addr == start && end == stop) {
+            r.used = false;
+        } else if (addr == start) {
+            r.addr = (void *)end;
+            r.len = stop - end;
+        } else if (end == stop) {
+            r.len = addr - start;
+        } else {
+            // Interior hole: the head keeps this slot and the tail needs one.
+            r.len = addr - start;
+            bool kept_tail = false;
+            for (size_t j = 0; j < kMapCount; ++j)
+                if (!g_maps[j].used) {
+                    g_maps[j] = {(void *)end, stop - end, true};
+                    kept_tail = true;
+                    break;
+                }
+            if (!kept_tail)
+                detail::logf("mmap: no slot for the tail of a split mapping "
+                             "(0x%zx..0x%zx now untracked)", end, stop);
         }
-    pthread_mutex_unlock(&g_maps_lock);
-    return len;
+        return;
+    }
 }
 
 void *axiom_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 {
-    size_t alen = align_up_16k(len ? len : 1);
-    void *p = mmap(addr, alen, prot, mmap_flags_to_host(flags), fd, off);
+    if (!len) len = 1;
+    const int hflags = mmap_flags_to_host(flags);
+
+    if (flags & AX_MAP_FIXED) {
+        // The guest picked the address: honor it exactly and record what the
+        // host really mapped (the kernel rounds the length to its pages).
+        void *p = mmap(addr, len, prot, hflags, fd, off);
+        if (p == MAP_FAILED) {
+            detail::capture_errno();
+            return p;
+        }
+        pthread_mutex_lock(&g_maps_lock);
+        map_record_locked(p, align_up_ps((uintptr_t)len));
+        pthread_mutex_unlock(&g_maps_lock);
+        return p;
+    }
+
+    const size_t alen = align_up_16k((uintptr_t)len);
+    // Map one extra 16 KB page so the base can be rounded up to the Orbis
+    // granularity without losing length, then trim the slack on both sides
+    // before the guest ever sees the base.
+    void *p = mmap(addr, alen + kGran, prot, hflags, fd, off);
     if (p == MAP_FAILED) {
         detail::capture_errno();
         return p;
     }
-    map_record(p, alen);
-    return p;
+    const uintptr_t base = align_up_16k((uintptr_t)p);
+    if (base != (uintptr_t)p) munmap(p, base - (uintptr_t)p);
+    // Tail slack: [base + alen, p + alen + kGran), i.e. whatever is left of
+    // the extra page after the head was rounded away.
+    munmap((void *)(base + alen), kGran - (base - (uintptr_t)p));
+    pthread_mutex_lock(&g_maps_lock);
+    map_record_locked((void *)base, alen);
+    pthread_mutex_unlock(&g_maps_lock);
+    return (void *)base;
 }
 
 int axiom_munmap(void *addr, size_t len)
 {
-    size_t recorded = map_forget(addr);
-    int r = munmap(addr, recorded ? recorded : align_up_16k(len));
-    if (r != 0) detail::capture_errno();
-    return r;
+    if (!addr || !len) {
+        int r = munmap(addr, len);  // the host answers EINVAL/ENOMEM
+        if (r != 0) detail::capture_errno();
+        return r;
+    }
+
+    uintptr_t pos = (uintptr_t)addr;
+    const uintptr_t stop = pos + len;
+    bool ok = true;
+    while (pos < stop) {
+        pthread_mutex_lock(&g_maps_lock);
+        uintptr_t next = stop;
+        MapRecord *rec = map_containing_locked(pos, pos + 1);
+        if (rec) {
+            // Consume the 16 KB-rounded range out of the record and unmap
+            // exactly what the record gives up.  (The old behavior unmapped
+            // the whole mapping whenever the address matched its base: a
+            // jemalloc trim of the alignment lead killed the entire chunk,
+            // and the commit mprotect that followed failed with ENOMEM.)
+            uintptr_t lo = align_down_16k(pos);
+            uintptr_t hi = align_up_16k(stop);
+            if (lo < (uintptr_t)rec->addr) lo = (uintptr_t)rec->addr;
+            const uintptr_t rec_end = (uintptr_t)rec->addr + rec->len;
+            if (hi > rec_end) hi = rec_end;
+            if (hi <= lo) {
+                // Inside the record but rounded to nothing (possible for a
+                // page-sized MAP_FIXED record): POSIX-exact unmap instead.
+                lo = pos;
+                hi = stop < rec_end ? stop : rec_end;
+            }
+            if (munmap((void *)lo, hi - lo) != 0) ok = false;
+            else map_consume_locked(lo, hi);
+            next = hi;
+        } else {
+            // Foreign memory (the loader's image, host stacks): POSIX
+            // semantics, exactly what the guest asked for.
+            if (munmap((void *)pos, stop - pos) != 0) ok = false;
+            next = stop;
+        }
+        pthread_mutex_unlock(&g_maps_lock);
+        if (next <= pos) break;  // defensive: always make progress
+        pos = next;
+    }
+    if (!ok) detail::capture_errno();
+    return ok ? 0 : -1;
 }
 
 int axiom_mprotect(void *addr, size_t len, int prot)
 {
-    uintptr_t start = (uintptr_t)addr & ~(uintptr_t)0x3fff;
-    uintptr_t end = align_up_16k((uintptr_t)addr + len);
+    if (!addr || !len) {
+        int r = mprotect(addr, len, prot);  // the host answers EINVAL/ENOMEM
+        if (r != 0) detail::capture_errno();
+        return r;
+    }
+    const uintptr_t a = (uintptr_t)addr;
+    uintptr_t start = align_down_16k(a);
+    uintptr_t end = align_up_16k(a + len);
+
+    pthread_mutex_lock(&g_maps_lock);
+    MapRecord *rec = map_containing_locked(a, a + len);
+    if (rec) {
+        // Orbis 16 KB rounding, clamped to the mapping the range sits in:
+        // it can never reach pages that are not mapped.  The unclamped
+        // rounding is what failed here for every chunk whose base came back
+        // only 4 KB-aligned - and jemalloc turns that ENOMEM into the fatal
+        // error path that deadlocked malloc_init_hard (P4 run 6).
+        if (start < (uintptr_t)rec->addr) start = (uintptr_t)rec->addr;
+        const uintptr_t rec_end = (uintptr_t)rec->addr + rec->len;
+        if (end > rec_end) end = rec_end;
+    } else {
+        // Foreign memory (the loader's image, host stacks): the host kernel
+        // works at its own page granularity - rounding out to 16 KB there
+        // can only produce ENOMEM.  Round to host pages and pass through.
+        start = a & ~(uintptr_t)(host_page_size() - 1);
+        end = align_up_ps(a + len);
+    }
+    pthread_mutex_unlock(&g_maps_lock);
+
     int r = mprotect((void *)start, end - start, prot);
     if (r != 0) detail::capture_errno();
     return r;
