@@ -193,9 +193,31 @@ static int g_hb_fd = -1;
 static char g_hb_step[160] = "start";
 static struct timespec g_hb_step_at;
 static pthread_mutex_t g_hb_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// OpenOrbis musl's <time.h> defines Linux clock ids (CLOCK_MONOTONIC=1), but
+// the Orbis libkernel ABI uses FreeBSD-style ids (CLOCK_MONOTONIC=4; id 1 is
+// process virtual/CPU time). P4 run 5 asked for clock 1 while constructor 2
+// was blocked, so tv_sec stayed 0 and the heartbeat printed stuck=0s.
+static clockid_t monotonic_clock_id()
+{
+#if defined(AXIOM_ORBIS)
+    return (clockid_t)4;
+#else
+    return CLOCK_MONOTONIC;
+#endif
+}
 static pthread_t g_hb_thread;
 
+// Orbis libkernel uses FreeBSD signal numbers (SIGBUS=10, SIGUSR1=30), while
+// OpenOrbis v0.5.4's musl headers carry Linux numbers (SIGBUS=7, SIGUSR1=10).
+// Keep the P4 reads and watchdog sends in the libkernel's ABI.
+#if defined(AXIOM_ORBIS)
+static const int kGuardSignals[5] = {4, 11, 10, 8, 6};
+static const int kSamplerSignal = 30;
+#else
 static const int kGuardSignals[5] = {SIGILL, SIGSEGV, SIGBUS, SIGFPE, SIGABRT};
+static const int kSamplerSignal = SIGUSR1;
+#endif
 static const char *const kGuardNames[5] = {"SIGILL", "SIGSEGV", "SIGBUS",
                                           "SIGFPE", "SIGABRT"};
 
@@ -211,7 +233,12 @@ static void hb_step(const char *s)
 {
     pthread_mutex_lock(&g_hb_lock);
     snprintf(g_hb_step, sizeof(g_hb_step), "%s", s);
-    clock_gettime(CLOCK_MONOTONIC, &g_hb_step_at);
+    g_hb_step_at.tv_sec = 0;
+    g_hb_step_at.tv_nsec = 0;
+    if (clock_gettime(monotonic_clock_id(), &g_hb_step_at) != 0) {
+        g_hb_step_at.tv_sec = 0;
+        g_hb_step_at.tv_nsec = 0;
+    }
     pthread_mutex_unlock(&g_hb_lock);
 }
 
@@ -226,9 +253,12 @@ static void *heartbeat_main(void *)
         snprintf(step, sizeof(step), "%s", g_hb_step);
         at = g_hb_step_at;
         pthread_mutex_unlock(&g_hb_lock);
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        long stuck = at.tv_sec ? (long)(now.tv_sec - at.tv_sec) : 0;
+        struct timespec now = {0, 0};
+        if (clock_gettime(monotonic_clock_id(), &now) != 0) {
+            now.tv_sec = 0;
+            now.tv_nsec = 0;
+        }
+        long stuck = (at.tv_sec && now.tv_sec) ? (long)(now.tv_sec - at.tv_sec) : 0;
         if (stuck < 0) stuck = 0;
         char line[400];
         int n = snprintf(line, sizeof(line),
@@ -288,7 +318,7 @@ static void *watchdog_main(void *)
             axiom::signal_guard_note("watchdog: SIGUSR1 sampler was replaced - stopping");
             break;
         }
-        pthread_kill(g_wd_target, SIGUSR1);
+        pthread_kill(g_wd_target, kSamplerSignal);
     }
     return NULL;
 }
