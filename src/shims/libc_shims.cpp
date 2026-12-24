@@ -978,6 +978,13 @@ int axiom_munmap(void *addr, size_t len)
     return ok ? 0 : -1;
 }
 
+static void axiom_map_err_log(const char *tag, void *addr, size_t len, int prot, int err)
+{
+    static int budget = 16;
+    if (__atomic_fetch_sub(&budget, 1, __ATOMIC_RELAXED) > 0)
+        detail::logf("%s fail addr=%p len=0x%zx prot=0x%x errno=%d", tag, addr, len, prot, err);
+}
+
 int axiom_mprotect(void *addr, size_t len, int prot)
 {
     if (!addr || !len) {
@@ -1010,7 +1017,10 @@ int axiom_mprotect(void *addr, size_t len, int prot)
     pthread_mutex_unlock(&g_maps_lock);
 
     int r = mprotect((void *)start, end - start, prot);
-    if (r != 0) detail::capture_errno();
+    if (r != 0) {
+        detail::capture_errno();
+        axiom_map_err_log("mprotect", (void *)start, end - start, prot, errno);
+    }
     return r;
 }
 
