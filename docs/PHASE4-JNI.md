@@ -273,3 +273,92 @@ bytes slack); undefined imports unchanged from run 4. CI run `51527420408` on
 `70edd8d` is green. Run 5's console logs will show whether the watchdog
 sampler, heartbeat and signal guard work as intended.
 
+### Run 5 (console, 2026-12-24) - sampler delivered once; Orbis/OpenOrbis ABI mismatch
+
+The supplied `/data/axiom/logs/P4.log` and `P4.heartbeat` are run 5: they
+carry the run-4 fix's markers (`P4 stack: main thread RLIMIT_STACK
+soft=2097152 hard=2097152`, per-signal status, watchdog startup, real
+constructor lines) and name `ctor libroblox.so 2/2378
+fn=0x209343b40 libroblox.so+0x1b97b40`, not the stale run-3 files. The log is
+3835 bytes; the heartbeat is 36 lines (3987 bytes), all with the same step.
+
+What the run logged:
+- `P4 signal guard: alternate stack=FAILED (sigaltstack errno=22 Invalid
+  argument)`; all five `sigaction` calls returned 0 and read back `handler_ours=yes`.
+- `P4 watchdog: every 5 s sends SIGUSR1 to the main thread ...`.
+- Heartbeat: `samples=0` at HB 1-4 s, `samples=1` from HB 5-36 s, and
+  `stuck=0s` on every line.
+- One `SAMPLE:` block:
+  `rip=0x20f26b698`, `module=libroblox.so offset=0x7abf698`,
+  `rsp=0x209344f30 rbp=0x1`, `rdi=0x20e5cb38c`; `rax=` and `rsi=` are blank
+  because `emit` omits zero values.
+- Local read-only check of the user's `libroblox.so` (`6067...343d`, never
+  committed): offset `0x7abf698` is inside `.bss` (`[0x7449200, 0x8416438)`,
+  non-executable), so the logged RIP is not a real instruction pointer.
+
+Root cause - OpenOrbis v0.5.4's musl headers expose a Linux-style ABI while
+the console's libkernel implements the FreeBSD-derived Orbis ABI:
+- `stack_t`: the header layout is `{sp@0, flags@8, size@16}`, but Orbis is
+  `{sp@0, size@8, flags@16}` (24 bytes). Passing the header layout made
+  `sigaltstack` read `ss_size=0` (from `flags`/padding) and
+  `ss_flags=0x10000` (low half of 64 KiB), hence `EINVAL` (22).
+- `ucontext_t`: the header puts Linux `mcontext` at offset `0x28` (gregs),
+  while Orbis `Ucontext` is `0x500` bytes with the 16-byte sigmask, 48 reserved
+  bytes and `Mcontext` at `0x40`. The old reads therefore landed on the wrong
+  saved registers:
+
+  | logged field | old read offset | actual Orbis slot | value |
+  | --- | --- | --- | --- |
+  | `rip` | `gregs[REG_RIP]` @ `0xa8` | `mc_r13` | `0x20f26b698` (`.bss`) |
+  | `rsp` | `gregs[REG_RSP]` @ `0xa0` | `mc_r12` | `0x209344f30` (`libroblox.so+0x1b98f30`) |
+  | `rbp` | `gregs[REG_RBP]` @ `0x78` | `mc_rax` | `1` |
+  | `rdi` | `gregs[REG_RDI]` @ `0x68` | `mc_r8` | `0x20e5cb38c` |
+  | `rsi` | `gregs[REG_RSI]` @ `0x70` | `mc_r9` | `0` (blank) |
+  | `rax` | `gregs[REG_RAX]` @ `0x90` | `mc_r10` | `0` (blank) |
+
+  These match constructor 2's callee saves at `libroblox.so+0x2c88ba0`
+  (`r13=rdi=0x7abf698`, `r12=rsi=0x1b98f30` relocated) and prove the context
+  itself was valid but was read at the wrong offsets.
+- Signal flags: OpenOrbis defines Linux `SA_SIGINFO=4`,
+  `SA_ONSTACK=0x08000000`, `SA_RESTART=0x10000000`; Orbis uses
+  `SA_SIGINFO=0x40`, `SA_ONSTACK=1`, `SA_RESTART=2`, and bit `4` is
+  `SA_RESETHAND`. The sampler was installed with flags `0x10000004`, so its
+  first delivery reset signal 10 to `SIG_DFL`.
+- Signal numbers: OpenOrbis Linux `SIGBUS=7` / `SIGUSR1=10` are Orbis
+  `SIGEMT=7` / `SIGBUS=10` (Orbis `SIGBUS=10`, `SIGUSR1=30`). The watchdog
+  sent 10 (Orbis SIGBUS) and the guard installed its labelled "SIGBUS" on 7
+  (SIGEMT). The single delivered sample reset handler 10; at the next check
+  `signal_guard_sampler_owns()` queried 10, saw default, and stopped. That
+  explains `samples=0` through 4 s, `samples=1` from 5 s onward, and the single
+  `SAMPLE:` block.
+- `stuck=0s`: P4 called `clock_gettime(CLOCK_MONOTONIC)`, which the header
+  defines as 1, but Orbis clock id 1 is `ORBIS_CLOCK_VIRTUAL` (process
+  virtual/CPU time). With constructor 2 blocked, `tv_sec` stayed 0. Orbis wall
+  monotonic is id 4.
+
+Fixes:
+- `cbcf8aa` (`src/signal_guard.cpp`): explicit `OrbisSigStack` (with
+  static_asserts for offsets `0, 8, 16` and size 24); raw Orbis `Ucontext`
+  reads at `rdi@0x48`, `rsi@0x50`, `rax@0x78`, `rbp@0x88`, `rip@0xe0`,
+  `rsp@0xf8`; real Orbis flag bits; FreeBSD signal numbers (SIGILL=4,
+  SIGABRT=6, SIGFPE=8, SIGBUS=10, SIGSEGV=11, SIGUSR1=30).
+- `044ff1a` (`spikes/P4/spike_p4.cpp`): heartbeat uses clock id 4 under
+  `AXIOM_ORBIS` with zero-initialized/error-checked timespecs, and P4's guard
+  read-back list and watchdog target signal use the same Orbis signal numbers.
+
+Verification: `make -C tests run` passes (host shims, fake JNI, loader); the
+two files cross-compile with OpenOrbis v0.5.4; the built `signal_guard.o`
+still has `.bss` alignment 16 (no `alignas`), `alt_stack_storage` at `.bss+0`,
+Orbis stack fields at `+0/+8/+16`, fatal flags `0x41` / sampler flags `0x42`,
+sampler signal 30, and the Orbis context offsets above. CI run `51535497263` on
+`044ff1a` is recorded in `HANDOFF.md`.
+
+Not changed here: no futex shim is added because run 5 did not produce a valid
+sampled RIP (the only sampled "rip" was `.bss` data). Other Axiom/Orbis call
+sites and guest Bionic shim translations that use OpenOrbis compile-time clock
+ids, signal numbers or signal flags (`src/shims/bionic_abi.cpp`,
+`src/shims/runtime_shims.cpp`, `src/shims/libc_shims.cpp`,
+`src/shims/linux_shims.cpp`, `src/android/fake_jni.cpp`) have the same header
+mismatch but were not exercised by run 5; fix them from a dedicated ABI audit
+or when a console run reaches them. The AVX2 gate remains open.
+
