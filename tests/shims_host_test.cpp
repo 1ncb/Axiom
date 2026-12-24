@@ -12,7 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include "bionic_abi.h"
@@ -254,6 +256,50 @@ static void test_eventfd_epoll()
     close_fn(ep);
 }
 
+// Orbis is FreeBSD-derived: MAP_ANON requires fd == -1 and offset == 0,
+// returning EINVAL otherwise (FreeBSD 9 sys/vm/vm_mmap.c).  Bionic/Linux
+// ignores both for anonymous mappings, and the guest allocator in
+// libroblox.so calls mmap(NULL, len, PROT_NONE, MAP_PRIVATE|MAP_ANONYMOUS,
+// 0, 0).  Wrap the host mmap here with the Orbis contract so the shim is
+// tested against the kernel it actually runs on.
+static int g_anon_mmap_rejections;
+extern "C" void *__real_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off);
+extern "C" void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
+{
+    if ((flags & MAP_ANONYMOUS) && (fd != -1 || off != 0)) {
+        ++g_anon_mmap_rejections;
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
+    return __real_mmap(addr, len, prot, flags, fd, off);
+}
+
+static void test_mmap_anon_guest_contract()
+{
+    auto mmap_fn = sym<void *(*)(void *, size_t, int, int, int, off_t)>("mmap");
+    auto mprotect_fn = sym<int (*)(void *, size_t, int)>("mprotect");
+    auto munmap_fn = sym<int (*)(void *, size_t)>("munmap");
+    CHECK(mmap_fn && mprotect_fn && munmap_fn);
+    if (!mmap_fn || !mprotect_fn || !munmap_fn) return;
+
+    // The exact shape used by the guest allocator's one-time init
+    // (libroblox.so+0x2c8c7e0): unaligned request length, PROT_NONE,
+    // MAP_PRIVATE|MAP_ANONYMOUS, fd=0, offset=0, then mprotect RW + munmap.
+    const size_t raw_len = 0x7b17ff;
+    g_anon_mmap_rejections = 0;
+    void *p = mmap_fn(nullptr, raw_len, 0,
+                      AX_MAP_PRIVATE | AX_MAP_ANONYMOUS, 0, 0);
+    CHECK(p != MAP_FAILED);
+    CHECK(g_anon_mmap_rejections == 0);
+    if (p == MAP_FAILED) return;
+
+    const size_t map_len = (raw_len + 0x3fff) & ~(size_t)0x3fff;
+    CHECK(mprotect_fn(p, map_len, 3 /* PROT_READ|PROT_WRITE */) == 0);
+    ((volatile char *)p)[0] = 1;
+    ((volatile char *)p)[map_len - 1] = 1;
+    CHECK(munmap_fn(p, map_len) == 0);
+}
+
 static void test_dl()
 {
     auto dlopen_fn = sym<void *(*)(const char *, int)>("dlopen");
@@ -381,6 +427,7 @@ int main()
     test_cond();
     test_pthread_keys();
     test_eventfd_epoll();
+    test_mmap_anon_guest_contract();
     test_dl();
     test_coverage();
     if (g_failures) {

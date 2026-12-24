@@ -12,7 +12,7 @@ SRC      := $(wildcard ../src/shims/*.cpp) ../src/loader.cpp shims_host_test.cpp
 all: shims_host_test fake_jni_host_test loader_host_test
 
 shims_host_test: $(SRC) p1_unresolved.txt
-	$(CXX) $(CXXFLAGS) $(INC) -o $@ $(SRC) -pthread
+	$(CXX) $(CXXFLAGS) $(INC) -o $@ $(SRC) -pthread -Wl,--wrap=mmap
 
 fake_jni_host_test: ../src/android/fake_jni.cpp fake_jni_host_test.cpp ../src/android/jni.h ../src/android/fake_jni.h
 	$(CXX) $(CXXFLAGS) $(INC) -o $@ ../src/android/fake_jni.cpp fake_jni_host_test.cpp

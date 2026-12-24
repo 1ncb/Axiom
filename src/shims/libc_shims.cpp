@@ -757,17 +757,17 @@ void axiom_gcov_dump() { detail::logf("__gcov_dump: no-op"); }
 void axiom_gcov_flush() { detail::logf("__gcov_flush: no-op"); }
 
 // ======================================================================
-// mmap / munmap / mprotect (16 KB Orbis granularity)
+// mmap / munmap / mprotect (Bionic -> Orbis, 16 KB granularity)
 //
-// jemalloc in the guest maps a chunk and then commits it with mprotect at
-// the same base, and trims alignment slack with munmap on sub-ranges.  The
-// host kernel hands out 4 KB-aligned bases, so the shim must keep the real
-// mappings and this table in step, or the Orbis 16 KB rounding walks into
-// unmapped pages and mprotect fails with ENOMEM.  jemalloc treats that as a
-// fatal allocation error (munmap + its error callback); inside
-// malloc_init_hard the callback's operator new re-enters the bootstrap and
-// spins forever (P4 run 6: mprotect@libroblox+0x2c8c852 -> munmap ->
-// callback 0x6d56ff7 -> malloc).
+// Two ABI details matter here:
+//   * Bionic/Linux ignore fd and offset for MAP_ANONYMOUS, and the guest
+//     allocator calls mmap(..., MAP_PRIVATE|MAP_ANONYMOUS, 0, 0).  The
+//     FreeBSD-derived Orbis kernel rejects MAP_ANON unless fd == -1 and
+//     offset == 0 with EINVAL (FreeBSD 9 sys/vm/vm_mmap.c sys_mmap), so
+//     anonymous mappings must be normalized before the host call.
+//   * Orbis mappings are 16 KB-granular.  Guest code may map a range and
+//     later commit or trim sub-ranges, so guest mappings must start 16 KB
+//     aligned and this table must stay in step with the host mappings.
 //
 // Invariants kept here:
 //   * every guest mmap returns a 16 KB-aligned base spanning a multiple of
@@ -887,17 +887,56 @@ void map_consume_locked(uintptr_t addr, uintptr_t end)
     }
 }
 
+static void axiom_map_err_log(const char *tag, void *addr, size_t len, int prot, int err)
+{
+    static int budget = 16;
+    if (__atomic_fetch_sub(&budget, 1, __ATOMIC_RELAXED) > 0)
+        detail::logf("%s fail addr=%p len=0x%zx prot=0x%x errno=%d", tag, addr, len, prot, err);
+}
+
+static void axiom_mmap_err_log(void *addr, size_t len, int prot, int flags, int fd,
+                               off_t off, int hflags, int hfd, off_t hoff, int err)
+{
+    static int budget = 16;
+    if (__atomic_fetch_sub(&budget, 1, __ATOMIC_RELAXED) > 0)
+        detail::logf("mmap fail addr=%p len=0x%zx prot=0x%x flags=0x%x fd=%d "
+                     "off=0x%llx -> hflags=0x%x hfd=%d hoff=0x%llx errno=%d",
+                     addr, len, prot, flags, fd, (long long)off, hflags, hfd,
+                     (long long)hoff, err);
+}
+
 void *axiom_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 {
     if (!len) len = 1;
+    int hfd = fd;
+    off_t hoff = off;
+    if (flags & AX_MAP_ANONYMOUS) {
+        // Bionic/Linux ignore fd and offset for MAP_ANONYMOUS (the guest
+        // allocator passes fd=0, off=0).  The FreeBSD-derived Orbis kernel
+        // rejects MAP_ANON unless fd == -1 and offset == 0 with EINVAL
+        // (FreeBSD 9 sys/vm/vm_mmap.c sys_mmap), so normalize the arguments
+        // to what the host ABI requires.
+        if (fd != -1 || off != 0) {
+            static int logged_fix;
+            if (__atomic_exchange_n(&logged_fix, 1, __ATOMIC_RELAXED) == 0)
+                detail::logf("mmap: anon fd=%d off=0x%llx -> fd=-1 off=0 "
+                             "(Orbis rejects MAP_ANON otherwise)", fd,
+                             (long long)off);
+        }
+        hfd = -1;
+        hoff = 0;
+    }
     const int hflags = mmap_flags_to_host(flags);
 
     if (flags & AX_MAP_FIXED) {
         // The guest picked the address: honor it exactly and record what the
         // host really mapped (the kernel rounds the length to its pages).
-        void *p = mmap(addr, len, prot, hflags, fd, off);
+        void *p = mmap(addr, len, prot, hflags, hfd, hoff);
         if (p == MAP_FAILED) {
+            int err = errno;
             detail::capture_errno();
+            axiom_mmap_err_log(addr, len, prot, flags, fd, off, hflags, hfd, hoff,
+                               err);
             return p;
         }
         const size_t rlen = align_up_ps((uintptr_t)len);
@@ -912,9 +951,11 @@ void *axiom_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
     // Map one extra 16 KB page so the base can be rounded up to the Orbis
     // granularity without losing length, then trim the slack on both sides
     // before the guest ever sees the base.
-    void *p = mmap(addr, alen + kGran, prot, hflags, fd, off);
+    void *p = mmap(addr, alen + kGran, prot, hflags, hfd, hoff);
     if (p == MAP_FAILED) {
+        int err = errno;
         detail::capture_errno();
+        axiom_mmap_err_log(addr, len, prot, flags, fd, off, hflags, hfd, hoff, err);
         return p;
     }
     const uintptr_t raw = (uintptr_t)p;
@@ -946,10 +987,8 @@ int axiom_munmap(void *addr, size_t len)
         MapRecord *rec = map_containing_locked(pos, pos + 1);
         if (rec) {
             // Consume the 16 KB-rounded range out of the record and unmap
-            // exactly what the record gives up.  (The old behavior unmapped
-            // the whole mapping whenever the address matched its base: a
-            // jemalloc trim of the alignment lead killed the entire chunk,
-            // and the commit mprotect that followed failed with ENOMEM.)
+            // exactly what the record gives up, so a partial unmap shrinks or
+            // splits the record instead of dropping the whole mapping.
             uintptr_t lo = align_down_16k(pos);
             uintptr_t hi = align_up_16k(stop);
             if (lo < (uintptr_t)rec->addr) lo = (uintptr_t)rec->addr;
@@ -978,13 +1017,6 @@ int axiom_munmap(void *addr, size_t len)
     return ok ? 0 : -1;
 }
 
-static void axiom_map_err_log(const char *tag, void *addr, size_t len, int prot, int err)
-{
-    static int budget = 16;
-    if (__atomic_fetch_sub(&budget, 1, __ATOMIC_RELAXED) > 0)
-        detail::logf("%s fail addr=%p len=0x%zx prot=0x%x errno=%d", tag, addr, len, prot, err);
-}
-
 int axiom_mprotect(void *addr, size_t len, int prot)
 {
     if (!addr || !len) {
@@ -999,11 +1031,8 @@ int axiom_mprotect(void *addr, size_t len, int prot)
     pthread_mutex_lock(&g_maps_lock);
     MapRecord *rec = map_containing_locked(a, a + len);
     if (rec) {
-        // Orbis 16 KB rounding, clamped to the mapping the range sits in:
-        // it can never reach pages that are not mapped.  The unclamped
-        // rounding is what failed here for every chunk whose base came back
-        // only 4 KB-aligned - and jemalloc turns that ENOMEM into the fatal
-        // error path that deadlocked malloc_init_hard (P4 run 6).
+        // Orbis 16 KB rounding, clamped to the mapping the range sits in,
+        // so it can never reach pages that are not mapped.
         if (start < (uintptr_t)rec->addr) start = (uintptr_t)rec->addr;
         const uintptr_t rec_end = (uintptr_t)rec->addr + rec->len;
         if (end > rec_end) end = rec_end;

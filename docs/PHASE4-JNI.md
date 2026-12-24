@@ -362,3 +362,78 @@ ids, signal numbers or signal flags (`src/shims/bionic_abi.cpp`,
 mismatch but were not exercised by run 5; fix them from a dedicated ABI audit
 or when a console run reaches them. The AVX2 gate remains open.
 
+
+### Run 6 (console, 2026-12-24) - ctor-2 allocator failure path; anonymous `mmap` ABI
+
+Provenance:
+- The supplied `~/P4.log` (7498 bytes, 199 lines) and `~/P4.heartbeat`
+  (2334 bytes, 21 lines), both mtime 13:27:35, are run 6. They carry run 5's
+  fixed Orbis signal/sampler output (`alternate stack=ok`, 10-frame rbp walk),
+  `P4 allocator prewarm: skipped (calloc export missing)`, constructor 2, and
+  four identical `SAMPLE:` blocks.
+- `ci-artifacts/Axiom/eboot.bin` and the P4 `.pkg` are byte-for-byte the
+  artifact from CI run `51568207877` on commit `54abc94` (downloaded 12:49,
+  before `e8bde14`/`244050e`). `eboot.bin` sha256
+  `4ef353f9b1b284aac27f0cae2cae3e9fdb65f3c8297f931620b367107f855dda`;
+  P4 pkg sha256
+  `e3c34203f41b42eadf6f841db2df55b7d9bd8ff65715600e62d76f266889b6a0`.
+  Its strings contain `c81323e`'s table messages and lack `244050e`'s
+  `%s fail addr=` diagnostic, confirming the source provenance. No `P4_2` or
+  `P4_3` files were present.
+
+What run 6 showed:
+- Signal guard stayed installed (`guard=5/5`), sampler frames were valid
+  (`rip=0x20a42e6bf` = `libroblox.so+0x2c826bf`, `rax=1`, `rdi=1`), and the
+  heartbeat kept writing to 21 s.
+- Frame chain:
+  `0x2c88bc4 -> 0x1b98ef0 -> 0x6d56ffc -> 0x2c8c88b -> 0x2c8256c -> 0x2c82432 -> 0x2c88bc4 ...`
+  Frame `0x2c8c88b` is the instruction after the allocator init's failure
+  callback call at `0x2c8c889`, so constructor 2's allocator bootstrap took
+  the failure path and its callback re-entered the same one-time init, whose
+  guard stayed 1 (`rax=1` at the loser spin).
+
+Static resolution against the user's `libroblox.so` (`6067...343d`):
+- Allocator init `0x2c8c7e0` calls `sysconf(39)` (`_SC_PAGESIZE`), computes
+  `len = (0x7b17ff + ps) & -ps`, then calls
+  `mmap(NULL, len, PROT_NONE=0, 0x22, fd=0, off=0)` at `0x2c8c839`.
+  Flags `0x22` are Bionic `MAP_PRIVATE(2)|MAP_ANONYMOUS(0x20)`.
+  `mmap == -1` jumps directly to the failure path at `0x2c8c876`; only after
+  a successful mapping does it call `mprotect(addr, len, RW)` at `0x2c8c852`.
+- `axiom_sysconf(39)` translates to host `_SC_PAGESIZE`; OpenOrbis `libc.a`
+  returns `0x4000` (Orbis 16 KB pages), so guest `len = 0x7b4000`.
+- The OpenOrbis host headers use the FreeBSD-derived `MAP_ANON=0x1000`,
+  `MAP_PRIVATE=2`, `MAP_FIXED=0x10`. FreeBSD 9
+  `sys/vm/vm_mmap.c:sys_mmap` rejects `MAP_ANON` unless `fd == -1` and
+  `offset == 0` with `EINVAL` (`(flags & MAP_ANON) && (fd != -1 || pos != 0)`).
+  OpenOrbis `libc.a`'s `mmap.lo` is only `jmp mmap`; it does not normalize the
+  fd/offset. The pre-fix shim translated the flags to host `0x1002` but passed
+  the guest's `fd=0` straight to the Orbis host, so this first anonymous
+  mapping fails with `EINVAL` and enters the allocator failure path above.
+- The failure is earlier than the `mprotect` path; run 6's artifact already
+  contained `c81323e`'s 16 KB mapping/table changes, so the earlier comment
+  blaming a 4 KB-aligned base on `mprotect` was unsupported and has been
+  corrected. Run 6 did not log the errno because the artifact predates the
+  mmap/mprotect error logs (`244050e` only added the mprotect one).
+
+Fix and instrumentation:
+- `src/shims/libc_shims.cpp`: for guest `AX_MAP_ANONYMOUS`, always pass host
+  `fd=-1`, `off=0` (Bionic ignores both for anonymous mappings). Log the first
+  normalization, and log host mmap failures with guest and translated
+  flags/fd/offset/errno (bounded budget), alongside the existing mprotect
+  failure log. This makes the next console run confirm the normalization and
+  any remaining failure reason.
+- `tests/shims_host_test.cpp` + `tests/Makefile` (`-Wl,--wrap=mmap`): host
+  test wraps `mmap` with the Orbis/FreeBSD contract (reject `MAP_ANONYMOUS`
+  with `fd != -1 || off != 0` as `EINVAL`) and runs the exact guest allocator
+  shape (`raw_len=0x7b17ff`, `PROT_NONE`, `AX_MAP_PRIVATE|AX_MAP_ANONYMOUS`,
+  fd=0/off=0) followed by 16 KB mprotect and munmap. With the old shim the
+  test fails with `p == MAP_FAILED` and `rejections=1`; with the fix
+  `make -C tests run` passes all three test binaries.
+- Local OpenOrbis cross-compile/link of the P4 ELF succeeds and the ELF has
+  `.bss` alignment 16 with the RW segment covering `.bss`; `create-fself` is an
+  x86_64 Linux binary and cannot execute on this aarch64 Termux host, so the
+  flashable P4 artifact comes from CI.
+
+Next console run should show either the constructors progressing past
+constructor 2 (with `mmap: anon fd=0 ... -> fd=-1 ...` in `P4.log`) or a
+specific `mmap fail` / `mprotect fail` line with errno.
