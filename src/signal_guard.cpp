@@ -44,7 +44,75 @@ volatile sig_atomic_t g_fired = 0;
 volatile sig_atomic_t g_probe = 0;
 volatile sig_atomic_t g_samples = 0;
 
-const int kSignals[] = {SIGILL, SIGSEGV, SIGBUS, SIGFPE, SIGABRT};
+// ---- Orbis runtime ABI vs OpenOrbis musl compile-time headers ---------------
+//
+// OpenOrbis v0.5.4 ships Linux-style signal/time headers, but the console's
+// libkernel implements the FreeBSD-derived Orbis ABI. These layouts were
+// confirmed against shadPS4, RPCSX and fpPS4 and by P4 run 5's console log:
+//
+//   * ucontext_t: Sigset sigmask (16 bytes), 48 reserved bytes, Mcontext at
+//     offset 0x40 (size 0x500). Linux/OpenOrbis's ucontext_t starts its
+//     gregs[23] at offset 0x28 and places rip at +0xa8, so reading through it
+//     turned constructor-2's r13/r12/rax/r8/r9 into bogus RIP/RSP/RBP/RAX/RDI.
+//   * stack_t: sp@0, size@8, flags@16 (24 bytes). OpenOrbis's stack_t puts
+//     flags@8 and size@16, so sigaltstack saw size=0, flags=0x10000 -> EINVAL.
+//   * struct sigaction: handler@0, flags@8, mask@12 matches Orbis, but the
+//     flag bits differ: Orbis SA_ONSTACK=1, SA_RESTART=2, SA_SIGINFO=0x40
+//     (OpenOrbis's Linux-style SA_SIGINFO=4 is Orbis SA_RESETHAND; it reset
+//     the sampled disposition to SIG_DFL after the first sample, stopping
+//     the watchdog).
+//   * signal numbers are FreeBSD-derived, not Linux: SIGBUS=10 (not 7) and
+//     SIGUSR1=30 (not 10). Run 5's sampler installed and sent number 10,
+//     which is SIGBUS on Orbis, so it sampled once and reset that handler;
+//     the guard's SIGBUS installation also targeted SIGEMT (7) instead.
+#if defined(AXIOM_ORBIS)
+constexpr int kSaOnStack = 0x0001;
+constexpr int kSaRestart = 0x0002;
+constexpr int kSaSigInfo = 0x0040;
+constexpr int kSigIll = 4;
+constexpr int kSigAbrt = 6;
+constexpr int kSigFpe = 8;
+constexpr int kSigBus = 10;
+constexpr int kSigSegv = 11;
+constexpr int kSigUsr1 = 30;
+
+struct OrbisSigStack {
+    void *ss_sp;
+    size_t ss_size;
+    int ss_flags;
+    int ss_align;
+};
+static_assert(sizeof(OrbisSigStack) == 24, "Orbis stack_t size");
+static_assert(offsetof(OrbisSigStack, ss_size) == 8, "Orbis stack_t size offset");
+static_assert(offsetof(OrbisSigStack, ss_flags) == 16, "Orbis stack_t flags offset");
+
+// Absolute byte offsets in the Orbis Ucontext (Ucontext + Mcontext at 0x40).
+constexpr size_t kUcRdi = 0x48;
+constexpr size_t kUcRsi = 0x50;
+constexpr size_t kUcRax = 0x78;
+constexpr size_t kUcRbp = 0x88;
+constexpr size_t kUcRip = 0xe0;
+constexpr size_t kUcRsp = 0xf8;
+
+uint64_t read_u64(const void *base, size_t off)
+{
+    uint64_t v = 0;
+    memcpy(&v, (const char *)base + off, sizeof(v));
+    return v;
+}
+#else
+constexpr int kSaOnStack = SA_ONSTACK;
+constexpr int kSaRestart = SA_RESTART;
+constexpr int kSaSigInfo = SA_SIGINFO;
+constexpr int kSigIll = SIGILL;
+constexpr int kSigAbrt = SIGABRT;
+constexpr int kSigFpe = SIGFPE;
+constexpr int kSigBus = SIGBUS;
+constexpr int kSigSegv = SIGSEGV;
+constexpr int kSigUsr1 = SIGUSR1;
+#endif
+
+const int kSignals[] = {kSigIll, kSigSegv, kSigBus, kSigFpe, kSigAbrt};
 constexpr int kSignalCount = (int)(sizeof(kSignals) / sizeof(kSignals[0]));
 
 // ---- async-signal-safe output ------------------------------------------------
@@ -118,11 +186,11 @@ void emit(const char *a, const char *b = nullptr, const char *c = nullptr,
 const char *signal_name(int sig)
 {
     switch (sig) {
-    case SIGILL: return "SIGILL";
-    case SIGSEGV: return "SIGSEGV";
-    case SIGBUS: return "SIGBUS";
-    case SIGFPE: return "SIGFPE";
-    case SIGABRT: return "SIGABRT";
+    case kSigIll: return "SIGILL";
+    case kSigSegv: return "SIGSEGV";
+    case kSigBus: return "SIGBUS";
+    case kSigFpe: return "SIGFPE";
+    case kSigAbrt: return "SIGABRT";
     default: return "SIGNAL";
     }
 }
@@ -141,10 +209,20 @@ void resolve(uintptr_t addr, const char **name, uintptr_t *offset)
     }
 }
 
-#if defined(__x86_64__) && defined(REG_RIP)
 bool regs_from(ucontext_t *uc, uintptr_t *rip, uintptr_t *rsp, uintptr_t *rbp,
                uintptr_t *rax, uintptr_t *rdi, uintptr_t *rsi)
 {
+    if (!uc) return false;
+#if defined(AXIOM_ORBIS)
+    const void *p = (const void *)uc;
+    *rip = (uintptr_t)read_u64(p, kUcRip);
+    *rsp = (uintptr_t)read_u64(p, kUcRsp);
+    *rbp = (uintptr_t)read_u64(p, kUcRbp);
+    *rax = (uintptr_t)read_u64(p, kUcRax);
+    *rdi = (uintptr_t)read_u64(p, kUcRdi);
+    *rsi = (uintptr_t)read_u64(p, kUcRsi);
+    return true;
+#elif defined(__x86_64__) && defined(REG_RIP)
     greg_t *g = uc->uc_mcontext.gregs;
     *rip = (uintptr_t)g[REG_RIP];
     *rsp = (uintptr_t)g[REG_RSP];
@@ -153,20 +231,22 @@ bool regs_from(ucontext_t *uc, uintptr_t *rip, uintptr_t *rsp, uintptr_t *rbp,
     *rdi = (uintptr_t)g[REG_RDI];
     *rsi = (uintptr_t)g[REG_RSI];
     return true;
-}
 #else
-bool regs_from(ucontext_t *, uintptr_t *, uintptr_t *, uintptr_t *, uintptr_t *,
-               uintptr_t *, uintptr_t *)
-{
+    (void)rip;
+    (void)rsp;
+    (void)rbp;
+    (void)rax;
+    (void)rdi;
+    (void)rsi;
     return false;
-}
 #endif
+}
 
 void handler(int sig, siginfo_t *info, void *uctx)
 {
     // Deliberate self-test (signal_guard_selftest): a raise()-generated SIGSEGV
     // has a valid return context, so logging and returning is safe.
-    if (g_probe && sig == SIGSEGV) {
+    if (g_probe && sig == kSigSegv) {
         g_probe = 0;
         emit("GUARD: self-test SIGSEGV delivered to the handler (returning)");
         return;
@@ -297,6 +377,15 @@ bool signal_guard_install(const char *log_path, const char *tag,
     static char alt_stack_storage[64 * 1024 + 16384];
     uintptr_t alt_stack_addr =
         ((uintptr_t)alt_stack_storage + 16383) & ~(uintptr_t)16383;
+#if defined(AXIOM_ORBIS)
+    OrbisSigStack ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = (void *)alt_stack_addr;
+    ss.ss_size = 64 * 1024;
+    ss.ss_flags = 0;
+    errno = 0;
+    int alt_rc = sigaltstack((const stack_t *)&ss, nullptr);
+#else
     stack_t ss;
     memset(&ss, 0, sizeof(ss));
     ss.ss_sp = (void *)alt_stack_addr;
@@ -304,6 +393,7 @@ bool signal_guard_install(const char *log_path, const char *tag,
     ss.ss_flags = 0;
     errno = 0;
     int alt_rc = sigaltstack(&ss, nullptr);
+#endif
     int alt_errno = (alt_rc == 0) ? 0 : errno;
 
     struct sigaction sa;
@@ -318,7 +408,7 @@ bool signal_guard_install(const char *log_path, const char *tag,
 #endif
     // SA_ONSTACK is only meaningful once the alternate stack is installed;
     // requesting it after a failed sigaltstack hides the failure.
-    sa.sa_flags = SA_SIGINFO | (alt_rc == 0 ? SA_ONSTACK : 0);
+    sa.sa_flags = kSaSigInfo | (alt_rc == 0 ? kSaOnStack : 0);
     sigemptyset(&sa.sa_mask);
 
     bool ok = true;
@@ -352,7 +442,7 @@ static bool sampler_is_ours()
 {
     struct sigaction old;
     memset(&old, 0, sizeof(old));
-    if (sigaction(SIGUSR1, nullptr, &old) != 0) return false;
+    if (sigaction(kSigUsr1, nullptr, &old) != 0) return false;
 #if defined(AXIOM_ORBIS)
     return old.sa_handler == (void (*)(int))sample_handler;
 #else
@@ -371,9 +461,9 @@ bool signal_guard_install_sampler()
 #endif
     // No SA_ONSTACK: the sampler must also work when the alternate stack could
     // not be installed, and it is not handling a stack overflow.
-    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sa.sa_flags = kSaSigInfo | kSaRestart;
     sigemptyset(&sa.sa_mask);
-    if (sigaction(SIGUSR1, &sa, nullptr) != 0) return false;
+    if (sigaction(kSigUsr1, &sa, nullptr) != 0) return false;
     return sampler_is_ours();
 }
 
@@ -383,9 +473,9 @@ int signal_guard_sample_count() { return (int)g_samples; }
 
 bool signal_guard_selftest()
 {
-    if (!signal_guard_owns(SIGSEGV)) return false;
+    if (!signal_guard_owns(kSigSegv)) return false;
     g_probe = 1;
-    raise(SIGSEGV);
+    raise(kSigSegv);
     // The handler clears the flag when it was entered.
     return g_probe == 0;
 }
