@@ -1,6 +1,6 @@
 # Axiom
 
-> **Paused (December 2026).** Another project, [RobduxPs4](https://github.com/NichlasEk/RobduxPs4), is a native PS4 port of Cordial, and its author reports live Roblox gameplay on firmware 13.52. If you want to play Roblox on a PS4, look there first (Axiom has not tested or reviewed it, and unofficial clients can risk your account). Axiom does not run Roblox. The code and notes stay here for reference and may be picked up again later.
+> **Paused (December 2026).** Another project, [RobduxPs4](https://github.com/NichlasEk/RobduxPs4), is a native PS4 port of Cordial, and its author reports live Roblox gameplay on firmware 13.52. If you want to play Roblox on a PS4, look there first (Axiom has not tested or reviewed it, and unofficial clients can risk your account). Axiom does not run Roblox. The code and notes stay here for reference and may be picked up again later. Probably if Robdux has any annoying issues, but probably not unfortunately.
 
 **Axiom** is an experimental, research-only homebrew runtime for jailbroken PS4 consoles (GoldHEN, Orbis OS), built with the [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) (v0.5.4). It aims to load a user-supplied Roblox Android x86_64 build (`libroblox.so` plus companion libraries) through a ported Android linker, Bionic compatibility shims and a fake JavaVM, and to render through **Vulkan via Mesa RADV ported to the PS4** (the orbis-ports stack, pinned in [docs/GRAPHICS.md](docs/GRAPHICS.md)) — applying the approach of the Linux projects Sober and Cordial to Orbis OS.
 
