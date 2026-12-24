@@ -225,7 +225,7 @@ static void test_eventfd_epoll()
     auto close_fn = sym<int (*)(int)>("close");
     auto ep_create = sym<int (*)(int)>("epoll_create1");
     auto ep_ctl = sym<int (*)(int, int, int, bionic::EpollEvent *)>("epoll_ctl");
-    auto ep_wait = sym<int (*)(int, bionic::EpollEvent *, int)>("epoll_wait");
+    auto ep_wait = sym<int (*)(int, bionic::EpollEvent *, int, int)>("epoll_wait");
 
     int efd = eventfd_fn(0, AX_EFD_NONBLOCK);
     CHECK(efd >= 0);
