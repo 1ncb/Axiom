@@ -324,6 +324,41 @@ void sample_handler(int sig, siginfo_t *info, void *uctx)
             emit("SAMPLE: rsp=", nullptr, nullptr, rsp, " rbp=", rbp);
             emit("SAMPLE: rax=", nullptr, nullptr, rax, " rdi=", rdi);
             emit("SAMPLE: rsi=", nullptr, nullptr, rsi);
+
+            // Frame-pointer walk: [rbp] is the caller's rbp, [rbp + 8] its
+            // return address (Roblox keeps frame pointers). The run-5 samples
+            // named only the spin loop itself; the frames above it are what
+            // name the exact call inside the constructor's init helpers
+            // (malloc_init_hard's helpers at libroblox.so+0x2c8c7e0/0x2c8cae0/
+            // 0x2c8cce0) and, when a shim is in the chain, its return address
+            // in the Axiom binary. Every step is bounds-checked: a chain that
+            // stops climbing, doubles back or climbs out of the sampled
+            // thread's stack window ends the walk instead of faulting inside
+            // the handler.
+            emit("SAMPLE: frames (rbp walk, innermost first):");
+            uintptr_t frame = rbp;
+            const uintptr_t floor = rsp;
+            const uintptr_t ceiling = rsp + (8u << 20);
+            for (int i = 0; i < 10; ++i) {
+                if (frame < floor || frame + 16 > ceiling || (frame & 7)) break;
+                uint64_t next = 0, ret = 0;
+                memcpy(&next, (const void *)frame, sizeof(next));
+                memcpy(&ret, (const void *)(frame + 8), sizeof(ret));
+                if (!ret) break;
+                const char *fm = "unknown";
+                uintptr_t fo = 0;
+                resolve((uintptr_t)ret, &fm, &fo);
+                emit("SAMPLE: frame ", nullptr, nullptr, (uint64_t)i, ": ", 0);
+                write_str(fm);
+                write_str("+0x");
+                char tmp[32];
+                char *p = put_hex(tmp, tmp + sizeof(tmp) - 1, fo);
+                write_all(tmp, (size_t)(p - tmp));
+                write_str("\n");
+                // The chain must climb strictly inside the window.
+                if (next <= frame || next >= ceiling) break;
+                frame = (uintptr_t)next;
+            }
         }
     }
 

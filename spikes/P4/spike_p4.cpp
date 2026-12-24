@@ -302,8 +302,9 @@ static void heartbeat_stop()
 
 // Watchdog sampler: while the main thread is stuck (a constructor that never
 // returns), a heartbeat alone only says "still stuck". Every 5 s this sends
-// SIGUSR1 to the main thread; the guard's sampler handler logs RIP/RSP/RBP with
-// the module + offset, which names the exact instruction on the next run.
+// SIGUSR1 to the main thread; the guard's sampler handler logs RIP/RSP/RBP, a
+// 10-frame rbp walk (each return address as module+offset) and the module +
+// offset of the sampled rip with write(2).
 static volatile sig_atomic_t g_wd_stop = 0;
 static pthread_t g_wd_thread;
 static bool g_wd_started = false;
@@ -338,7 +339,7 @@ static void watchdog_start(pthread_t target)
     } else {
         g_wd_started = true;
         axiom_log("P4 watchdog: every 5 s sends SIGUSR1 to the main thread "
-                  "(handler logs RIP/RSP/RBP + module offset)");
+                  "(handler logs RIP/RSP/RBP, a 10-frame rbp walk + module offset)");
     }
     pthread_attr_destroy(&a);
 }
@@ -476,6 +477,62 @@ int main(void)
     }
     axiom_log("P4 loaded modules=%zu unresolved_names=%zu", g_loaded_count,
               axiom::shim::unresolved_count());
+
+    // Step 1b: complete the guest allocator's one-time bootstrap BEFORE any
+    // constructor runs.
+    //
+    // On Android, malloc has already been called many times by the time
+    // .init_array constructors execute, so libroblox.so's own jemalloc
+    // finishes malloc_init_hard outside every static-init chain. Axiom let
+    // the bootstrap start inside constructor 2 (its libc++ exit-registry
+    // allocation was the first je_malloc) and run 5 showed that path
+    // deadlocking: the sampled main thread sat in the init's loser-wait spin
+    // loop at libroblox.so+0x2c826b3 with the guard word at
+    // libroblox.so+0x7467700 stuck at 1, because a nested allocation made
+    // while the helpers (libroblox.so+0x2c8c7e0/0x2c8cae0/0x2c8cce0) ran
+    // could not be served by the bootstrap path. Running one balanced
+    // calloc/free pair here starts and finishes the bootstrap with nothing
+    // else in flight; the shims it touches (pthread keys, pthread_atfork,
+    // __register_atfork) are now allocation-free answers as well
+    // (ProsperoBlox cross-check: its shims keep every init-time dependency
+    // allocation-free, and its own pthread key table exists precisely
+    // because the Orbis pthread-specific storage cannot serve guest code).
+    // If the bootstrap still hangs, the watchdog now samples it with a
+    // minimal stack and the rbp frame walk names the exact frames.
+    NOTE("step 1b: guest allocator prewarm");
+    {
+        typedef void *(*alloc_fn)(size_t);
+        typedef void *(*calloc_fn)(size_t, size_t);
+        typedef void (*free_fn)(void *);
+        typedef void *(*memalign_fn)(size_t, size_t);
+        typedef size_t (*usable_fn)(void *);
+        alloc_fn m1 = (alloc_fn)axiom::find_symbol(rbx, "malloc");
+        calloc_fn mc = (calloc_fn)axiom::find_symbol(rbx, "calloc");
+        free_fn mf = (free_fn)axiom::find_symbol(rbx, "free");
+        alloc_fn mr = (alloc_fn)axiom::find_symbol(rbx, "realloc");
+        memalign_fn mm = (memalign_fn)axiom::find_symbol(rbx, "posix_memalign");
+        memalign_fn ma = (memalign_fn)axiom::find_symbol(rbx, "memalign");
+        usable_fn mu = (usable_fn)axiom::find_symbol(rbx, "malloc_usable_size");
+        axiom_log("P4 allocator exports: malloc=%d calloc=%d realloc=%d free=%d "
+                  "posix_memalign=%d memalign=%d malloc_usable_size=%d",
+                  m1 ? 1 : 0, mc ? 1 : 0, mr ? 1 : 0, mf ? 1 : 0, mm ? 1 : 0,
+                  ma ? 1 : 0, mu ? 1 : 0);
+        if (mc && mf) {
+            void *p = mc(1, 16);
+            if (p) {
+                if (mu) axiom_log("P4 allocator prewarm: calloc(1,16)=%p usable=%zu",
+                                  p, mu(p));
+                mf(p);
+                axiom_log("P4 allocator prewarm: guest allocator bootstrap "
+                          "completed before the constructors");
+            } else {
+                axiom_log("P4 allocator prewarm: guest calloc(1,16) returned NULL");
+            }
+        } else {
+            axiom_log("P4 allocator prewarm: skipped (%s)",
+                      mc ? "free export missing" : "calloc export missing");
+        }
+    }
 
     NOTE("step 2: run all constructors");
     for (size_t i = 0; i < g_loaded_count; ++i) {
