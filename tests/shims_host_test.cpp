@@ -225,7 +225,7 @@ static void test_eventfd_epoll()
     auto close_fn = sym<int (*)(int)>("close");
     auto ep_create = sym<int (*)(int)>("epoll_create1");
     auto ep_ctl = sym<int (*)(int, int, int, bionic::EpollEvent *)>("epoll_ctl");
-    auto ep_wait = sym<int (*)(int, bionic::EpollEvent *, int, int)>("epoll_wait");
+    auto ep_wait = sym<int (*)(int, bionic::EpollEvent *, int)>("epoll_wait");
 
     int efd = eventfd_fn(0, AX_EFD_NONBLOCK);
     CHECK(efd >= 0);
@@ -268,6 +268,108 @@ static void test_dl()
     CHECK(dlclose_fn(h) == 0);
 }
 
+// The guest-facing pthread keys are Axiom's own table (the Orbis pthread
+// layer cannot serve guest code, and jemalloc's bootstrap stores its TSD in
+// pthread-specific storage). A key's destructor must run at thread finish,
+// with the POSIX up-to-4 rounds when a destructor sets its key again, and a
+// deleted key must stop running its destructor.
+static int g_key_dtor_calls;
+static void *g_key_dtor_last;
+static unsigned g_key_rearm;
+
+static void key_dtor_simple(void *p)
+{
+    ++g_key_dtor_calls;
+    g_key_dtor_last = p;
+}
+
+static void key_dtor_set_again(void *p)
+{
+    ++g_key_dtor_calls;
+    g_key_dtor_last = p;
+    // Round 1 sets the key again: POSIX gives the destructor another round.
+    const shim::Symbol *set = shim::find_symbol("pthread_setspecific");
+    if (g_key_dtor_calls == 1 && set) {
+        ((int (*)(unsigned, const void *))(uintptr_t)set->addr)(g_key_rearm,
+                                                                (void *)0x43);
+    }
+}
+
+struct KeyThreadArg {
+    unsigned key;
+    void *value;
+    int (*set_fn)(unsigned, const void *);
+};
+
+static void *key_thread(void *p)
+{
+    KeyThreadArg *a = (KeyThreadArg *)p;
+    CHECK(a->set_fn(a->key, a->value) == 0);
+    // The guest trampoline ends every thread with thread_fini(); it runs the
+    // pthread-key destructors.
+    shim::pthread_keys_thread_fini();
+    return nullptr;
+}
+
+static void test_pthread_keys()
+{
+    auto create = sym<int (*)(unsigned *, void (*)(void *))>("pthread_key_create");
+    auto del = sym<int (*)(unsigned)>("pthread_key_delete");
+    auto get = sym<void *(*)(unsigned)>("pthread_getspecific");
+    auto set = sym<int (*)(unsigned, const void *)>("pthread_setspecific");
+    CHECK(create && del && get && set);
+    if (!create || !del || !get || !set) return;
+    void (*fini_fn)() = shim::pthread_keys_thread_fini;
+
+    unsigned k1 = 0xffffffff, k2 = 0xffffffff;
+    CHECK(create(&k1, key_dtor_simple) == 0);
+    CHECK(create(&k2, nullptr) == 0);
+    CHECK(k1 != k2);
+    CHECK(k1 < 256 && k2 < 256);
+    CHECK(get(k1) == nullptr);
+    CHECK(set(k1, (void *)0x42) == 0);
+    CHECK(get(k1) == (void *)0x42);
+    CHECK(set(k2, (void *)0x77) == 0);
+    CHECK(get(k1) == (void *)0x42);  // keys are independent
+    CHECK(get(k2) == (void *)0x77);
+    CHECK(set(0xffffffff, nullptr) == EINVAL);  // past the table: rejected
+    CHECK(get(0xffffffff) == nullptr);
+    CHECK(del(k2) == 0);
+    CHECK(del(k2) == EINVAL);  // deleting twice fails, as POSIX says
+
+    // This thread must not run k1's destructor in the phases below; only the
+    // dedicated threads do.
+    CHECK(set(k1, nullptr) == 0);
+
+    // Destructor at thread finish: the value set in a guest thread is
+    // released and the destructor saw it.
+    g_key_dtor_calls = 0;
+    g_key_dtor_last = nullptr;
+    KeyThreadArg a = {k1, (void *)0x42, set};
+    pthread_t t;
+    CHECK(pthread_create(&t, nullptr, key_thread, &a) == 0);
+    pthread_join(t, nullptr);
+    CHECK(g_key_dtor_calls == 1);
+    CHECK(g_key_dtor_last == (void *)0x42);
+    CHECK(get(k1) == nullptr);
+
+    // POSIX destructor rounds: a destructor that sets its key again gets
+    // another round, at most 4, then the value is dropped.
+    unsigned k3 = 0xffffffff;
+    CHECK(create(&k3, key_dtor_set_again) == 0);
+    g_key_rearm = k3;
+    g_key_dtor_calls = 0;
+    g_key_dtor_last = nullptr;
+    CHECK(set(k3, (void *)0x42) == 0);
+    fini_fn();
+    CHECK(g_key_dtor_calls == 2);
+    CHECK(g_key_dtor_last == (void *)0x43);
+    CHECK(get(k3) == nullptr);
+    CHECK(del(k3) == 0);
+
+    CHECK(del(k1) == 0);
+}
+
 int main()
 {
     test_duplicates();
@@ -277,6 +379,7 @@ int main()
     test_file_mapping();
     test_pthread();
     test_cond();
+    test_pthread_keys();
     test_eventfd_epoll();
     test_dl();
     test_coverage();
