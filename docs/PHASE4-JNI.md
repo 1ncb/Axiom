@@ -232,3 +232,44 @@ Instrumentation added for the next run:
   the alternate stack was actually installed.
 - P4 logs the main thread's `RLIMIT_STACK` and the shim's thread-stack default.
 
+### Run 4 (console, 2026-12-24) - crash before `main`; `.bss` under-mapped
+
+The user ran the P4 package from CI run `51447460067` (commit `1a6dd4a`):
+the console crashed immediately and did not update the logs. The supplied
+`/data/axiom/logs/P4.log` and `P4.heartbeat` were still the stale run-3 files
+(old line formats, no `samples=`/`stuck=` fields, no run-4 markers), so they
+contain no run-4 data. Because `axiom_log_init("P4")` opens
+`/data/axiom/logs/P4.log` with `fopen(..., "w")` as the first statement of
+`main`, an unchanged log proves the process faulted **before `main`**.
+
+Cause, verified against the run-4 P4 ELF and the OpenOrbis `create-fself`
+source (`pkg/oelf/OELFGenProgramHeaders.go`):
+- Run 4 added `alignas(16384)` to the function-local `alt_stack` in
+  `src/signal_guard.cpp`. That raised `.bss` alignment from 16 to 0x4000 and
+  moved `.bss` from `0x708d0` to `0x74000`, creating a `0x3730` gap after the
+  last `.data` section (which ends at `0x708d0`).
+- `create-fself` computes the read-write `PT_LOAD` `Memsz` as
+  `(last .data addr - first .data addr) + last .data size + align(.bss size, 16)`;
+  it never accounts for the alignment gap before `.bss`. In the run-4 ELF
+  that gives `Memsz = 0x5de5a0`, mapping the segment only to `0x64e5a0`
+  (page-rounded `0x650000`) while `.bss` ends at `0x651cc8`: the last
+  `0x3728` bytes of `.bss` are outside the mapped segment.
+- Those tail bytes hold live runtime state (in the equivalent CI-order link:
+  `axiom_stdin/out/err`, `environ`, `__progname`, the shim's `g_sFE` and
+  logger globals). The `.init_array` constructor
+  `_GLOBAL__sub_I_stdio_shims.cpp` runs before `main` and writes
+  `axiom_stdin` (at `0x6521e8` in that link), which faults while the signal
+  guard is not yet installed. The process dies before `axiom_log_init`, so no
+  log is truncated or written - matching the untouched files.
+- Checked against run 3's ELF: `.bss` alignment 16, gap 0, the same formula
+  covers `.bss` with +8 bytes slack.
+
+Fix (`70edd8d`): remove `alignas(16384)` from the storage and keep `.bss`
+alignment at 16; allocate `64 KiB + 16 KiB` and round `ss_sp` up to a 16 KiB
+boundary by hand, so the alternate stack is still 16 KiB aligned without
+raising the section alignment. Local rebuild with the CI link order: `.bss`
+align 16, gap 0, `Memsz` maps to `0x651690` vs `.bss` end `0x651688` (+8
+bytes slack); undefined imports unchanged from run 4. CI run `51527420408` on
+`70edd8d` is green. Run 5's console logs will show whether the watchdog
+sampler, heartbeat and signal guard work as intended.
+
