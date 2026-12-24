@@ -900,8 +900,10 @@ void *axiom_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
             detail::capture_errno();
             return p;
         }
+        const size_t rlen = align_up_ps((uintptr_t)len);
         pthread_mutex_lock(&g_maps_lock);
-        map_record_locked(p, align_up_ps((uintptr_t)len));
+        map_consume_locked((uintptr_t)p, (uintptr_t)p + rlen);
+        map_record_locked(p, rlen);
         pthread_mutex_unlock(&g_maps_lock);
         return p;
     }
@@ -915,11 +917,12 @@ void *axiom_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
         detail::capture_errno();
         return p;
     }
-    const uintptr_t base = align_up_16k((uintptr_t)p);
-    if (base != (uintptr_t)p) munmap(p, base - (uintptr_t)p);
-    // Tail slack: [base + alen, p + alen + kGran), i.e. whatever is left of
-    // the extra page after the head was rounded away.
-    munmap((void *)(base + alen), kGran - (base - (uintptr_t)p));
+    const uintptr_t raw = (uintptr_t)p;
+    const uintptr_t base = align_up_16k(raw);
+    const size_t head = base - raw;
+    if (head) munmap(p, head);
+    const size_t tail = kGran - head;
+    if (tail) munmap((void *)(base + alen), tail);
     pthread_mutex_lock(&g_maps_lock);
     map_record_locked((void *)base, alen);
     pthread_mutex_unlock(&g_maps_lock);
