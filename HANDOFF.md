@@ -63,12 +63,14 @@ callers continued, so no shim change. Allocator prewarm skipped on missing
 - Local OpenOrbis cross-syntax check of `libc_shims.cpp` and `stdio_shims.cpp`
   PASS; flashable packaging is built by CI (`create-fself` is x86_64 Linux and
   cannot run on this aarch64 Termux host).
-- CI: **GREEN** — run `51957603127` on commit `57b7b9e`; all jobs (`build`,
-  `s1v-vulkan`, `s3-tls`) succeeded; artifact `Axiom` id `17916305038`
-  uploaded. P4 pkg `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` sha256
-  `953720b4fcf8c11ed5315167cfebd429ea1da52da6366a0a75222a44950c37c6`
-  (6,619,136 bytes); `eboot.bin` sha256
+- CI: **GREEN** — run `51957603127` on `57b7b9e` (all jobs `build`,
+  `s1v-vulkan`, `s3-tls` succeeded; artifact `Axiom` id `17916305038`) and
+  follow-up run `51957830766` on `70b2d3b` (`Axiom` id `17915523323`) were
+  green. `eboot.bin` sha256 is stable:
   `d528f9469b7b0689edaf55a8e49c99003bfcff44d2685fa6552fbdfab4447e01`.
+  The `.pkg` container hash varies between CI packaging runs even when
+  `eboot.bin` is identical (`953720b4...c37c6` vs `7f545109...931bd`), so
+  fetch the artifact attached to the latest successful `main` CI run.
   Prior green baseline: run `51579864598` on `d321c7c`.
 
 ## Files created or changed
@@ -101,11 +103,11 @@ callers continued, so no shim change. Allocator prewarm skipped on missing
 | AVX2 dispatch is safe | **UNVERIFIED - gate open** | `docs/S4-avx2-dispatch-20261223.md`; CPU audit run 7 says avx2=no |
 
 ## What the user must do next
-1. Download the `Axiom` artifact from CI run `51957603127`
-   (https://github.com/1ncb/Axiom/actions/runs/51957603127, artifact id
-   `17916305038`), extract it, and install
-   `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` (6,619,136 bytes, sha256
-   `953720b4fcf8c11ed5315167cfebd429ea1da52da6366a0a75222a44950c37c6`)
+1. Download the `Axiom` artifact from the latest successful CI run on `main`
+   (at handoff time run `51957830766`, artifact id `17915523323`), extract
+   it, and install `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` (6,619,136
+   bytes; verify its `eboot.bin` sha256
+   `d528f9469b7b0689edaf55a8e49c99003bfcff44d2685fa6552fbdfab4447e01`)
    from `/data/pkg` as before. Do not reuse the old run-7 pkg.
 2. Keep `/data/axiom/lib/` and `/data/axiom/assets/` unchanged; `/data/axiom/files`
    and `/data/axiom/cache` already exist (P4 creates them).
