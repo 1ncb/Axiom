@@ -45,3 +45,4 @@ Thumbs.db
 tests/shims_host_test
 tests/fake_jni_host_test
 tests/loader_host_test
+tests/asset_layout_host_test

@@ -35,6 +35,7 @@
 
 #include <elf.h>
 
+#include "asset_layout.h"
 #include "axiom_log.h"
 #include "cpu_features.h"
 #include "fake_jni.h"
@@ -43,7 +44,7 @@
 #include "signal_guard.h"
 
 static const char *LIBDIR = "/data/axiom/lib";
-static const char *ASSETDIR = "/data/axiom/assets";
+static const char *ASSETROOT = "/data/axiom/assets";
 static const char *FILESDIR = "/data/axiom/files";
 static const char *CACHEDIR = "/data/axiom/cache";
 
@@ -412,14 +413,34 @@ static jobject jobj(const char *cls)
 int main(void)
 {
     axiom_log_init("P4");
+
+    // nativeSetAssetPath expects <assets>/content: the engine logs it, takes
+    // its parent and resolves the sibling <assets>/android folder from that
+    // parent. AAssetManager's root is <assets> (guest names are "content/...").
+    axiom::AssetPaths assets;
+    axiom::derive_asset_paths(&assets, ASSETROOT);
+    axiom_log("P4 asset root=%s content=%s android=%s",
+              assets.root, assets.content, assets.android_dir);
+    {
+        const char *missing[2] = { nullptr, nullptr };
+        int n = axiom::missing_asset_dirs(assets, missing, 2);
+        if (n == 0) {
+            axiom_log("P4 required asset folders: content and android present");
+        } else {
+            for (int i = 0; i < n && i < 2; ++i)
+                axiom_log("P4 required asset folder MISSING: %s "
+                          "(upload the extracted APK assets; not creating it)",
+                          missing[i]);
+        }
+    }
+
     axiom::shim::set_logger([](const char *line) { axiom_log("%s", line); });
-    axiom::shim::set_asset_directory(ASSETDIR);
+    axiom::shim::set_asset_directory(assets.root);
     axiom::shim::thread_init();
     heartbeat_start();
 
     mkdir(FILESDIR, 0777);
     mkdir(CACHEDIR, 0777);
-    mkdir(ASSETDIR, 0777);
 
     log_stack_limits();
     {
@@ -448,7 +469,7 @@ int main(void)
 
     axiom::jni::set_logger([](const char *line) { axiom_log("%s", line); });
     axiom::jni::init();
-    axiom::jni::set_asset_directory(ASSETDIR);
+    axiom::jni::set_asset_directory(assets.root);
 
     axiom_log("P4 Roblox JNI bring-up - APK 2.750.2046 x86_64 split");
     axiom_log("P4 JNI tables complete: %s", axiom::jni::table_complete() ? "yes" : "NO");
@@ -619,7 +640,7 @@ int main(void)
         s1_fn s1;
         b_fn b;
         if ((s1 = (s1_fn)exported(rbx, "Java_com_roblox_client_startup_MainGameActivity_nativeSetAssetPath")))
-            { NOTE("call MainGameActivity.nativeSetAssetPath"); s1(env, activity, jstr(ASSETDIR)); }
+            { NOTE("call MainGameActivity.nativeSetAssetPath"); s1(env, activity, jstr(assets.content)); }
         if ((b = (b_fn)exported(rbx, "Java_com_roblox_client_startup_MainGameActivity_nativeEnableVersionBFlagCache")))
             { NOTE("call MainGameActivity.nativeEnableVersionBFlagCache"); b(env, activity, 0); }
     }
