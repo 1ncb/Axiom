@@ -59,6 +59,315 @@ extern "C" char **environ;
 namespace axiom {
 namespace shim {
 
+// ======================================================================
+// Guest working directory and path resolution
+// ======================================================================
+// Orbis libc's getcwd/readlink are stubs that always fail (and Axiom maps
+// host calls such as chdir/stat/open onto libkernel exports), so the guest
+// cwd cannot come from the host kernel directory state.  Keep it here and
+// resolve every relative path shim-side before calling the host.
+namespace detail {
+namespace {
+
+pthread_mutex_t g_cwd_lock = PTHREAD_MUTEX_INITIALIZER;
+char g_cwd[kPathMax];
+bool g_cwd_ready = false;
+
+struct FdPathEntry {
+    bool used;
+    int fd;
+    char path[kPathMax];
+};
+FdPathEntry g_fd_paths[64];
+pthread_mutex_t g_fd_path_lock = PTHREAD_MUTEX_INITIALIZER;
+
+#ifdef AXIOM_ORBIS
+bool is_dir_writable(const char *path)
+{
+    struct stat st;
+    if (::stat(path, &st) != 0) return false;
+    if (!S_ISDIR(st.st_mode)) return false;
+    return ::access(path, W_OK) == 0;
+}
+#endif
+
+void init_cwd_locked()
+{
+    if (g_cwd_ready) return;
+    g_cwd_ready = true;
+    g_cwd[0] = '/';
+    g_cwd[1] = '\0';
+#ifdef AXIOM_ORBIS
+    static const char *const kCandidates[] = {
+        "/data/axiom/files", "/data/axiom/cache", "/data/axiom"};
+    for (size_t i = 0; i < sizeof(kCandidates) / sizeof(kCandidates[0]); ++i) {
+        if (is_dir_writable(kCandidates[i])) {
+            snprintf(g_cwd, sizeof(g_cwd), "%s", kCandidates[i]);
+            return;
+        }
+    }
+#endif
+    // Development host fallback (and last resort on console): the host
+    // getcwd works on Linux/Android hosts.  Under AXIOM_ORBIS it is a stub,
+    // so if no /data/axiom directory exists we keep "/".
+    char host_cwd[kPathMax];
+    if (::getcwd(host_cwd, sizeof(host_cwd)) != nullptr) {
+        snprintf(g_cwd, sizeof(g_cwd), "%s", host_cwd);
+    }
+}
+
+bool make_absolute(const char *path, char *out, size_t cap)
+{
+    if (!path) {
+        *guest_errno() = AX_EFAULT;
+        return false;
+    }
+    if (!*path) {
+        *guest_errno() = AX_ENOENT;
+        return false;
+    }
+    if (path[0] == '/') {
+        size_t len = strlen(path);
+        if (len + 1 > cap) {
+            *guest_errno() = AX_ENAMETOOLONG;
+            return false;
+        }
+        memcpy(out, path, len + 1);
+        return true;
+    }
+    char cwd[kPathMax];
+    pthread_mutex_lock(&g_cwd_lock);
+    init_cwd_locked();
+    memcpy(cwd, g_cwd, sizeof(cwd));
+    pthread_mutex_unlock(&g_cwd_lock);
+    int n = snprintf(out, cap, "%s%s%s", cwd,
+                     (cwd[0] == '/' && cwd[1] == '\0') ? "" : "/", path);
+    if (n < 0 || (size_t)n >= cap) {
+        *guest_errno() = AX_ENAMETOOLONG;
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool resolve_path(const char *path, char *out, size_t cap)
+{
+    return make_absolute(path, out, cap);
+}
+
+bool copy_cwd(char *out, size_t cap)
+{
+    pthread_mutex_lock(&g_cwd_lock);
+    init_cwd_locked();
+    size_t len = strlen(g_cwd);
+    if (len + 1 > cap) {
+        pthread_mutex_unlock(&g_cwd_lock);
+        *guest_errno() = AX_ENAMETOOLONG;
+        return false;
+    }
+    memcpy(out, g_cwd, len + 1);
+    pthread_mutex_unlock(&g_cwd_lock);
+    return true;
+}
+
+bool realpath_guest(const char *path, char *out, size_t cap)
+{
+    if (!path) {
+        *guest_errno() = AX_EFAULT;
+        return false;
+    }
+    if (!*path) {
+        *guest_errno() = AX_ENOENT;
+        return false;
+    }
+    char work[kPathMax];
+    if (!make_absolute(path, work, sizeof(work))) return false;
+    bool trailing_slash = work[strlen(work) - 1] == '/';
+
+    char resolved[kPathMax];
+    resolved[0] = '/';
+    resolved[1] = '\0';
+    size_t rlen = 1;
+    unsigned links = 0;
+
+    for (;;) {
+        const char *p = work;
+        bool restart = false;
+        while (*p) {
+            while (*p == '/') ++p;
+            if (!*p) break;
+            const char *start = p;
+            while (*p && *p != '/') ++p;
+            size_t clen = (size_t)(p - start);
+            if (clen == 1 && start[0] == '.') continue;
+            if (clen == 2 && start[0] == '.' && start[1] == '.') {
+                if (rlen > 1) {
+                    size_t i = rlen - 1;
+                    while (i > 0 && resolved[i] != '/') --i;
+                    rlen = i == 0 ? 1 : i;
+                    resolved[rlen] = '\0';
+                }
+                continue;
+            }
+            char candidate[kPathMax];
+            int n = snprintf(candidate, sizeof(candidate), "%s%s%.*s",
+                             resolved, rlen == 1 ? "" : "/", (int)clen,
+                             start);
+            if (n < 0 || (size_t)n >= sizeof(candidate)) {
+                *guest_errno() = AX_ENAMETOOLONG;
+                return false;
+            }
+            struct stat st;
+            if (::lstat(candidate, &st) != 0) {
+                capture_errno();
+                return false;
+            }
+            if (S_ISLNK(st.st_mode)) {
+                if (++links > 40) {
+                    *guest_errno() = AX_ELOOP;
+                    return false;
+                }
+                char target[kPathMax];
+                ssize_t tl =
+                    ::readlink(candidate, target, sizeof(target) - 1);
+                if (tl < 0) {
+                    capture_errno();
+                    return false;
+                }
+                target[tl] = '\0';
+                char next[kPathMax];
+                if (target[0] == '/') {
+                    resolved[0] = '/';
+                    resolved[1] = '\0';
+                    rlen = 1;
+                }
+                int nn = snprintf(next, sizeof(next), "%s%s", target, p);
+                if (nn < 0 || (size_t)nn >= sizeof(next)) {
+                    *guest_errno() = AX_ENAMETOOLONG;
+                    return false;
+                }
+                memcpy(work, next, (size_t)nn + 1);
+                restart = true;
+                break;
+            }
+            if (rlen == 1) {
+                n = snprintf(resolved + 1, sizeof(resolved) - 1, "%.*s",
+                             (int)clen, start);
+                if (n < 0 || (size_t)n >= sizeof(resolved) - 1) {
+                    *guest_errno() = AX_ENAMETOOLONG;
+                    return false;
+                }
+                rlen = 1 + (size_t)n;
+            } else {
+                n = snprintf(resolved + rlen, sizeof(resolved) - rlen,
+                             "/%.*s", (int)clen, start);
+                if (n < 0 || (size_t)n >= sizeof(resolved) - rlen) {
+                    *guest_errno() = AX_ENAMETOOLONG;
+                    return false;
+                }
+                rlen += (size_t)n;
+            }
+        }
+        if (!restart) break;
+    }
+
+    struct stat final_st;
+    if (::stat(resolved, &final_st) != 0) {
+        capture_errno();
+        return false;
+    }
+    if (trailing_slash && !S_ISDIR(final_st.st_mode)) {
+        *guest_errno() = AX_ENOTDIR;
+        return false;
+    }
+    size_t len = strlen(resolved);
+    if (len + 1 > cap) {
+        *guest_errno() = AX_ENAMETOOLONG;
+        return false;
+    }
+    memcpy(out, resolved, len + 1);
+    return true;
+}
+
+int set_cwd_from_path(const char *path)
+{
+    char canon[kPathMax];
+    if (!realpath_guest(path, canon, sizeof(canon))) return -1;
+    struct stat st;
+    if (::stat(canon, &st) != 0) {
+        capture_errno();
+        return -1;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        *guest_errno() = AX_ENOTDIR;
+        return -1;
+    }
+    if (::access(canon, X_OK) != 0) {
+        capture_errno();
+        return -1;
+    }
+    pthread_mutex_lock(&g_cwd_lock);
+    snprintf(g_cwd, sizeof(g_cwd), "%s", canon);
+    g_cwd_ready = true;
+    pthread_mutex_unlock(&g_cwd_lock);
+    return 0;
+}
+
+void record_fd_path(int fd, const char *path)
+{
+    if (fd < 0 || !path) return;
+    pthread_mutex_lock(&g_fd_path_lock);
+    int slot = -1;
+    for (size_t i = 0; i < sizeof(g_fd_paths) / sizeof(g_fd_paths[0]); ++i) {
+        if (g_fd_paths[i].used && g_fd_paths[i].fd == fd) {
+            slot = (int)i;
+            break;
+        }
+        if (!g_fd_paths[i].used && slot < 0) slot = (int)i;
+    }
+    if (slot >= 0) {
+        g_fd_paths[slot].used = true;
+        g_fd_paths[slot].fd = fd;
+        snprintf(g_fd_paths[slot].path, sizeof(g_fd_paths[slot].path), "%s",
+                 path);
+    }
+    pthread_mutex_unlock(&g_fd_path_lock);
+}
+
+void forget_fd_path(int fd)
+{
+    if (fd < 0) return;
+    pthread_mutex_lock(&g_fd_path_lock);
+    for (size_t i = 0; i < sizeof(g_fd_paths) / sizeof(g_fd_paths[0]); ++i) {
+        if (g_fd_paths[i].used && g_fd_paths[i].fd == fd) {
+            g_fd_paths[i].used = false;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_fd_path_lock);
+}
+
+bool lookup_fd_path(int fd, char *out, size_t cap)
+{
+    bool found = false;
+    pthread_mutex_lock(&g_fd_path_lock);
+    for (size_t i = 0; i < sizeof(g_fd_paths) / sizeof(g_fd_paths[0]); ++i) {
+        if (g_fd_paths[i].used && g_fd_paths[i].fd == fd) {
+            size_t len = strlen(g_fd_paths[i].path);
+            if (len + 1 <= cap) {
+                memcpy(out, g_fd_paths[i].path, len + 1);
+                found = true;
+            }
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_fd_path_lock);
+    return found;
+}
+
+}  // namespace detail
+
 namespace {
 
 // ======================================================================
@@ -141,7 +450,9 @@ ssize_t axiom_pread_chk(int fd, void *buf, size_t n, off_t off, size_t buflen)
 ssize_t axiom_readlink_chk(const char *path, char *buf, size_t n, size_t buflen)
 {
     if (n > buflen) chk_fail("__readlink_chk");
-    ssize_t r = readlink(path, buf, n);
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    ssize_t r = ::readlink(resolved, buf, n);
     if (r < 0) detail::capture_errno();
     return r;
 }
@@ -182,8 +493,14 @@ int axiom_open(const char *path, int flags, ...)
         mode = va_arg(ap, int);
         va_end(ap);
     }
-    int r = ::open(path, detail::open_flags_to_host(flags), mode);
-    if (r < 0) detail::capture_errno();
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    int r = ::open(resolved, detail::open_flags_to_host(flags), mode);
+    if (r < 0) {
+        detail::capture_errno();
+        return r;
+    }
+    detail::record_fd_path(r, resolved);
     return r;
 }
 
@@ -193,6 +510,7 @@ int axiom_close(int fd)
 {
     detail::eventfd_close(fd);
     int r = close(fd);
+    detail::forget_fd_path(fd);
     if (r < 0) detail::capture_errno();
     return r;
 }
@@ -258,8 +576,10 @@ int axiom_fchown(int fd, uid_t u, gid_t g)
 
 int axiom_stat(const char *path, void *out)
 {
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
     axiom_host_stat st;
-    int r = ::stat(path, &st);
+    int r = ::stat(resolved, &st);
     if (r != 0) {
         detail::capture_errno();
         return r;
@@ -269,8 +589,10 @@ int axiom_stat(const char *path, void *out)
 }
 int axiom_lstat(const char *path, void *out)
 {
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
     axiom_host_stat st;
-    int r = ::lstat(path, &st);
+    int r = ::lstat(resolved, &st);
     if (r != 0) {
         detail::capture_errno();
         return r;
@@ -291,8 +613,10 @@ int axiom_fstat(int fd, void *out)
 }
 int axiom_statvfs(const char *path, void *out)
 {
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
     axiom_host_statvfs st;
-    int r = ::statvfs(path, &st);
+    int r = ::statvfs(resolved, &st);
     if (r != 0) {
         detail::capture_errno();
         return r;
@@ -361,13 +685,24 @@ int axiom_ioctl(int fd, unsigned long req, ...)
 
 DIR *axiom_opendir(const char *path)
 {
-    DIR *d = opendir(path);
-    if (!d) detail::capture_errno();
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return nullptr;
+    DIR *d = ::opendir(resolved);
+    if (!d) {
+        detail::capture_errno();
+        return nullptr;
+    }
+    detail::record_fd_path(::dirfd(d), resolved);
     return d;
 }
 int axiom_closedir(DIR *d)
 {
-    int r = closedir(d);
+    if (!d) {
+        *detail::guest_errno() = AX_EBADF;
+        return -1;
+    }
+    detail::forget_fd_path(::dirfd(d));
+    int r = ::closedir(d);
     if (r != 0) detail::capture_errno();
     return r;
 }
@@ -390,6 +725,181 @@ bionic::Dirent *axiom_readdir(DIR *d)
     out.d_type = (uint8_t)e->d_type;
     snprintf(out.d_name, sizeof(out.d_name), "%s", e->d_name);
     return &out;
+}
+
+// ======================================================================
+// cwd and path-taking filesystem calls (Bionic/Linux semantics)
+// ======================================================================
+char *axiom_getcwd(char *buf, size_t size)
+{
+    char cwd[detail::kPathMax];
+    if (!detail::copy_cwd(cwd, sizeof(cwd))) return nullptr;
+    size_t len = strlen(cwd) + 1;
+
+    if (!buf) {
+        if (size == 0) {
+            char *out = (char *)::malloc(len);
+            if (!out) {
+                *detail::guest_errno() = AX_ENOMEM;
+                return nullptr;
+            }
+            memcpy(out, cwd, len);
+            return out;
+        }
+        if (len > size) {
+            *detail::guest_errno() = AX_ERANGE;
+            return nullptr;
+        }
+        char *out = (char *)::malloc(size);
+        if (!out) {
+            *detail::guest_errno() = AX_ENOMEM;
+            return nullptr;
+        }
+        memcpy(out, cwd, len);
+        return out;
+    }
+
+    if (size == 0) {
+        *detail::guest_errno() = AX_EINVAL;
+        return nullptr;
+    }
+    if (len > size) {
+        *detail::guest_errno() = AX_ERANGE;
+        return nullptr;
+    }
+    memcpy(buf, cwd, len);
+    return buf;
+}
+
+int axiom_chdir(const char *path)
+{
+    return detail::set_cwd_from_path(path);
+}
+
+int axiom_fchdir(int fd)
+{
+    struct stat st;
+    if (::fstat(fd, &st) != 0) {
+        detail::capture_errno();
+        return -1;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        *detail::guest_errno() = AX_ENOTDIR;
+        return -1;
+    }
+    char path[detail::kPathMax];
+    if (!detail::lookup_fd_path(fd, path, sizeof(path))) {
+        char proc[64];
+        snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
+        ssize_t n = ::readlink(proc, path, sizeof(path) - 1);
+        if (n < 0) {
+            detail::capture_errno();
+            return -1;
+        }
+        path[n] = '\0';
+    }
+    return detail::set_cwd_from_path(path);
+}
+
+int axiom_access(const char *path, int mode)
+{
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    int r = ::access(resolved, mode);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_unlink(const char *path)
+{
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    int r = ::unlink(resolved);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_rmdir(const char *path)
+{
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    int r = ::rmdir(resolved);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_mkdir(const char *path, mode_t mode)
+{
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    int r = ::mkdir(resolved, mode);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_remove(const char *path)
+{
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    int r = ::remove(resolved);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_rename(const char *oldpath, const char *newpath)
+{
+    char old_resolved[detail::kPathMax];
+    char new_resolved[detail::kPathMax];
+    if (!detail::resolve_path(oldpath, old_resolved, sizeof(old_resolved))) return -1;
+    if (!detail::resolve_path(newpath, new_resolved, sizeof(new_resolved))) return -1;
+    int r = ::rename(old_resolved, new_resolved);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_utime(const char *path, const struct utimbuf *times)
+{
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    int r = ::utime(resolved, times);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_utimes(const char *path, const struct timeval times[2])
+{
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    int r = ::utimes(resolved, times);
+    if (r != 0) detail::capture_errno();
+    return r;
+}
+
+ssize_t axiom_readlink(const char *path, char *buf, size_t bufsiz)
+{
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+    ssize_t r = ::readlink(resolved, buf, bufsiz);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+
+char *axiom_realpath(const char *path, char *resolved)
+{
+    char canon[detail::kPathMax];
+    if (!detail::realpath_guest(path, canon, sizeof(canon))) return nullptr;
+    size_t len = strlen(canon) + 1;
+    if (!resolved) {
+        char *out = (char *)::malloc(len);
+        if (!out) {
+            *detail::guest_errno() = AX_ENOMEM;
+            return nullptr;
+        }
+        memcpy(out, canon, len);
+        return out;
+    }
+    memcpy(resolved, canon, len);
+    return resolved;
 }
 
 // ======================================================================
@@ -894,19 +1404,21 @@ static void axiom_map_err_log(const char *tag, void *addr, size_t len, int prot,
         detail::logf("%s fail addr=%p len=0x%zx prot=0x%x errno=%d", tag, addr, len, prot, err);
 }
 
-static void axiom_mmap_err_log(void *addr, size_t len, int prot, int flags, int fd,
-                               off_t off, int hflags, int hfd, off_t hoff, int err)
+static void axiom_mmap_err_log(void *caller, void *addr, size_t len, int prot,
+                               int flags, int fd, off_t off, int hflags, int hfd,
+                               off_t hoff, int err)
 {
     static int budget = 16;
     if (__atomic_fetch_sub(&budget, 1, __ATOMIC_RELAXED) > 0)
-        detail::logf("mmap fail addr=%p len=0x%zx prot=0x%x flags=0x%x fd=%d "
-                     "off=0x%llx -> hflags=0x%x hfd=%d hoff=0x%llx errno=%d",
-                     addr, len, prot, flags, fd, (long long)off, hflags, hfd,
-                     (long long)hoff, err);
+        detail::logf("mmap fail caller=%p addr=%p len=0x%zx prot=0x%x flags=0x%x "
+                     "fd=%d off=0x%llx -> hflags=0x%x hfd=%d hoff=0x%llx errno=%d",
+                     caller, addr, len, prot, flags, fd, (long long)off, hflags,
+                     hfd, (long long)hoff, err);
 }
 
 void *axiom_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 {
+    void *const caller = __builtin_return_address(0);
     if (!len) len = 1;
     int hfd = fd;
     off_t hoff = off;
@@ -935,8 +1447,8 @@ void *axiom_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
         if (p == MAP_FAILED) {
             int err = errno;
             detail::capture_errno();
-            axiom_mmap_err_log(addr, len, prot, flags, fd, off, hflags, hfd, hoff,
-                               err);
+            axiom_mmap_err_log(caller, addr, len, prot, flags, fd, off, hflags,
+                               hfd, hoff, err);
             return p;
         }
         const size_t rlen = align_up_ps((uintptr_t)len);
@@ -955,7 +1467,8 @@ void *axiom_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
     if (p == MAP_FAILED) {
         int err = errno;
         detail::capture_errno();
-        axiom_mmap_err_log(addr, len, prot, flags, fd, off, hflags, hfd, hoff, err);
+        axiom_mmap_err_log(caller, addr, len, prot, flags, fd, off, hflags, hfd,
+                           hoff, err);
         return p;
     }
     const uintptr_t raw = (uintptr_t)p;
@@ -1212,17 +1725,19 @@ const Symbol kLibcSymbols[] = {
     AXIOM_SHIM("getuid", getuid),
     AXIOM_SHIM("geteuid", geteuid),
     AXIOM_SHIM("getpagesize", getpagesize),
-    AXIOM_SHIM("getcwd", getcwd),
-    AXIOM_SHIM("readlink", readlink),
-    AXIOM_SHIM("access", access),
-    AXIOM_SHIM("unlink", unlink),
-    AXIOM_SHIM("rmdir", rmdir),
-    AXIOM_SHIM("mkdir", mkdir),
-    AXIOM_SHIM("remove", remove),
-    AXIOM_SHIM("rename", rename),
-    AXIOM_SHIM("utime", utime),
-    AXIOM_SHIM("utimes", utimes),
-    AXIOM_SHIM("realpath", realpath),
+    AXIOM_SHIM("getcwd", axiom_getcwd),
+    AXIOM_SHIM("chdir", axiom_chdir),
+    AXIOM_SHIM("fchdir", axiom_fchdir),
+    AXIOM_SHIM("readlink", axiom_readlink),
+    AXIOM_SHIM("access", axiom_access),
+    AXIOM_SHIM("unlink", axiom_unlink),
+    AXIOM_SHIM("rmdir", axiom_rmdir),
+    AXIOM_SHIM("mkdir", axiom_mkdir),
+    AXIOM_SHIM("remove", axiom_remove),
+    AXIOM_SHIM("rename", axiom_rename),
+    AXIOM_SHIM("utime", axiom_utime),
+    AXIOM_SHIM("utimes", axiom_utimes),
+    AXIOM_SHIM("realpath", axiom_realpath),
     AXIOM_SHIM("msync", msync),
     AXIOM_SHIM("mlock", mlock),
     AXIOM_SHIM("posix_fallocate", posix_fallocate),

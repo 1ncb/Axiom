@@ -36,6 +36,16 @@ namespace detail {
 
 void logf(const char *fmt, ...);
 
+// ---- guest cwd / paths -----------------------------------------------
+// Orbis libc's getcwd/readlink are always-failing stubs, so the guest's
+// working directory is maintained here and every shim that takes a path
+// resolves relative paths against it before calling the host.
+constexpr size_t kPathMax = 4096;
+bool resolve_path(const char *path, char *out, size_t cap);
+bool realpath_guest(const char *path, char *out, size_t cap);
+void record_fd_path(int fd, const char *path);
+void forget_fd_path(int fd);
+
 // ---- errno -------------------------------------------------------------
 int *guest_errno();
 int errno_to_guest(int host_errno);

@@ -5,6 +5,7 @@
 // will see it: no internal function is called by name.  It checks that the
 // registry is well formed, that the batch-1 symbols resolve, and that the
 // translation helpers work against the host's Bionic or musl headers.
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -300,6 +301,172 @@ static void test_mmap_anon_guest_contract()
     CHECK(munmap_fn(p, map_len) == 0);
 }
 
+static void test_guest_cwd()
+{
+    auto getcwd_fn = sym<char *(*)(char *, size_t)>("getcwd");
+    auto chdir_fn = sym<int (*)(const char *)>("chdir");
+    auto fchdir_fn = sym<int (*)(int)>("fchdir");
+    auto readlink_fn = sym<ssize_t (*)(const char *, char *, size_t)>("readlink");
+    auto access_fn = sym<int (*)(const char *, int)>("access");
+    auto unlink_fn = sym<int (*)(const char *)>("unlink");
+    auto rmdir_fn = sym<int (*)(const char *)>("rmdir");
+    auto mkdir_fn = sym<int (*)(const char *, mode_t)>("mkdir");
+    auto remove_fn = sym<int (*)(const char *)>("remove");
+    auto rename_fn = sym<int (*)(const char *, const char *)>("rename");
+    auto realpath_fn = sym<char *(*)(const char *, char *)>("realpath");
+    auto open_fn = sym<int (*)(const char *, int, ...)>("open");
+    auto close_fn = sym<int (*)(int)>("close");
+    auto write_fn = sym<ssize_t (*)(int, const void *, size_t)>("write");
+    auto stat_fn = sym<int (*)(const char *, void *)>("stat");
+    auto opendir_fn = sym<DIR *(*)(const char *)>("opendir");
+    auto closedir_fn = sym<int (*)(DIR *)>("closedir");
+    auto fopen_fn = sym<FILE *(*)(const char *, const char *)>("fopen");
+    auto fclose_fn = sym<int (*)(FILE *)>("fclose");
+    auto free_fn = sym<void (*)(void *)>("free");
+    CHECK(getcwd_fn && chdir_fn && fchdir_fn && readlink_fn && access_fn &&
+          unlink_fn && rmdir_fn && mkdir_fn && remove_fn && rename_fn &&
+          realpath_fn && open_fn && close_fn && write_fn && stat_fn &&
+          opendir_fn && closedir_fn && fopen_fn && fclose_fn && free_fn);
+    if (!getcwd_fn || !chdir_fn || !fchdir_fn || !readlink_fn || !access_fn ||
+        !unlink_fn || !rmdir_fn || !mkdir_fn || !remove_fn || !rename_fn ||
+        !realpath_fn || !open_fn || !close_fn || !write_fn || !stat_fn ||
+        !opendir_fn || !closedir_fn || !fopen_fn || !fclose_fn || !free_fn)
+        return;
+
+    int *gerrno = shim::detail::guest_errno();
+    constexpr size_t P = 4096;
+    char saved[P] = {};
+    CHECK(getcwd_fn(saved, sizeof(saved)) == saved);
+
+    // Linux/glibc getcwd semantics, including guest errno translation.
+    *gerrno = 0;
+    char *alloc0 = getcwd_fn(nullptr, 0);
+    CHECK(alloc0 != nullptr);
+    if (alloc0) {
+        CHECK(strcmp(alloc0, saved) == 0);
+        free_fn(alloc0);
+    }
+    *gerrno = 0;
+    CHECK(getcwd_fn(nullptr, 1) == nullptr && *gerrno == AX_ERANGE);
+    *gerrno = 0;
+    CHECK(getcwd_fn(nullptr, 5) == nullptr && *gerrno == AX_ERANGE);
+    char tiny[2];
+    *gerrno = 0;
+    CHECK(getcwd_fn(tiny, sizeof(tiny)) == nullptr && *gerrno == AX_ERANGE);
+    *gerrno = 0;
+    CHECK(getcwd_fn(tiny, 0) == nullptr && *gerrno == AX_EINVAL);
+
+    char host_cwd[P] = {};
+    CHECK(::getcwd(host_cwd, sizeof(host_cwd)) != nullptr);
+    char root[P];
+    snprintf(root, sizeof(root), "%s/axiom_cwd_tmp_%ld", host_cwd,
+             (long)::getpid());
+    ::rmdir(root);
+    CHECK(::mkdir(root, 0700) == 0);
+    char root_real[P];
+    CHECK(::realpath(root, root_real) != nullptr);
+    if (!root_real[0]) snprintf(root_real, sizeof(root_real), "%s", root);
+    char sub_abs[P], rel_abs[P], moved_abs[P], unlinked_abs[P];
+    snprintf(sub_abs, sizeof(sub_abs), "%s/sub", root_real);
+    snprintf(rel_abs, sizeof(rel_abs), "%s/sub/rel.txt", root_real);
+    snprintf(moved_abs, sizeof(moved_abs), "%s/moved.txt", root_real);
+    snprintf(unlinked_abs, sizeof(unlinked_abs), "%s/unlinked.txt", root_real);
+
+    CHECK(chdir_fn(root) == 0);
+    char cwd[P] = {};
+    CHECK(getcwd_fn(cwd, sizeof(cwd)) != nullptr &&
+          strcmp(cwd, root_real) == 0);
+
+    // chdir must not move the host process directory; relative path shims
+    // resolve against the guest cwd instead.
+    CHECK(mkdir_fn("sub", 0755) == 0);
+    CHECK(chdir_fn("sub") == 0);
+    char host_after[P] = {};
+    CHECK(::getcwd(host_after, sizeof(host_after)) != nullptr &&
+          strcmp(host_after, host_cwd) == 0);
+    CHECK(getcwd_fn(cwd, sizeof(cwd)) != nullptr &&
+          strcmp(cwd, sub_abs) == 0);
+
+    int fd = open_fn("rel.txt", AX_O_CREAT | AX_O_RDWR | AX_O_TRUNC, 0644);
+    CHECK(fd >= 0);
+    if (fd >= 0) {
+        CHECK(write_fn(fd, "hi", 2) == 2);
+        CHECK(close_fn(fd) == 0);
+    }
+    struct stat st;
+    memset(&st, 0, sizeof(st));
+    CHECK(::stat(rel_abs, &st) == 0 && st.st_size == 2);
+
+    CHECK(access_fn("rel.txt", 0) == 0);
+    bionic::Stat bst;
+    memset(&bst, 0, sizeof(bst));
+    CHECK(stat_fn("rel.txt", &bst) == 0 && bst.st_size == 2);
+    FILE *fp = fopen_fn("rel.txt", "rb");
+    CHECK(fp != nullptr);
+    if (fp) {
+        char buf[4] = {};
+        CHECK(fread(buf, 1, 2, fp) == 2 && memcmp(buf, "hi", 2) == 0);
+        fclose_fn(fp);
+    }
+    DIR *d = opendir_fn(".");
+    CHECK(d != nullptr);
+    if (d) closedir_fn(d);
+    char resolved[P] = {};
+    CHECK(realpath_fn("rel.txt", resolved) == resolved);
+    CHECK(strcmp(resolved, rel_abs) == 0);
+    char *heap_rp = realpath_fn("rel.txt", nullptr);
+    CHECK(heap_rp != nullptr);
+    if (heap_rp) {
+        CHECK(strcmp(heap_rp, rel_abs) == 0);
+        free_fn(heap_rp);
+    }
+    char lb[16];
+    *gerrno = 0;
+    CHECK(readlink_fn("rel.txt", lb, sizeof(lb)) == -1 &&
+          *gerrno == AX_EINVAL);
+
+    *gerrno = 0;
+    CHECK(chdir_fn("no-such-entry") == -1 && *gerrno == AX_ENOENT);
+    *gerrno = 0;
+    CHECK(chdir_fn("rel.txt") == -1 && *gerrno == AX_ENOTDIR);
+
+    *gerrno = 0;
+    CHECK(fchdir_fn(-1) == -1 && *gerrno == AX_EBADF);
+    int ffd = open_fn("rel.txt", AX_O_RDONLY, 0);
+    CHECK(ffd >= 0);
+    if (ffd >= 0) {
+        *gerrno = 0;
+        CHECK(fchdir_fn(ffd) == -1 && *gerrno == AX_ENOTDIR);
+        close_fn(ffd);
+    }
+    int dfd = open_fn("..", AX_O_RDONLY | AX_O_DIRECTORY, 0);
+    CHECK(dfd >= 0);
+    if (dfd >= 0) {
+        CHECK(fchdir_fn(dfd) == 0);
+        CHECK(getcwd_fn(cwd, sizeof(cwd)) != nullptr &&
+              strcmp(cwd, root_real) == 0);
+        close_fn(dfd);
+    }
+
+    CHECK(rename_fn("sub/rel.txt", "moved.txt") == 0);
+    memset(&st, 0, sizeof(st));
+    CHECK(::stat(moved_abs, &st) == 0);
+    CHECK(access_fn("moved.txt", 0) == 0);
+    CHECK(remove_fn("moved.txt") == 0);
+    int ufd = open_fn("unlinked.txt", AX_O_CREAT | AX_O_WRONLY, 0644);
+    CHECK(ufd >= 0);
+    if (ufd >= 0) close_fn(ufd);
+    CHECK(unlink_fn("unlinked.txt") == 0);
+    CHECK(rmdir_fn("sub") == 0);
+
+    if (saved[0]) CHECK(chdir_fn(saved) == 0);
+    ::unlink(rel_abs);
+    ::unlink(moved_abs);
+    ::unlink(unlinked_abs);
+    ::rmdir(sub_abs);
+    ::rmdir(root);
+}
+
 static void test_dl()
 {
     auto dlopen_fn = sym<void *(*)(const char *, int)>("dlopen");
@@ -428,6 +595,7 @@ int main()
     test_pthread_keys();
     test_eventfd_epoll();
     test_mmap_anon_guest_contract();
+    test_guest_cwd();
     test_dl();
     test_coverage();
     if (g_failures) {

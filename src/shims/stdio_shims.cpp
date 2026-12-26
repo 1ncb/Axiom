@@ -140,7 +140,9 @@ FILE *axiom_fdopen(int fd, const char *mode)
 
 FILE *axiom_fopen(const char *path, const char *mode)
 {
-    FILE *f = fopen(path, mode);
+    char resolved[detail::kPathMax];
+    if (!detail::resolve_path(path, resolved, sizeof(resolved))) return nullptr;
+    FILE *f = fopen(resolved, mode);
     if (!f) detail::capture_errno();
     return f;
 }
