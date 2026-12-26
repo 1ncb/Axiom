@@ -1,167 +1,214 @@
 # HANDOFF
 
 ## Stage
-Phase 4: fake JavaVM/JNIEnv bring-up | status: **WAITING FOR CI + CONSOLE RUN 8**
+Phase 4: fake JavaVM/JNIEnv bring-up | status: **WAITING FOR CONSOLE RUN 9 (CI artifact ready)**
 
 ## Summary
-P4 run 7 (package from CI run `51579864598`, pkg sha256
-`240d701fbec2a889453ca166d82073ac1279a05575eb162d3f3885521487c9e5`)
-confirmed the anonymous-`mmap` normalization fix: all `2378/2378`
-constructors ran, `JNI_OnLoad` returned `0x10006`, all settings setters ran,
-and `MainGameActivity.nativeSetAssetPath` logged `setAssetFolder
-/data/axiom/assets`. The next line was `RBXCRASH: UnhandledException
-(N5boost10filesystem16filesystem_errorE boost::filesystem::current_path:
-Invalid argument)`.
+P4 run 8 (supplied `~/P4.log`, 2,730 lines; `~/P4.heartbeat`, 16
+lines) confirmed the run-7 getcwd/path-resolution fix: all `2378/2378`
+constructors ran, `JNI_OnLoad` returned `0x10006`, the signal guard and
+settings setters ran, and `MainGameActivity.nativeSetAssetPath` logged
+`setAssetFolder /data/axiom/assets` (log line 2729). The next line
+(2730) was:
 
-Root cause: the guest `getcwd` was mapped directly to OpenOrbis libc's
-always-failing `getcwd` stub, which does not update Axiom's guest errno
-(`g_guest_errno`). The guest caller (`libroblox.so+0x21995bf`) reads guest
-`__errno()` and retries on `ERANGE` (34), otherwise raises the boost error;
-the stale guest `EINVAL` (22) explains the run-7 crash.
+```
+RBXCRASH: UnhandledException (N5boost10filesystem16filesystem_errorE
+boost::filesystem::status: Function not implemented: "/")
+```
 
-Fix commit `f5eaad7` adds guest cwd state and path resolution in
-`src/shims/`:
-- console default cwd is the first existing writable directory among
-  `/data/axiom/files`, `/data/axiom/cache`, `/data/axiom`; host `getcwd` is
-  only the fallback when none exists (host tests);
-- Linux/glibc `getcwd` forms: `NULL,0` allocates, `NULL,size` allocates if it
-  fits (else `ERANGE`), non-NULL `size=0` is `EINVAL`, short buffer `ERANGE`,
-  with guest errno translation;
-- `chdir`/`fchdir` update the guest cwd without depending on host cwd;
-- relative paths are resolved against guest cwd for `open`/`__open_2`/`stat`/
-  `lstat`/`statvfs`/`access`/`unlink`/`rmdir`/`mkdir`/`remove`/`rename`/
-  `utime`/`utimes`/`readlink`/`__readlink_chk`/`realpath`/`opendir`/`fopen`;
-- `realpath` walks components with host `lstat`/`readlink` instead of the
-  stubbed host `realpath`/`getcwd` (symlink reads on console still depend on
-  host `readlink`, which is an Orbis `ENOSYS` stub; non-symlink paths work);
-- `test_guest_cwd` was added to `tests/shims_host_test.cpp`; it fails on the
-  old shim (missing `chdir`/`fchdir`, stale guest errno) and passes now.
+Root cause (verified by guest disassembly + OpenOrbis archive): guest
+`boost::filesystem::status` at `libroblox.so+0x2199f6f` calls `lstat@plt`
+at `0x2199fae` for `"/"`. OpenOrbis `libc.a/` lstat tail-jumps `fstatat`,
+whose stub sets host errno `0x4e` (FreeBSD `ENOSYS`) and returns `-1`;
+Axiom exposed that as guest `AX_ENOSYS` (38), producing `Function not
+implemented`.
 
-Run-7 allocator assessment (no behavior changed): 16 bounded `mmap fail`
-lines all request `len=0x40010000`, `flags=0x4022` (Bionic
-`MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE`), normalized to `fd=-1/off=0` and
-host `hflags=0x1002` (OpenOrbis `bits/mman.h` undefines `MAP_NORESERVE`), and
-host `mmap` fails with `errno=22` (`EINVAL`). Static trace in the user's
-`libroblox.so` (`6067...343d`) follows `0x1b9dfad -> 0x1b99967 -> 0x1b99cde ->
-0x1b99e57 -> 0x1b99fc7` (mimalloc's final regular fallback) and the failure
-returns error `0xc`/NULL while execution continues. The internal Orbis cause
-is inferred, not console-proven: FreeBSD 9 writable anonymous `vm_map_insert`
-calls `swap_reserve`, `KERN_RESOURCE_SHORTAGE` maps through
-`vm_mmap_to_errno` default to `EINVAL`; `MAP_NORESERVE` being dropped makes a
-1 GiB mapping chargeable. `mmap fail` now includes bounded `caller=%p`
-(16-line budget) to confirm the requester next run. `prctl(1398164801)` is
-Android `PR_SET_VMA_ANON_NAME` (`0x53564d41`); `prctl(42/41)` are THP controls;
-callers continued, so no shim change. Allocator prewarm skipped on missing
-`calloc` export also did not block constructors or `JNI_OnLoad`; no change.
+Fixes landed in `feac06f` (shims) and `e340e4b` (docs/audit/archive);
+`c843b7d` only adds the missing `<fcntl.h>` in the host test so Ubuntu CI
+compiles. No allocator code was changed.
+
+Task 1 - file/path/syscall stub fixes (`src/shims/`):
+- `stat`/`lstat` on Orbis now call `sceKernelStat(path, raw)`; `fstat`
+  calls `_fstat(fd, raw)`. `detail::raw_stat_to_guest` translates the
+  kernel's 120-byte raw FreeBSD amd64 pre-ino64 layout by offset into
+  Bionic `Stat` (offsets cross-checked against orbis-compat
+  `6922a7b6f4291a28edd239f1a4db50ed7aa00359`, `orbis_stat`). Kernel errors
+  (`0x8002xxxx` or `-1` + host errno) go through
+  `set_guest_errno_from_sce`/`errno_to_guest`. Host builds still use host
+  stat and fall back to `stat` when wrapped host `lstat` returns `ENOSYS`.
+- `readlink`/`__readlink_chk` fall back under `ENOSYS`: existing
+  non-symlink -> guest `EINVAL`, missing -> stat error. `realpath` never
+  calls host `realpath`/`getcwd`/`readlink` directly.
+- `statvfs` under `AXIOM_ORBIS` opens the path, calls `fstatfs` (weak
+  `__fstatfs` -> libkernel `_fstatfs`), closes, and fills Bionic `StatVfs`.
+  `utime`/`utimes` open + call `sceKernelFutimes(fd, tv[2])` + close.
+  `remove` stats first then calls `rmdir`/`unlink`; `readdir` copies
+  `d_fileno`/`d_namlen` under Orbis.
+- `posix_fallocate` now returns a guest error number and logs the host
+  `ENOSYS` stub once; `gethostname` returns `"localhost"` matching
+  `uname` (host `gethostname` was built on the ENOSYS `uname` stub);
+  `fchown` fails with guest `ENOSYS` and logs once.
+- Tests added in `tests/shims_host_test.cpp` and
+  `-Wl,--wrap=lstat -Wl,--wrap=readlink` in `tests/Makefile`: `stat("/")`,
+  `lstat("/")`, `realpath("/")`, missing-path `ENOENT`, wrapped
+  `readlink` `EINVAL`, crafted 120-byte raw stat translation,
+  `statvfs("/")`, `fstat` on `.`, `utime`/`utimes`, directory `remove`,
+  `posix_fallocate`, `gethostname`. Full audit:
+  [docs/STUB-AUDIT.md](docs/STUB-AUDIT.md).
+
+Task 2 - unimplemented/deferred shims log once:
+- `detail::log_once(key)` (`src/shims/shim_registry.cpp`, mutex-protected
+  256-entry table) used for `prctl` per option, `syscall` per number,
+  `fcntl` per cmd/lock, `ioctl`, `clock_gettime`, `sysconf`,
+  `tcgetattr`/`tcsetattr`, `system`, `fork`/`exec*`, `mallinfo`, gcov,
+  GLES/EGL per function, media deferred calls, DNS deferred messages,
+  `getauxval`, missing `__system_property_get` property,
+  `ANativeWindow_fromSurface`, `timerfd`, `posix_fallocate`, `fchown`,
+  and unresolved trap logs (first hit logs the exact symbol name; hit
+  counter still increments). Run 8 had 140 repeated
+  `prctl(1398164801)` lines; run 9 should show it once.
+
+Task 3 - allocator behavior when the 1 GiB reservation fails (explanation
+only, no allocator code changed):
+- Guest `libroblox.so` outer allocator `0x1b99e57` calls mapping wrapper
+  `0x1b9a095` (return address logged as `caller=0x2093460ad` with base
+  `0x2077ac000`). Wrapper calls `mmap@plt` at `0x1b9a0a8` with
+  `(addr, len, prot, flags, -1, 0)`, returns 0 for `MAP_FAILED`, and on a
+  valid mapping names it via `prctl(0x53564d41, 0, addr, len)`
+  (`PR_SET_VMA_ANON_NAME`, name `"mimalloc"`) at `0x1b9a0cf`.
+- With allow-large == 0 the outer function jumps directly from
+  `0x1b99e81` to regular fallback `0x1b99fc7`. Otherwise it first calls
+  the wrapper at `0x1b99f2f` with flags `0x78040022` or `0x54040022`; on
+  failure `0x1b99f4e` tests flag bits and, for `0x78040022`, logs
+  `unable to allocate huge (1GiB) page, trying large (2MiB) pages instead
+  (errno: %i)` (`0x4277ca`) via `0x1b99f75`, then retries with
+  `0x54040022` at `0x1b99f89`. The final regular fallback at `0x1b99fc7`
+  uses `(global_0x74285f0 << 14) | 0x22` and calls the wrapper at
+  `0x1b99fdb`; on success it may call `madvise(addr, len, 14)` at
+  `0x1b9a00d`, then returns mapping or NULL.
+- In run 8 all 16 logged failures are the regular fallback:
+  `caller=0x2093460ad addr=0 len=0x40010000 prot=0x3 flags=0x4022
+  -> hflags=0x1002 hfd=-1 hoff=0x0 errno=22` (guest
+  `MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE`; OpenOrbis drops
+  `MAP_NORESERVE`). No huge-page fallback log appeared. The failures were
+  non-fatal: constructors and `JNI_OnLoad` continued (and
+  `prctl(1398164801)` was logged for other mappings). Why host `mmap`
+  returns `EINVAL` is shown; the Orbis swap-reservation explanation is
+  only inferred, not console-proven. Do not change allocator/mmap flag
+  behavior without run-9 evidence.
 
 ## Repo state
 - GitHub repo: `1ncb/Axiom`, branch `main`.
-- Code commit: `f5eaad7` (`shims: emulate guest cwd and path resolution; log
-  mmap callers`).
-- Local host tests: `make -C tests run` PASS (shims incl. `test_guest_cwd`,
-  fake JNI, loader; coverage 505/505 P1 imports, registry 620 symbols).
-- Local OpenOrbis cross-syntax check of `libc_shims.cpp` and `stdio_shims.cpp`
-  PASS; flashable packaging is built by CI (`create-fself` is x86_64 Linux and
-  cannot run on this aarch64 Termux host).
-- CI: **GREEN** — run `51957603127` on `57b7b9e` (all jobs `build`,
-  `s1v-vulkan`, `s3-tls` succeeded; artifact `Axiom` id `17916305038`) and
-  follow-up run `51957830766` on `70b2d3b` (`Axiom` id `17915523323`) were
-  green. `eboot.bin` sha256 is stable:
-  `d528f9469b7b0689edaf55a8e49c99003bfcff44d2685fa6552fbdfab4447e01`.
-  The `.pkg` container hash varies between CI packaging runs even when
-  `eboot.bin` is identical (`953720b4...c37c6` vs `7f545109...931bd`), so
-  fetch the artifact attached to the latest successful `main` CI run.
-  Prior green baseline: run `51579864598` on `d321c7c`.
+- Commits: `feac06f` shims, `e340e4b` docs/audit/archive, `c843b7d`
+  test include fix.
+- Local host tests: `make -C tests run` PASS (shims, fake JNI, loader;
+  registry 620 symbols, coverage 505/505 P1 imports).
+- Local OpenOrbis build: `OO_PS4_TOOLCHAIN="$HOME/ps4tc/OpenOrbis/PS4Toolchain"
+  make -j2 eboot.bin` succeeded; `build/obj/axiom.elf` 1,230,280 bytes
+  with `U sceKernelStat`, `U _fstat`, `U _fstatfs`,
+  `U sceKernelFutimes`, weak `fstatfs`.
+- CI: **GREEN** - run `51985982011` on code commit `c843b7d`; all jobs
+  `build`, `s1v-vulkan`, `s3-tls` succeeded. Build job host tests passed
+  (`RESULT: PASS`, registry 620, coverage 505/505).
+- Artifact `Axiom` (build job), artifact id `17926886186`, 24,534,025
+  bytes zip, downloaded and inspected:
+  - `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` (6,619,136 bytes), sha256
+    `aaaf933f905bcf200d8f5af7a27c285e53d2b16ae3e67d58b2aaee08de832691`
+    (packaging container hashes can vary between runs; if re-downloaded
+    from the same run this is the recorded hash).
+  - `eboot.bin` (935,776 bytes), sha256
+    `37ce176fd7cb6d9aaf8455bdaf8500dcd7ca7a070a40ddea3588638a7636a806`
+    (last `create-fself` copy in build log is the P4 probe).
+  - Previous run-8 artifact had `eboot.bin` sha256 `d528f946...4447e01`;
+    do not reuse it.
 
 ## Files created or changed
-- 2026-12-26 - `src/shims/internal.h` - guest cwd/path helper declarations and
-  `kPathMax`.
-- 2026-12-26 - `src/shims/libc_shims.cpp` - guest cwd state, Linux
-  `getcwd`/`chdir`/`fchdir`, relative-path wrappers, `realpath`, bounded mmap
-  failure `caller=%p`.
-- 2026-12-26 - `src/shims/stdio_shims.cpp` - resolve relative `fopen` path.
-- 2026-12-26 - `tests/shims_host_test.cpp` - `test_guest_cwd` regression test.
-- 2026-12-26 - `docs/PHASE4-JNI.md` - run-7 classification, shown/inferred
-  allocator analysis, getcwd fix/test details.
-- 2026-12-26 - `docs/handoff/22-phase4-run6-status.md` - archived previous
+- 2026-12-26 - `src/shims/internal.h` - `log_once`, `raw_stat_to_guest`,
+  path/stat helper declarations.
+- 2026-12-26 - `src/shims/bionic_abi.cpp` - raw 120-byte stat translation.
+- 2026-12-26 - `src/shims/libc_shims.cpp` - stat/lstat/fstat via kernel,
+  readlink/realpath/statvfs/utime/utimes/remove/readdir/posix_fallocate/
+  gethostname/fchown fixes and log-once hooks.
+- 2026-12-26 - `src/shims/shim_registry.cpp` - `log_once` and first-hit
+  unresolved trap logging.
+- 2026-12-26 - `src/shims/linux_shims.cpp`, `gles_shims.cpp`,
+  `media_shims.cpp`, `net_shims.cpp`, `android_shims.cpp` - log-once for
+  deferred/unimplemented shims.
+- 2026-12-26 - `tests/shims_host_test.cpp`, `tests/Makefile` - new
+  regression tests and host ENOSYS wrappers.
+- 2026-12-26 - `docs/STUB-AUDIT.md` - full OpenOrbis stub/ABI audit and
+  open risks.
+- 2026-12-26 - `docs/PHASE4-JNI.md` - run-8 record, fixes, Task 3
+  allocator explanation.
+- 2026-12-26 - `docs/handoff/23-phase4-run7-status.md` - archived prior
   handoff.
-- 2026-12-26 - `README.md` - removed pause notice, updated status for run 7
-  and the getcwd fix.
+- 2026-12-26 - `README.md` - status for run 8/fixes and stub-audit link.
 - 2026-12-26 - `HANDOFF.md` - this rewrite.
 
 ## Verified vs unverified
 | Item | Status | Evidence or how to verify |
 | --- | --- | --- |
-| Run 7 logs are run 7 and show 2378/2378 ctors, JNI_OnLoad 0x10006, settings, nativeSetAssetPath | **VERIFIED** | Supplied `~/P4.log` (2730 lines) / `P4.heartbeat` (17 lines) lines `2542`, `2689`, `2691-2729`; log has no embedded artifact hash, package matches CI `51579864598` per prior handoff |
-| Run-7 crash is stale guest `EINVAL` from direct `getcwd` stub | **VERIFIED (static/source)** | Guest caller `libroblox.so+0x21995bf` calls `getcwd(buf,128)` and branches on guest `__errno()` (`ERANGE=0x22`); OpenOrbis `getcwd.lo` is an always-fail stub and old table mapped `getcwd` directly without capturing guest errno |
-| New host test fails before fix and passes after | **VERIFIED** | Old source: `FAIL missing shim symbol chdir/fchdir` and `RESULT: FAIL`; fixed source: `RESULT: PASS`, fake JNI PASS, loader PASS |
-| Guest cwd/path behavior on console (`/data/axiom/files`) | **UNVERIFIED until run 8** | Host tests cover Linux semantics and `/data/axiom`-independent fallback; OpenOrbis cross-syntax passes |
-| 16 bounded 1 GiB mmap failures are minted by guest flags `MAP_NORESERVE` dropped by host header | **VERIFIED (header/log/static)** | Log `flags=0x4022 -> hflags=0x1002 errno=22`; OpenOrbis `bits/mman.h` `#undef MAP_NORESERVE`; mimalloc fallback path disassembled |
-| Orbis internal reason for `EINVAL` is swap-reserve `KERN_RESOURCE_SHORTAGE` | **INFERRED, not console-proven** | FreeBSD 9 `vm_map.c`/`vm_mmap.c` source cached; host log only proves `errno=22`; next run `caller=%p` identifies requester |
-| Skipped allocator prewarm is not a blocker | **VERIFIED for run 7** | 2378/2378 ctors called and JNI_OnLoad returned after skip; no change |
-| `prctl(1398164801)` / prctl 42/41 are not blockers | **VERIFIED for run 7** | Callers continued; `0x53564d41` = `PR_SET_VMA_ANON_NAME`; no change |
-| AVX2 dispatch is safe | **UNVERIFIED - gate open** | `docs/S4-avx2-dispatch-20261223.md`; CPU audit run 7 says avx2=no |
+| Run 8 log shows 2378/2378 ctors, JNI_OnLoad 0x10006, settings, nativeSetAssetPath, crash at `status("/")` | **VERIFIED** | Supplied `~/P4.log` lines 2542, 2689, 2691-2730; `P4.heartbeat` stops at step call nativeSetFilesDirectory while log continues. Log has no embedded artifact hash; package match per prior handoff. |
+| Run-8 crash is OpenOrbis `lstat` -> `fstatat` stub ENOSYS | **VERIFIED (static)** | Guest disasm `0x2199f6f` -> `lstat@plt` `0x2199fae`; OpenOrbis `libc.a/lstat.lo` -> `fstatat.lo` writes host 0x4e/-1. |
+| New `stat`/`lstat`/`fstat` shim + raw 120-byte translation | **VERIFIED locally** | Host tests pass (including wrapped ENOSYS lstat/readlink, `"/"`, raw layout, missing path); local OpenOrbis ELF links `sceKernelStat`/`_fstat`. Console verification **UNVERIFIED until run 9**. |
+| `statvfs` via `_fstatfs`, `utime`/`utimes` via `sceKernelFutimes`, `readdir` Orbis fields | **UNVERIFIED on console** | Host tests pass through host paths; weak link verified locally; raw `_fstatfs` layout/flags and timeval ABI need run-9 evidence. |
+| `posix_fallocate`/`gethostname` fixes | **VERIFIED locally (host)** / console unverified | New host tests pass; OpenOrbis stubs disassembled. |
+| Unimplemented shims log once per name | **VERIFIED locally** | `log_once` mutex table; host tests and code review; console run 9 will show prctl once instead of 140 times. |
+| CI run 51985982011 green + artifact download inspected | **VERIFIED** | `gh run view/watch`, artifact zip downloaded and hashed; all 3 jobs success. |
+| Allocator 16 `mmap fail` lines are regular fallback flags 0x4022, non-fatal | **VERIFIED (log/static)** | Log shows all 16 lines with caller `0x2093460ad`, flags `0x4022 -> 0x1002`, errno 22; outer/wrapper disassembly; constructor/JNI progress continues. |
+| Why Orbis host `mmap` returns EINVAL | **INFERRED, not console-proven** | `MAP_NORESERVE` dropped by OpenOrbis header; swap-reservation `KERN_RESOURCE_SHORTAGE` hypothesis from FreeBSD source, not console-proven. No mmap/allocator change made. |
+| AVX2 dispatch is safe | **UNVERIFIED - gate open** | `docs/S4-avx2-dispatch-20261223.md`; gate remains open. |
+| Host-side fake_jni `stat` layout | **OPEN RISK** | `src/android/fake_jni.cpp` calls OpenOrbis libc `stat` directly (`U stat` in ELF) while guest shims translate raw layout; not changed in this batch (see STUB-AUDIT risk 14). |
 
 ## What the user must do next
-1. Download the `Axiom` artifact from the latest successful CI run on `main`
-   (at handoff time run `51957830766`, artifact id `17915523323`), extract
-   it, and install `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` (6,619,136
-   bytes; verify its `eboot.bin` sha256
-   `d528f9469b7b0689edaf55a8e49c99003bfcff44d2685fa6552fbdfab4447e01`)
-   from `/data/pkg` as before. Do not reuse the old run-7 pkg.
+1. Download/use the `Axiom` artifact from the latest green CI run
+   (`51985982011`, artifact id `17926886186`) and install
+   `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` (6,619,136 bytes; `eboot.bin`
+   sha256 `37ce176fd7cb6d9aaf8455bdaf8500dcd7ca7a070a40ddea3588638a7636a806`)
+   from `/data/pkg` as before. Do not reuse the run-8 pkg.
 2. Keep `/data/axiom/lib/` and `/data/axiom/assets/` unchanged; `/data/axiom/files`
-   and `/data/axiom/cache` already exist (P4 creates them).
-3. Install and run P4 as before; wait at least ~30 s if it looks stuck, then
-   send back `/data/axiom/logs/P4.log`, `/data/axiom/logs/P4.heartbeat`, and
-   `/data/axiom/logs/last_step.txt` (include any retry files, naming which run
-   produced which file). Also report whether the console closed normally,
-   froze, or showed a CE error.
+   and `/data/axiom/cache` already exist.
+3. Install and run P4; wait ~30 s if it looks stuck, then send back
+   `/data/axiom/logs/P4.log`, `/data/axiom/logs/P4.heartbeat`, and
+   `/data/axiom/logs/last_step.txt` (include any retry files, naming which
+   run produced which file). Also report whether the console closed
+   normally, froze, or showed a CE error, and confirm the pkg/eboot hashes
+   if convenient.
+4. In the log, check whether `boost::filesystem::status("/")` passes and
+   report the next crash/step. `prctl(1398164801)` should now appear at
+   most once; unknown shims log their exact name once.
 
-Expected in run 8: `P4` should progress past `nativeSetAssetPath` into
-`GameActivity.initializeNativeCode` / later steps; `getcwd` errors should now
-carry proper guest errno, and relative paths should resolve under
-`/data/axiom/files`. If a 1 GiB `mmap fail` recurs, its `caller=%p` field
-names the requester address in `libroblox.so`.
+Expected in run 9: `P4` should progress past `boost::filesystem::status
+"/"` into the next native startup action. New failure classes to watch:
+another missing-path/stat path, `statvfs`/`utime`/`readdir` layout issues,
+or a new `RBXCRASH`/`SIGNAL`. If it completes cleanly or reaches further,
+record the next blocker from the new log.
 
-## Results received so far
-- 2026-12-23 - P1 run 4 (console): PASS; S3/S3b PASS; S1v PASS.
-- 2026-12-24 - P4 run 6 (console): ctor-2 allocator failure path; anonymous
-  `mmap` `fd=0` ABI defect identified and fixed in `d321c7c`.
-- 2026-12-26 - P4 run 7 (console): `2378/2378` constructors, `JNI_OnLoad ->
-  0x10006`, settings, `nativeSetAssetPath`; then boost
-  `current_path: Invalid argument`. 16 bounded 1 GiB `mmap` failures logged
-  `errno=22` but were non-fatal; `prctl(1398164801)` repeated but non-fatal.
-- 2026-12-26 - local host tests: `make -C tests run` PASS (shims, fake JNI,
-  loader); new `test_guest_cwd` fails on old shim and passes now.
-
-## Decisions made
-- Maintain guest cwd in shim state and resolve relative paths shim-side rather
-  than relying on host `getcwd`/`readlink`/`chdir` stubs; default console cwd
-  to a real writable `/data/axiom` directory.
-- Set guest errno explicitly in all path-taking shim wrappers; preserve
-  Linux/glibc `getcwd` allocation/ERANGE/EINVAL semantics.
-- Do not fake mmap success, shrink the 1 GiB reservation, or inject unproven
-  `MAP_NORESERVE` bits; keep bounded failure logging and add `caller=%p`.
-- Do not implement `prctl(1398164801)` or allocator prewarm changes without
-  evidence; both are non-fatal in run 7.
-- Keep the AVX2 gate open.
-
-## Open questions and blockers
-- Does run 8 get past `boost::filesystem::current_path` and reach
-  `GameActivity.initializeNativeCode` and later native steps?
-- If a 1 GiB `mmap fail` repeats, which `caller=%p` address requests it, and
-  does a console-side errno/source indicator confirm the swap-reserve theory?
-- Are any remaining relative-path or symlink-dependent guest calls exercised?
-- Exact GoldHEN version string still pending from the user.
+## Open questions
+- Do `sceKernelStat`/`_fstat` return the same 120-byte raw layout and
+  `0x8002xxxx` error encoding as orbis-compat assumes on this firmware?
+- Does `_fstatfs` fill OpenOrbis's declared `struct statfs` layout, and does
+  `statvfs("/")` work on console? Does `sceKernelFutimes` accept host
+  `struct timeval` layout on files opened `O_RDONLY`?
+- Are any remaining guest paths/symlinks or directory reads hit in run 9?
+- Should host-side `src/android/fake_jni.cpp` `stat`/directory calls be
+  routed through shims after run 9?
+- `fchown`/`chown`/`posix_fallocate` remain unsupported (ENOSYS stubs, no
+  libkernel export); `accept4`/`recvmmsg` are still stubbed in
+  `src/shims/net_shims.cpp` (Phase 5 work); `fcntl` locks/terminal ioctls
+  are deferred.
+- Exact GoldHEN version string still pending from user.
 - AVX2 dispatch remains unproven; gate open.
 
 ## Next stage plan
-1. Read run-8 `P4.log`/`P4.heartbeat`/`last_step.txt`; verify provenance from
-   the new CI package and confirm the getcwd crash is gone.
-2. Map the next stop to the next concrete shim/native blocker; use the new
-   `mmap fail caller=` and `realpath`/path logs if present.
-3. Continue Phase 4 through the remaining native startup sequence; keep the
-   AVX2 gate open until console evidence or emulation justifies lifting it.
+1. Read run-9 `P4.log`/`P4.heartbeat`/`last_step.txt`; match the package to
+   the CI artifact and confirm `status("/")` passes without `Function not
+   implemented`.
+2. Inspect any new crash line, `RBXCRASH`, `SIGNAL`, or first-time shim log;
+   map it to the next concrete shim/native blocker. Use the now-bounded
+   `mmap fail caller=` / `prctl` logs (each deferred name once).
+3. Continue Phase 4 through remaining native startup; keep the AVX2 gate
+   open until console evidence or emulation justifies lifting it.
 
 ## Console profile
 Firmware: 13.52 (PS4 Slim, codename Belize) | GoldHEN: "b19" (UNVERIFIED - exact
