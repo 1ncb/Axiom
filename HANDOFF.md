@@ -63,8 +63,13 @@ callers continued, so no shim change. Allocator prewarm skipped on missing
 - Local OpenOrbis cross-syntax check of `libc_shims.cpp` and `stdio_shims.cpp`
   PASS; flashable packaging is built by CI (`create-fself` is x86_64 Linux and
   cannot run on this aarch64 Termux host).
-- Prior green CI baseline: run `51579864598` on `d321c7c`; this push's CI
-  result/artifact hash to be recorded after upload.
+- CI: **GREEN** — run `51957603127` on commit `57b7b9e`; all jobs (`build`,
+  `s1v-vulkan`, `s3-tls`) succeeded; artifact `Axiom` id `17916305038`
+  uploaded. P4 pkg `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` sha256
+  `953720b4fcf8c11ed5315167cfebd429ea1da52da6366a0a75222a44950c37c6`
+  (6,619,136 bytes); `eboot.bin` sha256
+  `d528f9469b7b0689edaf55a8e49c99003bfcff44d2685fa6552fbdfab4447e01`.
+  Prior green baseline: run `51579864598` on `d321c7c`.
 
 ## Files created or changed
 - 2026-12-26 - `src/shims/internal.h` - guest cwd/path helper declarations and
@@ -96,9 +101,12 @@ callers continued, so no shim change. Allocator prewarm skipped on missing
 | AVX2 dispatch is safe | **UNVERIFIED - gate open** | `docs/S4-avx2-dispatch-20261223.md`; CPU audit run 7 says avx2=no |
 
 ## What the user must do next
-1. Take the new P4 package from the CI artifact for this push
-   (`IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` — use the exact filename and
-   sha256 from the final CI artifact listing; do not reuse the old run-7 pkg).
+1. Download the `Axiom` artifact from CI run `51957603127`
+   (https://github.com/1ncb/Axiom/actions/runs/51957603127, artifact id
+   `17916305038`), extract it, and install
+   `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` (6,619,136 bytes, sha256
+   `953720b4fcf8c11ed5315167cfebd429ea1da52da6366a0a75222a44950c37c6`)
+   from `/data/pkg` as before. Do not reuse the old run-7 pkg.
 2. Keep `/data/axiom/lib/` and `/data/axiom/assets/` unchanged; `/data/axiom/files`
    and `/data/axiom/cache` already exist (P4 creates them).
 3. Install and run P4 as before; wait at least ~30 s if it looks stuck, then
