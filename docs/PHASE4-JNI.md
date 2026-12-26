@@ -1,6 +1,6 @@
 # Phase 4 - fake JavaVM/JNIEnv bring-up
 
-Status 2026-12-26: **run 9 passed `boost::filesystem::status("/")` and crashed in `boost::filesystem::canonical: No such file or directory: "/data/axiom/android"` because `nativeSetAssetPath` was given `/data/axiom/assets` instead of `/data/axiom/assets/content`. Asset-path fix, startup missing-folder logging and host test landed; flashable pkg for console run 10 pending.**
+Status 2026-12-27: **run 10 verified the asset-path fix (`setAssetFolder /data/axiom/assets/content`, no canonical error) and reached `GameActivity.initializeNativeCode`, which returned 0 because `ALooper_forThread()` was NULL; the probe then continued to step 8 and crashed at `0x42996c` (`attr_for(NULL)` from `pthread_create` with NULL attr). ALooper, NULL-attr and signal-formatter fixes landed with host tests; P4 main module range and early stop on handle 0 added. Flashable pkg for console run 11 is ready.**
 Sources: `src/android/fake_jni.{h,cpp}` (with the AOSP `jni.h`),
 `src/cpu_features.{h,cpp}`, `src/signal_guard.{h,cpp}`,
 `spikes/P4/spike_p4.cpp`.
@@ -697,3 +697,101 @@ Fix:
   (`asset_layout_host_test: PASS`) and uploaded artifact `Axiom` id
   `17928979076` (P4 pkg `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`,
   6,619,136 bytes). Console verification is pending run 10.
+
+
+### Run 10 (console, 2026-12-26) - ALooper NULL, `attr_for(NULL)` crash, blank signal fields
+
+Provenance: supplied `~/P4.log` and `~/P4.heartbeat` carry run-10
+evidence (run-9 asset-path fix active).  The log embeds no artifact hash;
+CI run `51992432836` on `71dba90` built the run-10 package.
+
+What run 10 showed:
+- Asset startup passed: `P4 required asset folders: content and android
+  present`, `setAssetFolder /data/axiom/assets/content`, and no
+  `/data/axiom/android` canonical error.
+- All `2378/2378` constructors ran and `JNI_OnLoad` returned `0x10006`;
+  all `NativeSettingsInterface` setters and `MainGameActivity` natives ran.
+- Step 6 `GameActivity.initializeNativeCode` logged
+  `GameActivity: SDK version: 33`, then
+  `GameActivity: Unable to retrieve native ALooper`, then
+  `P4 initializeNativeCode -> 0x0`.
+- The harness continued into step 7 (`no native handle - lifecycle natives
+  not called`) and step 8 (`nativeAppBridgeSetInitParams` ->
+  `nativeEngine is not created!`, `nativeInitClientSettings`, dictionary
+  warning), then `SIGNAL: caught SIGSEGV tag=P4`:
+  `fault address=` blank, `module=unknown offset=`, `rip=0x42996c (` /
+  `unknown+0x0)`, `rax=`/`rdi=`/`rsi=` blank, `si_code=0x1`.
+
+ALooper root cause and fix (commit `beff023`):
+- Disassembly of `libroblox.so`
+  `Java_com_google_androidgamesdk_GameActivity_initializeNativeCode`
+  (`0x2c7c920` body) calls `ALooper_forThread@plt` at `0x2c7ca1b`; a NULL
+  result logs `Unable to retrieve native ALooper` (`0x4de3c5`) and
+  returns 0.
+- Axiom's `axiom_ALooper_forThread()` returned the thread-local looper,
+  which is NULL on the unprepared main thread.  ProsperoBlox
+  `src/native_activity.c` returns `my_looper ? my_looper : &the_looper`
+  (first prepared looper shared by unprepared threads).
+- `src/shims/android_shims.cpp` now implements per-thread loopers with the
+  shared fallback, wake pipe drain, Android `ALOOPER_EVENT_*` <->
+  Linux `POLL*` translation, callback-return-0 fd removal, and exports
+  `ALooper_pollAll`.
+- `tests/shims_host_test.cpp` `test_alooper()` first failed (missing
+  `ALooper_pollAll` and behavior checks), then passed after the fix.
+
+Crash at `0x42996c` root cause and fix (commit `eff418a`):
+- Exact CI clang-14 P4 ELF was uploaded by the workflow change in `8e7ec42`
+  (CI run `52022808991`; source identical to run-10 `71dba90`):
+  `spikes/P4/build/obj/spike_p4.elf` sha256
+  `991da0cc0b32481335954c3f3f31bdee2dff70e6272d8d8d0d07871f57aaea21`.
+- P4 load base is `0x400000`: `g_env_obj` is at ELF offset `0xed268`
+  (matching `vm->GetEnv -> env=0x4ed268` in the log), so
+  `rip=0x42996c` -> offset `0x2996c`.
+- `addr2line`/`nm` on the exact ELF resolves `0x2996c` to
+  `axiom::shim::(anonymous namespace)::attr_for(void*)`; the instruction
+  at `0x2996c` is `movq (%rax), %rax` after loading the argument into
+  `%rax`.  The blank fault address/`rax`/`rdi` are zeros hidden by the
+  formatter: `attr_for(NULL)` dereferenced NULL.  Its caller
+  `axiom_pthread_create` (`0x28744`) passed `attr` unconditionally even
+  when the guest calls `pthread_create(thread, NULL, ...)`, which is valid.
+- `src/shims/pthread_shims.cpp`: `attr_for()` returns nullptr for NULL
+  argument and `axiom_pthread_create` guards `attr`.  Host test
+  `test_pthread_null_attr` (shims_host_test.cpp) first segfaulted, then
+  passed, covering `pthread_create(..., NULL, ...)` and `EINVAL` from
+  `pthread_attr_setdetachstate(NULL, ...)`.
+
+Signal formatter fix (commit `53788ff`):
+- `emit()` printed `0x...` only when the value was nonzero, so zero fault
+  address/registers/module offset appeared blank.  Presence is now
+  explicit (`emit_fields`/`emit_hex`/`emit_hex2`).
+- New `tests/signal_guard_host_test.cpp` (Makefile target) forks children
+  that fault at NULL and in a registered PROT_NONE page, and checks
+  `fault address=0x0`, `si_code=0x1`, `module=unknown offset=0x0`,
+  `module=fakemod offset=0x0`, and (on x86_64) zero `rax`/`rdi`/`rsi`.
+  It failed first with blank fields and passes locally and in CI x86_64.
+
+P4 harness (commit `7b49256`):
+- Registers the P4 executable range via linker symbols
+  `__text_start`..`__eh_frame_end` as `spike_p4.elf` so future crashes in
+  the harness name it instead of `module=unknown`.
+- If `initializeNativeCode` returns 0, step 6 logs
+  `initializeNativeCode returned 0; lifecycle natives and NativeGLInterface
+  boot skipped`, writes a FAIL result with
+  `GameActivity.initializeNativeCode returned 0`, and stops (skips steps
+  7-9).  The dictionary warning and `getTheme` were left unchanged: run 10
+  showed no evidence they caused the failure (the crash symbolicated to
+  Axiom's `attr_for(NULL)`).
+
+CI/artifact for run 11:
+- `make -C tests run`: all five host test binaries PASS (shims, fake JNI,
+  loader, asset layout, signal guard).
+- CI run `52023934878` on `7b49256` is green (`build`, `s1v-vulkan`,
+  `s3-tls`); build job ran all five host tests and uploaded artifact
+  `Axiom` id `17941309507` (24,898,601 bytes):
+  - `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`, 6,619,136 bytes, sha256
+    `28aab18c06b5eb815b136af0c2e0f89c38b64c4c72cd0a059253a70093e6a1b6`.
+  - `build/eboot.bin`, 935,824 bytes, sha256
+    `7f8a2b351fe8fd5b51659c92283f3b4993faa2abf75e572ab0c17639d9ff4f07`.
+  - `spikes/P4/build/obj/spike_p4.elf`, 1,283,368 bytes, sha256
+    `b8c22e0ea6654d10e1cf658b9846f11e1f115dda5a5f41eeb0940153437876c2`.
+  Console verification is pending run 11.
