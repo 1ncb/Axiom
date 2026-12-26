@@ -161,8 +161,9 @@ char *put_str(char *p, char *end, const char *s)
     return p;
 }
 
-void emit(const char *a, const char *b = nullptr, const char *c = nullptr,
-          uint64_t hex = 0, const char *d = nullptr, uint64_t hex2 = 0)
+void emit_fields(const char *a, const char *b, const char *c,
+                 bool has_hex, uint64_t hex, const char *d,
+                 bool has_hex2, uint64_t hex2)
 {
     char buf[512];
     char *p = buf;
@@ -170,17 +171,37 @@ void emit(const char *a, const char *b = nullptr, const char *c = nullptr,
     p = put_str(p, end, a ? a : "");
     if (b) p = put_str(p, end, b);
     if (c) p = put_str(p, end, c);
-    if (hex) {
+    // Presence is explicit: a zero value (fault address 0, rax/rdi/rsi 0,
+    // module offset 0) must still print as 0x0 instead of looking blank.
+    if (has_hex) {
         p = put_str(p, end, "0x");
         p = put_hex(p, end, hex);
     }
     if (d) p = put_str(p, end, d);
-    if (hex2) {
+    if (has_hex2) {
         p = put_str(p, end, "0x");
         p = put_hex(p, end, hex2);
     }
     *p++ = '\n';
     write_all(buf, (size_t)(p - buf));
+}
+
+void emit(const char *a, const char *b = nullptr, const char *c = nullptr,
+          const char *d = nullptr)
+{
+    emit_fields(a, b, c, false, 0, d, false, 0);
+}
+
+void emit_hex(const char *a, const char *b, const char *c, uint64_t hex,
+              const char *d = nullptr)
+{
+    emit_fields(a, b, c, true, hex, d, false, 0);
+}
+
+void emit_hex2(const char *a, const char *b, const char *c, uint64_t hex,
+               const char *d, uint64_t hex2)
+{
+    emit_fields(a, b, c, true, hex, d, true, hex2);
 }
 
 const char *signal_name(int sig)
@@ -261,14 +282,14 @@ void handler(int sig, siginfo_t *info, void *uctx)
     g_fired = 1;
 
     uintptr_t addr = (uintptr_t)(info ? info->si_addr : 0);
-    emit("SIGNAL: caught ", signal_name(sig), " tag=", 0, g_tag);
-    emit("SIGNAL: fault address=", nullptr, nullptr, addr);
-    emit("SIGNAL: si_code=", nullptr, nullptr, (uint64_t)(info ? info->si_code : 0));
+    emit("SIGNAL: caught ", signal_name(sig), " tag=", g_tag);
+    emit_hex("SIGNAL: fault address=", nullptr, nullptr, addr);
+    emit_hex("SIGNAL: si_code=", nullptr, nullptr, (uint64_t)(info ? info->si_code : 0));
 
     const char *mod = "unknown";
     uintptr_t off = 0;
     resolve(addr, &mod, &off);
-    emit("SIGNAL: module=", mod, " offset=", off);
+    emit_hex("SIGNAL: module=", mod, " offset=", off);
 
     if (uctx) {
         uintptr_t rip = 0, rsp = 0, rbp = 0, rax = 0, rdi = 0, rsi = 0;
@@ -276,16 +297,16 @@ void handler(int sig, siginfo_t *info, void *uctx)
             const char *m2 = "unknown";
             uintptr_t o2 = 0;
             resolve(rip, &m2, &o2);
-            emit("SIGNAL: rip=", nullptr, nullptr, rip, " (", 0);
+            emit_hex("SIGNAL: rip=", nullptr, nullptr, rip, " (");
             write_str(m2);
             write_str("+0x");
             char tmp[32];
             char *p = put_hex(tmp, tmp + sizeof(tmp) - 1, o2);
             write_all(tmp, (size_t)(p - tmp));
             write_str(")\n");
-            emit("SIGNAL: rsp=", nullptr, nullptr, rsp, " rbp=", rbp);
-            emit("SIGNAL: rax=", nullptr, nullptr, rax, " rdi=", rdi);
-            emit("SIGNAL: rsi=", nullptr, nullptr, rsi);
+            emit_hex2("SIGNAL: rsp=", nullptr, nullptr, rsp, " rbp=", rbp);
+            emit_hex2("SIGNAL: rax=", nullptr, nullptr, rax, " rdi=", rdi);
+            emit_hex("SIGNAL: rsi=", nullptr, nullptr, rsi);
         }
     }
 
@@ -319,11 +340,11 @@ void sample_handler(int sig, siginfo_t *info, void *uctx)
             const char *mod = "unknown";
             uintptr_t off = 0;
             resolve(rip, &mod, &off);
-            emit("SAMPLE: rip=", nullptr, nullptr, rip);
-            emit("SAMPLE: module=", mod, " offset=", off);
-            emit("SAMPLE: rsp=", nullptr, nullptr, rsp, " rbp=", rbp);
-            emit("SAMPLE: rax=", nullptr, nullptr, rax, " rdi=", rdi);
-            emit("SAMPLE: rsi=", nullptr, nullptr, rsi);
+            emit_hex("SAMPLE: rip=", nullptr, nullptr, rip);
+            emit_hex("SAMPLE: module=", mod, " offset=", off);
+            emit_hex2("SAMPLE: rsp=", nullptr, nullptr, rsp, " rbp=", rbp);
+            emit_hex2("SAMPLE: rax=", nullptr, nullptr, rax, " rdi=", rdi);
+            emit_hex("SAMPLE: rsi=", nullptr, nullptr, rsi);
 
             // Frame-pointer walk: [rbp] is the caller's rbp, [rbp + 8] its
             // return address (Roblox keeps frame pointers). The run-5 samples
@@ -348,7 +369,7 @@ void sample_handler(int sig, siginfo_t *info, void *uctx)
                 const char *fm = "unknown";
                 uintptr_t fo = 0;
                 resolve((uintptr_t)ret, &fm, &fo);
-                emit("SAMPLE: frame ", nullptr, nullptr, (uint64_t)i, ": ", 0);
+                emit_hex("SAMPLE: frame ", nullptr, nullptr, (uint64_t)i, ": ");
                 write_str(fm);
                 write_str("+0x");
                 char tmp[32];
