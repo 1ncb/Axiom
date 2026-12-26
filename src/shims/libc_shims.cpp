@@ -49,12 +49,22 @@
 #include <wctype.h>
 
 #if defined(AXIOM_ORBIS)
+#include <sys/statfs.h>
 // The OpenOrbis dirent.h defines d_fileno as a macro for d_ino, but the
 // structure member is the real d_fileno; drop the broken alias locally.
 #undef d_fileno
 #endif
 
 extern "C" char **environ;
+
+#ifdef AXIOM_ORBIS
+// libkernel exports.  sceKernelStat/_fstat are chosen because the hardware
+// and unemups4 both bind them (unlike sceKernelFstat).  They write raw
+// FreeBSD stat bytes, not OpenOrbis's declared struct stat.
+extern "C" int sceKernelStat(const char *path, void *out);
+extern "C" int _fstat(int fd, void *out);
+extern "C" int sceKernelFutimes(int fd, const void *times);
+#endif
 
 namespace axiom {
 namespace shim {
@@ -67,6 +77,136 @@ namespace shim {
 // cwd cannot come from the host kernel directory state.  Keep it here and
 // resolve every relative path shim-side before calling the host.
 namespace detail {
+#ifdef AXIOM_ORBIS
+void set_guest_errno_from_sce(int rc)
+{
+    uint32_t u = (uint32_t)rc;
+    if ((u & 0xffff0000u) == 0x80020000u) {
+        *guest_errno() = errno_to_guest((int)(u & 0xffffu));
+        return;
+    }
+    // libkernel POSIX entry points return -1 (or sometimes -errno) with
+    // errno set; accept that too so _fstat/sceKernelFutimes both work.
+    if (errno > 0) {
+        *guest_errno() = errno_to_guest(errno);
+        return;
+    }
+    int neg = -(int)rc;
+    if (neg > 1 && neg < 0x10000) {
+        *guest_errno() = errno_to_guest(neg);
+        return;
+    }
+    *guest_errno() = AX_EIO;
+}
+#endif
+
+int stat_path(const char *resolved, bionic::Stat *out)
+{
+    if (!resolved || !out) {
+        *guest_errno() = AX_EFAULT;
+        return -1;
+    }
+#ifdef AXIOM_ORBIS
+    unsigned char raw[256] = {};
+    errno = 0;
+    int rc = sceKernelStat(resolved, raw);
+    if (rc != 0) {
+        set_guest_errno_from_sce(rc);
+        return -1;
+    }
+    raw_stat_to_guest(raw, out);
+    return 0;
+#else
+    axiom_host_stat st;
+    if (::stat(resolved, &st) != 0) {
+        capture_errno();
+        return -1;
+    }
+    stat_to_guest(st, out);
+    return 0;
+#endif
+}
+
+int lstat_path(const char *resolved, bionic::Stat *out)
+{
+    if (!resolved || !out) {
+        *guest_errno() = AX_EFAULT;
+        return -1;
+    }
+#ifdef AXIOM_ORBIS
+    // PS4 filesystems carry no symlinks, and OpenOrbis libc.a's lstat is a
+    // dead fstatat stub (ENOSYS).  Follow the path's stat instead.
+    return stat_path(resolved, out);
+#else
+    axiom_host_stat st;
+    errno = 0;
+    if (::lstat(resolved, &st) != 0) {
+        if (errno != ENOSYS) {
+            capture_errno();
+            return -1;
+        }
+        // Model the console: when lstat is an ENOSYS stub, stat answers for
+        // ordinary files/directories.
+        if (::stat(resolved, &st) != 0) {
+            capture_errno();
+            return -1;
+        }
+    }
+    stat_to_guest(st, out);
+    return 0;
+#endif
+}
+
+int fstat_fd(int fd, bionic::Stat *out)
+{
+    if (!out) {
+        *guest_errno() = AX_EFAULT;
+        return -1;
+    }
+#ifdef AXIOM_ORBIS
+    unsigned char raw[256] = {};
+    errno = 0;
+    int rc = _fstat(fd, raw);
+    if (rc != 0) {
+        set_guest_errno_from_sce(rc);
+        return -1;
+    }
+    raw_stat_to_guest(raw, out);
+    return 0;
+#else
+    axiom_host_stat st;
+    if (::fstat(fd, &st) != 0) {
+        capture_errno();
+        return -1;
+    }
+    stat_to_guest(st, out);
+    return 0;
+#endif
+}
+
+ssize_t readlink_path(const char *resolved, char *buf, size_t bufsiz)
+{
+    if (!resolved || !buf) {
+        *guest_errno() = AX_EFAULT;
+        return -1;
+    }
+    errno = 0;
+    ssize_t r = ::readlink(resolved, buf, bufsiz);
+    if (r >= 0) return r;
+    int e = errno;
+    if (e == ENOSYS) {
+        // Console libc.a's readlink is an always-fail ENOSYS stub and there
+        // are no symlinks.  Report EINVAL for an existing non-symlink and the
+        // stat error for a missing path instead of leaking host ENOSYS.
+        bionic::Stat st;
+        if (lstat_path(resolved, &st) != 0) return -1;
+        *guest_errno() = AX_EINVAL;
+        return -1;
+    }
+    *guest_errno() = errno_to_guest(e);
+    return -1;
+}
+
 namespace {
 
 pthread_mutex_t g_cwd_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -84,9 +224,9 @@ pthread_mutex_t g_fd_path_lock = PTHREAD_MUTEX_INITIALIZER;
 #ifdef AXIOM_ORBIS
 bool is_dir_writable(const char *path)
 {
-    struct stat st;
-    if (::stat(path, &st) != 0) return false;
-    if (!S_ISDIR(st.st_mode)) return false;
+    bionic::Stat st;
+    if (stat_path(path, &st) != 0) return false;
+    if ((st.st_mode & AX_S_IFMT) != AX_S_IFDIR) return false;
     return ::access(path, W_OK) == 0;
 }
 #endif
@@ -110,10 +250,12 @@ void init_cwd_locked()
     // Development host fallback (and last resort on console): the host
     // getcwd works on Linux/Android hosts.  Under AXIOM_ORBIS it is a stub,
     // so if no /data/axiom directory exists we keep "/".
+#ifndef AXIOM_ORBIS
     char host_cwd[kPathMax];
     if (::getcwd(host_cwd, sizeof(host_cwd)) != nullptr) {
         snprintf(g_cwd, sizeof(g_cwd), "%s", host_cwd);
     }
+#endif
 }
 
 bool make_absolute(const char *path, char *out, size_t cap)
@@ -218,38 +360,36 @@ bool realpath_guest(const char *path, char *out, size_t cap)
                 *guest_errno() = AX_ENAMETOOLONG;
                 return false;
             }
-            struct stat st;
-            if (::lstat(candidate, &st) != 0) {
-                capture_errno();
-                return false;
-            }
-            if (S_ISLNK(st.st_mode)) {
-                if (++links > 40) {
-                    *guest_errno() = AX_ELOOP;
-                    return false;
-                }
+            bionic::Stat gst;
+            if (lstat_path(candidate, &gst) != 0) return false;
+            if ((gst.st_mode & AX_S_IFMT) == AX_S_IFLNK) {
                 char target[kPathMax];
                 ssize_t tl =
-                    ::readlink(candidate, target, sizeof(target) - 1);
-                if (tl < 0) {
-                    capture_errno();
-                    return false;
+                    readlink_path(candidate, target, sizeof(target) - 1);
+                if (tl >= 0) {
+                    if (++links > 40) {
+                        *guest_errno() = AX_ELOOP;
+                        return false;
+                    }
+                    target[tl] = '\0';
+                    char next[kPathMax];
+                    if (target[0] == '/') {
+                        resolved[0] = '/';
+                        resolved[1] = '\0';
+                        rlen = 1;
+                    }
+                    int nn = snprintf(next, sizeof(next), "%s%s", target, p);
+                    if (nn < 0 || (size_t)nn >= sizeof(next)) {
+                        *guest_errno() = AX_ENAMETOOLONG;
+                        return false;
+                    }
+                    memcpy(work, next, (size_t)nn + 1);
+                    restart = true;
+                    break;
                 }
-                target[tl] = '\0';
-                char next[kPathMax];
-                if (target[0] == '/') {
-                    resolved[0] = '/';
-                    resolved[1] = '\0';
-                    rlen = 1;
-                }
-                int nn = snprintf(next, sizeof(next), "%s%s", target, p);
-                if (nn < 0 || (size_t)nn >= sizeof(next)) {
-                    *guest_errno() = AX_ENAMETOOLONG;
-                    return false;
-                }
-                memcpy(work, next, (size_t)nn + 1);
-                restart = true;
-                break;
+                // Host readlink is an ENOSYS stub: treat the entry as a
+                // non-symlink/unavailable and keep resolving the path.
+                if (*guest_errno() != AX_EINVAL) return false;
             }
             if (rlen == 1) {
                 n = snprintf(resolved + 1, sizeof(resolved) - 1, "%.*s",
@@ -272,12 +412,10 @@ bool realpath_guest(const char *path, char *out, size_t cap)
         if (!restart) break;
     }
 
-    struct stat final_st;
-    if (::stat(resolved, &final_st) != 0) {
-        capture_errno();
-        return false;
-    }
-    if (trailing_slash && !S_ISDIR(final_st.st_mode)) {
+    bionic::Stat final_st;
+    if (stat_path(resolved, &final_st) != 0) return false;
+    if (trailing_slash &&
+        (final_st.st_mode & AX_S_IFMT) != AX_S_IFDIR) {
         *guest_errno() = AX_ENOTDIR;
         return false;
     }
@@ -294,12 +432,9 @@ int set_cwd_from_path(const char *path)
 {
     char canon[kPathMax];
     if (!realpath_guest(path, canon, sizeof(canon))) return -1;
-    struct stat st;
-    if (::stat(canon, &st) != 0) {
-        capture_errno();
-        return -1;
-    }
-    if (!S_ISDIR(st.st_mode)) {
+    bionic::Stat st;
+    if (stat_path(canon, &st) != 0) return -1;
+    if ((st.st_mode & AX_S_IFMT) != AX_S_IFDIR) {
         *guest_errno() = AX_ENOTDIR;
         return -1;
     }
@@ -452,9 +587,7 @@ ssize_t axiom_readlink_chk(const char *path, char *buf, size_t n, size_t buflen)
     if (n > buflen) chk_fail("__readlink_chk");
     char resolved[detail::kPathMax];
     if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
-    ssize_t r = ::readlink(resolved, buf, n);
-    if (r < 0) detail::capture_errno();
-    return r;
+    return detail::readlink_path(resolved, buf, n);
 }
 ssize_t axiom_sendto_chk(int fd, const void *buf, size_t n, int flags,
                          const struct sockaddr *addr, socklen_t alen,
@@ -555,6 +688,32 @@ int axiom_ftruncate(int fd, off_t len)
     if (r != 0) detail::capture_errno();
     return r;
 }
+// POSIX returns an error number directly and does not set errno.  OpenOrbis
+// libc.a's posix_fallocate is an unconditional -1/ENOSYS stub, so translate
+// its result into the guest error-number contract and log the limitation.
+int axiom_posix_fallocate(int fd, off_t offset, off_t len)
+{
+    errno = 0;
+    int r = ::posix_fallocate(fd, offset, len);
+    if (r == 0) return 0;
+    int e;
+#ifdef AXIOM_ORBIS
+    if (r == -1)
+        e = errno ? errno : ENOSYS;
+    else
+        e = r;
+    e = detail::errno_to_guest(e);
+    if (e == AX_ENOSYS && detail::log_once("posix_fallocate"))
+        detail::logf("posix_fallocate: OpenOrbis host is an ENOSYS stub; "
+                     "guest call returns ENOSYS");
+#else
+    if (r > 0)
+        e = detail::errno_to_guest(r);
+    else
+        e = detail::errno_to_guest(errno ? errno : EIO);
+#endif
+    return e;
+}
 int axiom_fsync(int fd)
 {
     int r = fsync(fd);
@@ -570,7 +729,15 @@ int axiom_fchmod(int fd, mode_t m)
 int axiom_fchown(int fd, uid_t u, gid_t g)
 {
     int r = fchown(fd, u, g);
-    if (r != 0) detail::capture_errno();
+    if (r != 0) {
+        detail::capture_errno();
+#ifdef AXIOM_ORBIS
+        if (*detail::guest_errno() == AX_ENOSYS &&
+            detail::log_once("fchown"))
+            detail::logf("fchown: OpenOrbis host has only an ENOSYS stub; "
+                         "guest chown/fchown fail");
+#endif
+    }
     return r;
 }
 
@@ -578,43 +745,60 @@ int axiom_stat(const char *path, void *out)
 {
     char resolved[detail::kPathMax];
     if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
-    axiom_host_stat st;
-    int r = ::stat(resolved, &st);
-    if (r != 0) {
-        detail::capture_errno();
-        return r;
-    }
-    detail::stat_to_guest(st, (bionic::Stat *)out);
-    return 0;
+    return detail::stat_path(resolved, (bionic::Stat *)out);
 }
 int axiom_lstat(const char *path, void *out)
 {
     char resolved[detail::kPathMax];
     if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
-    axiom_host_stat st;
-    int r = ::lstat(resolved, &st);
-    if (r != 0) {
-        detail::capture_errno();
-        return r;
-    }
-    detail::stat_to_guest(st, (bionic::Stat *)out);
-    return 0;
+    return detail::lstat_path(resolved, (bionic::Stat *)out);
 }
 int axiom_fstat(int fd, void *out)
 {
-    axiom_host_stat st;
-    int r = ::fstat(fd, &st);
-    if (r != 0) {
-        detail::capture_errno();
-        return r;
-    }
-    detail::stat_to_guest(st, (bionic::Stat *)out);
-    return 0;
+    return detail::fstat_fd(fd, (bionic::Stat *)out);
 }
 int axiom_statvfs(const char *path, void *out)
 {
+    if (!out) {
+        *detail::guest_errno() = AX_EFAULT;
+        return -1;
+    }
     char resolved[detail::kPathMax];
     if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+#ifdef AXIOM_ORBIS
+    // OpenOrbis libc.a's statvfs calls statfs into a temporary and never
+    // fills its output (and its struct statvfs layout is musl's).  Go to the
+    // kernel through _fstatfs and translate the fields ourselves.
+    int fd = ::open(resolved, O_RDONLY);
+    if (fd < 0) {
+        detail::capture_errno();
+        return -1;
+    }
+    struct statfs sfs;
+    memset(&sfs, 0, sizeof(sfs));
+    errno = 0;
+    int r = ::fstatfs(fd, &sfs);
+    int saved = errno;
+    ::close(fd);
+    if (r != 0) {
+        *detail::guest_errno() = detail::errno_to_guest(saved ? saved : EIO);
+        return -1;
+    }
+    bionic::StatVfs *dst = (bionic::StatVfs *)out;
+    memset(dst, 0, sizeof(*dst));
+    dst->f_bsize = (uint64_t)sfs.f_bsize;
+    dst->f_frsize = (uint64_t)sfs.f_bsize;
+    dst->f_blocks = (uint64_t)sfs.f_blocks;
+    dst->f_bfree = (uint64_t)sfs.f_bfree;
+    dst->f_bavail = sfs.f_bavail > 0 ? (uint64_t)sfs.f_bavail : 0;
+    dst->f_files = (uint64_t)sfs.f_files;
+    dst->f_ffree = sfs.f_ffree > 0 ? (uint64_t)sfs.f_ffree : 0;
+    dst->f_favail = dst->f_ffree;
+    dst->f_fsid = (uint64_t)sfs.f_fsid;
+    dst->f_flag = 0;
+    dst->f_namemax = (uint64_t)sfs.f_namemax;
+    return 0;
+#else
     axiom_host_statvfs st;
     int r = ::statvfs(resolved, &st);
     if (r != 0) {
@@ -623,6 +807,7 @@ int axiom_statvfs(const char *path, void *out)
     }
     detail::statvfs_to_guest(st, (bionic::StatVfs *)out);
     return 0;
+#endif
 }
 
 int axiom_fcntl(int fd, int cmd, ...)
@@ -634,13 +819,20 @@ int axiom_fcntl(int fd, int cmd, ...)
 
     int hcmd = detail::fcntl_cmd_to_host(cmd);
     if (hcmd < 0) {
-        detail::logf("fcntl: guest command %d not translated", cmd);
+        char key[64];
+        snprintf(key, sizeof(key), "fcntl-cmd:%d", cmd);
+        if (detail::log_once(key))
+            detail::logf("fcntl: guest command %d not translated", cmd);
         *detail::guest_errno() = AX_EINVAL;
         return -1;
     }
 #ifdef F_GETLK
     if (hcmd == F_GETLK || hcmd == F_SETLK || hcmd == F_SETLKW) {
-        detail::logf("fcntl: file locks (guest cmd %d) deferred to Phase 5", cmd);
+        char key[64];
+        snprintf(key, sizeof(key), "fcntl-lock:%d", cmd);
+        if (detail::log_once(key))
+            detail::logf("fcntl: file locks (guest cmd %d) deferred to Phase 5",
+                         cmd);
         *detail::guest_errno() = AX_ENOSYS;
         return -1;
     }
@@ -674,7 +866,10 @@ int axiom_ioctl(int fd, unsigned long req, ...)
     if (req == AX_TIOCSWINSZ) hreq = TIOCSWINSZ;
 #endif
     if (hreq < 0) {
-        detail::logf("ioctl: request 0x%lx deferred to Phase 5", req);
+        char key[64];
+        snprintf(key, sizeof(key), "ioctl-req:0x%lx", req);
+        if (detail::log_once(key))
+            detail::logf("ioctl: request 0x%lx deferred to Phase 5", req);
         *detail::guest_errno() = AX_ENOTTY;
         return -1;
     }
@@ -723,7 +918,14 @@ bionic::Dirent *axiom_readdir(DIR *d)
 #endif
     out.d_reclen = (uint16_t)sizeof(out);
     out.d_type = (uint8_t)e->d_type;
+#if defined(AXIOM_ORBIS)
+    size_t namlen = e->d_namlen;
+    if (namlen >= sizeof(out.d_name)) namlen = sizeof(out.d_name) - 1;
+    memcpy(out.d_name, e->d_name, namlen);
+    out.d_name[namlen] = '\0';
+#else
     snprintf(out.d_name, sizeof(out.d_name), "%s", e->d_name);
+#endif
     return &out;
 }
 
@@ -778,12 +980,9 @@ int axiom_chdir(const char *path)
 
 int axiom_fchdir(int fd)
 {
-    struct stat st;
-    if (::fstat(fd, &st) != 0) {
-        detail::capture_errno();
-        return -1;
-    }
-    if (!S_ISDIR(st.st_mode)) {
+    bionic::Stat st;
+    if (detail::fstat_fd(fd, &st) != 0) return -1;
+    if ((st.st_mode & AX_S_IFMT) != AX_S_IFDIR) {
         *detail::guest_errno() = AX_ENOTDIR;
         return -1;
     }
@@ -791,11 +990,8 @@ int axiom_fchdir(int fd)
     if (!detail::lookup_fd_path(fd, path, sizeof(path))) {
         char proc[64];
         snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
-        ssize_t n = ::readlink(proc, path, sizeof(path) - 1);
-        if (n < 0) {
-            detail::capture_errno();
-            return -1;
-        }
+        ssize_t n = detail::readlink_path(proc, path, sizeof(path) - 1);
+        if (n < 0) return -1;
         path[n] = '\0';
     }
     return detail::set_cwd_from_path(path);
@@ -841,7 +1037,16 @@ int axiom_remove(const char *path)
 {
     char resolved[detail::kPathMax];
     if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
-    int r = ::remove(resolved);
+    // OpenOrbis libc.a's remove only retries rmdir when unlink fails with
+    // EISDIR, while the PS4 kernel can report EPERM for a directory.  Look at
+    // the type first so removing a directory is predictable.
+    bionic::Stat st;
+    if (detail::lstat_path(resolved, &st) != 0) return -1;
+    int r;
+    if ((st.st_mode & AX_S_IFMT) == AX_S_IFDIR)
+        r = ::rmdir(resolved);
+    else
+        r = ::unlink(resolved);
     if (r != 0) detail::capture_errno();
     return r;
 }
@@ -857,31 +1062,81 @@ int axiom_rename(const char *oldpath, const char *newpath)
     return r;
 }
 
+#ifdef AXIOM_ORBIS
+// OpenOrbis libc.a's utime/utimes reach utimensat(), which is an unconditional
+// ENOSYS stub.  The kernel does export sceKernelFutimes(fd, timeval[2]), so
+// implement both path calls as open + futimes + close.
+int utimes_resolved(const char *resolved, const struct timeval times[2])
+{
+    struct timeval now[2];
+    if (!times) {
+        struct timeval tv;
+        if (::gettimeofday(&tv, nullptr) != 0) {
+            detail::capture_errno();
+            return -1;
+        }
+        now[0] = tv;
+        now[1] = tv;
+        times = now;
+    }
+    int fd = ::open(resolved, O_RDONLY);
+    if (fd < 0) {
+        detail::capture_errno();
+        return -1;
+    }
+    errno = 0;
+    int rc = sceKernelFutimes(fd, times);
+    int saved = errno;
+    ::close(fd);
+    if (rc != 0) {
+        // set_guest_errno_from_sce reads host errno for POSIX-style results;
+        // preserve the errno from the call (close may have changed it).
+        errno = saved;
+        detail::set_guest_errno_from_sce(rc);
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 int axiom_utime(const char *path, const struct utimbuf *times)
 {
     char resolved[detail::kPathMax];
     if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+#ifdef AXIOM_ORBIS
+    struct timeval tv[2];
+    if (times) {
+        tv[0].tv_sec = times->actime;
+        tv[0].tv_usec = 0;
+        tv[1].tv_sec = times->modtime;
+        tv[1].tv_usec = 0;
+    }
+    return utimes_resolved(resolved, times ? tv : nullptr);
+#else
     int r = ::utime(resolved, times);
     if (r != 0) detail::capture_errno();
     return r;
+#endif
 }
 
 int axiom_utimes(const char *path, const struct timeval times[2])
 {
     char resolved[detail::kPathMax];
     if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
+#ifdef AXIOM_ORBIS
+    return utimes_resolved(resolved, times);
+#else
     int r = ::utimes(resolved, times);
     if (r != 0) detail::capture_errno();
     return r;
+#endif
 }
 
 ssize_t axiom_readlink(const char *path, char *buf, size_t bufsiz)
 {
     char resolved[detail::kPathMax];
     if (!detail::resolve_path(path, resolved, sizeof(resolved))) return -1;
-    ssize_t r = ::readlink(resolved, buf, bufsiz);
-    if (r < 0) detail::capture_errno();
-    return r;
+    return detail::readlink_path(resolved, buf, bufsiz);
 }
 
 char *axiom_realpath(const char *path, char *resolved)
@@ -1032,7 +1287,10 @@ int axiom_clock_gettime(int clk, struct timespec *ts)
 {
     int h = detail::clock_to_host(clk);
     if (h < 0) {
-        detail::logf("clock_gettime: guest clock %d not translated", clk);
+        char key[64];
+        snprintf(key, sizeof(key), "clock_gettime:%d", clk);
+        if (detail::log_once(key))
+            detail::logf("clock_gettime: guest clock %d not translated", clk);
         *detail::guest_errno() = AX_EINVAL;
         return -1;
     }
@@ -1104,7 +1362,8 @@ void axiom_assert(const char *file, int line, const char *expr)
 
 int axiom_system(const char *cmd)
 {
-    detail::logf("system(\"%s\") refused on Orbis", cmd ? cmd : "");
+    if (detail::log_once("system"))
+        detail::logf("system(\"%s\") refused on Orbis", cmd ? cmd : "");
     *detail::guest_errno() = AX_ENOSYS;
     return -1;
 }
@@ -1148,7 +1407,8 @@ struct BionicMallinfo {
 BionicMallinfo axiom_mallinfo()
 {
     BionicMallinfo m = {};
-    detail::logf("mallinfo: returning zeros (not meaningful on Orbis)");
+    if (detail::log_once("mallinfo"))
+        detail::logf("mallinfo: returning zeros (not meaningful on Orbis)");
     return m;
 }
 
@@ -1188,15 +1448,35 @@ int axiom_uname(void *out)
     return 0;
 }
 
+// OpenOrbis libc.a's uname() is an ENOSYS stub and gethostname() is built on
+// it, so the host gethostname always failed.  Return the same nodename as
+// axiom_uname() instead.
+int axiom_gethostname(char *name, size_t len)
+{
+    static const char kHost[] = "localhost";
+    if (!name || len == 0) {
+        *detail::guest_errno() = AX_EINVAL;
+        return -1;
+    }
+    if (len < sizeof(kHost)) {
+        *detail::guest_errno() = AX_ENAMETOOLONG;
+        return -1;
+    }
+    memcpy(name, kHost, sizeof(kHost));
+    return 0;
+}
+
 int axiom_tcgetattr(int, void *)
 {
-    detail::logf("tcgetattr deferred (Bionic termios layout, Phase 5)");
+    if (detail::log_once("tcgetattr"))
+        detail::logf("tcgetattr deferred (Bionic termios layout, Phase 5)");
     *detail::guest_errno() = AX_ENOSYS;
     return -1;
 }
 int axiom_tcsetattr(int, int, const void *)
 {
-    detail::logf("tcsetattr deferred (Bionic termios layout, Phase 5)");
+    if (detail::log_once("tcsetattr"))
+        detail::logf("tcsetattr deferred (Bionic termios layout, Phase 5)");
     *detail::guest_errno() = AX_ENOSYS;
     return -1;
 }
@@ -1263,8 +1543,14 @@ void *axiom_cmsg_nxthdr(void *msg, void *cmsg)
 }
 
 void axiom_noop() {}
-void axiom_gcov_dump() { detail::logf("__gcov_dump: no-op"); }
-void axiom_gcov_flush() { detail::logf("__gcov_flush: no-op"); }
+void axiom_gcov_dump()
+{
+    if (detail::log_once("__gcov_dump")) detail::logf("__gcov_dump: no-op");
+}
+void axiom_gcov_flush()
+{
+    if (detail::log_once("__gcov_flush")) detail::logf("__gcov_flush: no-op");
+}
 
 // ======================================================================
 // mmap / munmap / mprotect (Bionic -> Orbis, 16 KB granularity)
@@ -1589,7 +1875,11 @@ long axiom_sysconf(int name)
     AX_SC(OPEN_MAX)
     AX_SC(CLK_TCK)
 #undef AX_SC
-    detail::logf("sysconf: bionic selector %d not translated -> -1", name);
+    if (detail::log_once("sysconf")) {
+        // Log the first unknown selector only; callers that probe many
+        // selectors should not flood the serial log.
+        detail::logf("sysconf: bionic selector %d not translated -> -1", name);
+    }
     return -1;
 }
 
@@ -1611,10 +1901,14 @@ long axiom_syscall(long n, ...)
     case 110: return (long)getppid();
     case 102: return (long)getuid();
     case 107: return (long)geteuid();
-    default:
-        detail::logf("syscall(%ld) -> ENOSYS", n);
+    default: {
+        char key[64];
+        snprintf(key, sizeof(key), "syscall:%ld", n);
+        if (detail::log_once(key))
+            detail::logf("syscall(%ld) -> ENOSYS", n);
         *detail::guest_errno() = AX_ENOSYS;
         return -1;
+    }
     }
 }
 
@@ -1740,7 +2034,7 @@ const Symbol kLibcSymbols[] = {
     AXIOM_SHIM("realpath", axiom_realpath),
     AXIOM_SHIM("msync", msync),
     AXIOM_SHIM("mlock", mlock),
-    AXIOM_SHIM("posix_fallocate", posix_fallocate),
+    AXIOM_SHIM("posix_fallocate", axiom_posix_fallocate),
     AXIOM_SHIM("writev", writev),
     AXIOM_SHIM("pipe", pipe),
     AXIOM_SHIM("_Exit", axiom__Exit),
@@ -1759,7 +2053,7 @@ const Symbol kLibcSymbols[] = {
     AXIOM_SHIM("sysconf", axiom_sysconf),
     AXIOM_SHIM("syscall", axiom_syscall),
     AXIOM_SHIM("select", select),
-    AXIOM_SHIM("gethostname", gethostname),
+    AXIOM_SHIM("gethostname", axiom_gethostname),
     AXIOM_SHIM("inet_pton", inet_pton),
     AXIOM_SHIM("inet_ntop", inet_ntop),
     AXIOM_SHIM("if_nametoindex", if_nametoindex),

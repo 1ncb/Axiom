@@ -152,13 +152,18 @@ struct AMediaCodec {
 
 int axiom_media_deferred_status(const char *what)
 {
-    detail::logf("%s: media stack deferred to Phase 5", what);
+    char key[96];
+    snprintf(key, sizeof(key), "media:%s", what ? what : "?");
+    if (detail::log_once(key))
+        detail::logf("%s: media stack deferred to Phase 5", what);
     return 3;  // AMEDIA_ERROR_UNSUPPORTED
 }
 
 AMediaCodec *axiom_AMediaCodec_create(const char *what, const char *name)
 {
-    detail::logf("AMediaCodec %s(%s): deferred to Phase 5", what, name ? name : "");
+    if (detail::log_once("AMediaCodec_create"))
+        detail::logf("AMediaCodec %s(%s): deferred to Phase 5", what,
+                     name ? name : "");
     return nullptr;
 }
 
@@ -190,7 +195,8 @@ struct AImageReader {
 
 int axiom_AImageReader_newWithUsage(int, int, int, int, void *, AImageReader **out)
 {
-    detail::logf("AImageReader_newWithUsage: deferred to Phase 5");
+    if (detail::log_once("AImageReader_newWithUsage"))
+        detail::logf("AImageReader_newWithUsage: deferred to Phase 5");
     if (out) *out = nullptr;
     return 3;
 }

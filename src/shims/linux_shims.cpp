@@ -345,7 +345,8 @@ int axiom_timerfd_create(int clockid, int flags)
 {
     (void)clockid;
     (void)flags;
-    detail::logf("timerfd_create deferred (no timerfd on Orbis yet)");
+    if (detail::log_once("timerfd_create"))
+        detail::logf("timerfd_create deferred (no timerfd on Orbis yet)");
     *detail::guest_errno() = AX_ENOSYS;
     return -1;
 }
@@ -355,7 +356,8 @@ int axiom_timerfd_settime(int fd, int flags, const void *new_value, void *old_va
     (void)flags;
     (void)new_value;
     (void)old_value;
-    detail::logf("timerfd_settime deferred");
+    if (detail::log_once("timerfd_settime"))
+        detail::logf("timerfd_settime deferred");
     *detail::guest_errno() = AX_ENOSYS;
     return -1;
 }
@@ -410,7 +412,10 @@ int axiom_prctl(int option, ...)
 #ifdef AX_PR_SET_TIMERSLACK
     if (option == AX_PR_SET_TIMERSLACK) return 0;
 #endif
-    detail::logf("prctl(%d) not translated", option);
+    char key[64];
+    snprintf(key, sizeof(key), "prctl:%d", option);
+    if (detail::log_once(key))
+        detail::logf("prctl(%d) not translated", option);
     *detail::guest_errno() = AX_EINVAL;
     return -1;
 }
@@ -501,19 +506,22 @@ int axiom_getpriority(int which, int who)
 
 int axiom_fork()
 {
-    detail::logf("fork() refused on Orbis");
+    if (detail::log_once("fork"))
+        detail::logf("fork() refused on Orbis");
     *detail::guest_errno() = AX_ENOSYS;
     return -1;
 }
 int axiom_execv(const char *, char *const[])
 {
-    detail::logf("execv() refused on Orbis");
+    if (detail::log_once("execv"))
+        detail::logf("execv() refused on Orbis");
     *detail::guest_errno() = AX_ENOSYS;
     return -1;
 }
 int axiom_execve(const char *, char *const[], char *const[])
 {
-    detail::logf("execve() refused on Orbis");
+    if (detail::log_once("execve"))
+        detail::logf("execve() refused on Orbis");
     *detail::guest_errno() = AX_ENOSYS;
     return -1;
 }

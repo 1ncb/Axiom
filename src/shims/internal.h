@@ -35,6 +35,9 @@ namespace shim {
 namespace detail {
 
 void logf(const char *fmt, ...);
+// Log a one-time diagnostic for an unimplemented/deferred shim. Returns true
+// only for the first call with this key; false means it was already logged.
+bool log_once(const char *key);
 
 // ---- guest cwd / paths -----------------------------------------------
 // Orbis libc's getcwd/readlink are always-failing stubs, so the guest's
@@ -61,6 +64,10 @@ FILE *file_from_host(FILE *f);  // inverse for host FILE* that came from __sF
 
 // ---- structure conversion ---------------------------------------------
 void stat_to_guest(const axiom_host_stat &in, bionic::Stat *out);
+// PS4 kernel stats use the FreeBSD amd64 pre-ino64 120-byte layout, which
+// disagrees with OpenOrbis's struct stat declaration.  Translate the raw
+// bytes by offset (the same approach as orbis-compat's orbis_stat.cpp).
+void raw_stat_to_guest(const void *raw, bionic::Stat *out);
 void statvfs_to_guest(const axiom_host_statvfs &in, bionic::StatVfs *out);
 void sigaction_to_host(const bionic::SigAction *in, axiom_host_sigaction *out);
 void sigaction_to_guest(const axiom_host_sigaction &in, bionic::SigAction *out);

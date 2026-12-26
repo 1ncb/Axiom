@@ -538,7 +538,11 @@ int axiom_getaddrinfo(const char *node, const char *service,
             out_family = AX_AF_INET6;
             addr = &a6;
         } else {
-            detail::logf("getaddrinfo(%s): DNS resolution deferred to Phase 5", node);
+            char key[160];
+            snprintf(key, sizeof(key), "getaddrinfo:%s", node ? node : "");
+            if (detail::log_once(key))
+                detail::logf("getaddrinfo(%s): DNS resolution deferred to Phase 5",
+                             node);
             return AX_EAI_NONAME;
         }
     }
@@ -597,8 +601,9 @@ int axiom_getnameinfo(const struct sockaddr *addr, socklen_t len, char *host,
 
 struct hostent *axiom_gethostbyname(const char *name)
 {
-    detail::logf("gethostbyname(%s): DNS resolution deferred to Phase 5",
-                 name ? name : "(null)");
+    if (detail::log_once("gethostbyname"))
+        detail::logf("gethostbyname(%s): DNS resolution deferred to Phase 5",
+                     name ? name : "(null)");
     return nullptr;
 }
 

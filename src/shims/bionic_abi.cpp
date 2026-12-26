@@ -135,6 +135,52 @@ void stat_to_guest(const axiom_host_stat &in, bionic::Stat *out)
     out->st_ctim_nsec = (int64_t)in.st_ctim.tv_nsec;
 }
 
+void raw_stat_to_guest(const void *raw_ptr, bionic::Stat *out)
+{
+    if (!raw_ptr || !out) return;
+    const unsigned char *raw = (const unsigned char *)raw_ptr;
+    auto field = [raw](size_t off, auto *dst) {
+        memcpy(dst, raw + off, sizeof(*dst));
+    };
+    memset(out, 0, sizeof(*out));
+    uint32_t dev = 0, ino = 0, uid = 0, gid = 0, rdev = 0, blksize = 0;
+    uint16_t mode = 0, nlink = 0;
+    int64_t asec = 0, ansec = 0, msec = 0, mnsec = 0, csec = 0, cnsec = 0;
+    int64_t size = 0, blocks = 0;
+    field(0x00, &dev);
+    field(0x04, &ino);
+    field(0x08, &mode);
+    field(0x0a, &nlink);
+    field(0x0c, &uid);
+    field(0x10, &gid);
+    field(0x14, &rdev);
+    field(0x18, &asec);
+    field(0x20, &ansec);
+    field(0x28, &msec);
+    field(0x30, &mnsec);
+    field(0x38, &csec);
+    field(0x40, &cnsec);
+    field(0x48, &size);
+    field(0x50, &blocks);
+    field(0x58, &blksize);
+    out->st_dev = dev;
+    out->st_ino = ino;
+    out->st_nlink = nlink;
+    out->st_mode = mode;
+    out->st_uid = uid;
+    out->st_gid = gid;
+    out->st_rdev = rdev;
+    out->st_size = size;
+    out->st_blksize = blksize;
+    out->st_blocks = blocks;
+    out->st_atim_sec = asec;
+    out->st_atim_nsec = ansec;
+    out->st_mtim_sec = msec;
+    out->st_mtim_nsec = mnsec;
+    out->st_ctim_sec = csec;
+    out->st_ctim_nsec = cnsec;
+}
+
 void statvfs_to_guest(const axiom_host_statvfs &in, bionic::StatVfs *out)
 {
     if (!out) return;

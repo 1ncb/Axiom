@@ -39,6 +39,14 @@ UnresolvedEntry g_unresolved[kMaxUnresolved];
 size_t g_unresolved_count = 0;
 pthread_mutex_t g_unresolved_lock = PTHREAD_MUTEX_INITIALIZER;
 
+struct LogOnceEntry {
+    char key[128];
+};
+constexpr size_t kMaxLogOnce = 256;
+LogOnceEntry g_log_once[kMaxLogOnce];
+size_t g_log_once_count = 0;
+pthread_mutex_t g_log_once_lock = PTHREAD_MUTEX_INITIALIZER;
+
 struct Table {
     const Symbol *syms;
     size_t count;
@@ -84,9 +92,11 @@ pthread_mutex_t g_trap_lock = PTHREAD_MUTEX_INITIALIZER;
 extern "C" uintptr_t axiom_trap_handler(uint32_t index)
 {
     if (index < g_unresolved_count) {
-        ++g_unresolved[index].hits;
-        detail::logf("unresolved import called: %s", g_unresolved[index].name);
-    } else {
+        unsigned prev =
+            __atomic_fetch_add(&g_unresolved[index].hits, 1, __ATOMIC_RELAXED);
+        if (prev == 0)
+            detail::logf("unresolved import called: %s", g_unresolved[index].name);
+    } else if (detail::log_once("trap-bad-index")) {
         detail::logf("unresolved import called: <bad index %u>", index);
     }
     return 0;
@@ -152,7 +162,9 @@ void record_unresolved(const char *name, bool weak, void **out)
     }
     void *trap = make_trap((uint32_t)i);
     if (!trap) {
-        detail::logf("no trap thunk for %s (pool exhausted); binding to 0", name);
+        if (detail::log_once("trap-pool-exhausted"))
+            detail::logf("no trap thunk for %s (pool exhausted); binding to 0",
+                         name);
         *out = nullptr;
         return;
     }
@@ -186,6 +198,24 @@ void log(const char *fmt, ...)
 }
 
 namespace detail {
+bool log_once(const char *key)
+{
+    if (!key || !*key) return false;
+    pthread_mutex_lock(&g_log_once_lock);
+    bool first = false;
+    size_t i;
+    for (i = 0; i < g_log_once_count; ++i)
+        if (strcmp(g_log_once[i].key, key) == 0) break;
+    if (i == g_log_once_count && g_log_once_count < kMaxLogOnce) {
+        snprintf(g_log_once[g_log_once_count].key,
+                 sizeof(g_log_once[0].key), "%s", key);
+        g_log_once_count++;
+        first = true;
+    }
+    pthread_mutex_unlock(&g_log_once_lock);
+    return first;
+}
+
 void logf(const char *fmt, ...)
 {
     char buf[512];

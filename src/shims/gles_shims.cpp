@@ -1,24 +1,146 @@
 // Axiom - Bionic GLES/EGL shims (Phase 2).
 //
 // The graphics plan is Vulkan through RADV (Phase 3).  In batch 1 these imports
-// only need to exist so the loader can bind them; every entry logs once and
-// returns a failure value.  The EGL surface shim over the Vulkan swapchain is
-// the Phase 3 contingency path described in PROJECT_SPEC section 9.
+// only need to exist so the loader can bind them; every entry logs its name
+// once on first use and returns a failure value.  The EGL surface shim over
+// the Vulkan swapchain is the Phase 3 contingency path described in
+// PROJECT_SPEC section 9.
 #include "internal.h"
-
-#include <string.h>
 
 namespace axiom {
 namespace shim {
 
 namespace {
 
-unsigned g_gl_stub_logs = 0;
-
-void axiom_gl_void_stub()
+void gl_stub_log(const char *name)
 {
-    if (g_gl_stub_logs++ < 8) detail::logf("GLES stub called (graphics is Phase 3)");
+    char key[96];
+    snprintf(key, sizeof(key), "gl:%s", name);
+    if (detail::log_once(key))
+        detail::logf("GLES stub %s called (graphics is Phase 3)", name);
 }
+
+// X-macro lists keep every stub's name paired with its exported symbol, so a
+// deferred GLES/EGL call identifies the exact function once instead of
+// spamming a generic line on every call.
+#define AXIOM_GL_VOID_FUNCTIONS(X) \
+    X(glBindRenderbuffer) \
+    X(glTexParameteri) \
+    X(glVertexAttribPointer) \
+    X(glDrawArrays) \
+    X(glRenderbufferStorage) \
+    X(glBindFramebuffer) \
+    X(glBufferData) \
+    X(glLinkProgram) \
+    X(glBlendFuncSeparate) \
+    X(glClearDepthf) \
+    X(glGetActiveUniform) \
+    X(glClearStencil) \
+    X(glFramebufferTexture2D) \
+    X(glViewport) \
+    X(glDeleteProgram) \
+    X(glDisableVertexAttribArray) \
+    X(glAttachShader) \
+    X(glEnableVertexAttribArray) \
+    X(glShaderSource) \
+    X(glCopyTexSubImage2D) \
+    X(glBindTexture) \
+    X(glUniform1i) \
+    X(glCompressedTexImage2D) \
+    X(glEnable) \
+    X(glBindBuffer) \
+    X(glColorMask) \
+    X(glGenerateMipmap) \
+    X(glBufferSubData) \
+    X(glCompileShader) \
+    X(glScissor) \
+    X(glTexImage2D) \
+    X(glDeleteFramebuffers) \
+    X(glBindAttribLocation) \
+    X(glTexParameterfv) \
+    X(glActiveTexture) \
+    X(glTexSubImage2D) \
+    X(glDeleteTextures) \
+    X(glReleaseShaderCompiler) \
+    X(glBlendFunc) \
+    X(glDepthFunc) \
+    X(glDrawElements) \
+    X(glReadPixels) \
+    X(glDeleteShader) \
+    X(glCompressedTexSubImage2D) \
+    X(glDepthMask) \
+    X(glDeleteBuffers) \
+    X(glDisable) \
+    X(glPixelStorei) \
+    X(glStencilFunc) \
+    X(glUseProgram) \
+    X(glDeleteRenderbuffers) \
+    X(glStencilMask) \
+    X(glPolygonOffset) \
+    X(glClearColor) \
+    X(glTexParameterf) \
+    X(glClear) \
+    X(glCullFace) \
+    X(glFramebufferRenderbuffer) \
+    X(glStencilOp)
+
+#define AXIOM_GL_GEN_FUNCTIONS(X) \
+    X(glGenFramebuffers) \
+    X(glGenRenderbuffers) \
+    X(glGenBuffers) \
+    X(glGenTextures)
+
+#define AXIOM_EGL_NULL_FUNCTIONS(X) \
+    X(eglCreateContext) \
+    X(eglGetProcAddress) \
+    X(eglCreateWindowSurface) \
+    X(eglGetDisplay) \
+    X(eglGetCurrentContext) \
+    X(eglCreatePbufferSurface)
+
+#define AXIOM_EGL_FALSE_FUNCTIONS(X) \
+    X(eglDestroyContext) \
+    X(eglSwapBuffers) \
+    X(eglDestroySurface) \
+    X(eglChooseConfig) \
+    X(eglQuerySurface) \
+    X(eglMakeCurrent) \
+    X(eglTerminate) \
+    X(eglInitialize) \
+    X(eglSwapInterval) \
+    X(eglGetConfigAttrib)
+
+#define DEFINE_GL_VOID(n) \
+    void axiom_gl_void_##n() { gl_stub_log(#n); }
+AXIOM_GL_VOID_FUNCTIONS(DEFINE_GL_VOID)
+#undef DEFINE_GL_VOID
+
+#define DEFINE_GL_GEN(n) \
+    void axiom_gl_gen_##n(unsigned *out) \
+    { \
+        gl_stub_log(#n); \
+        if (out) *out = 0; \
+    }
+AXIOM_GL_GEN_FUNCTIONS(DEFINE_GL_GEN)
+#undef DEFINE_GL_GEN
+
+#define DEFINE_EGL_NULL(n) \
+    void *axiom_egl_null_##n() \
+    { \
+        gl_stub_log(#n); \
+        return nullptr; \
+    }
+AXIOM_EGL_NULL_FUNCTIONS(DEFINE_EGL_NULL)
+#undef DEFINE_EGL_NULL
+
+#define DEFINE_EGL_FALSE(n) \
+    int axiom_egl_false_##n() \
+    { \
+        gl_stub_log(#n); \
+        return 0; \
+    }
+AXIOM_EGL_FALSE_FUNCTIONS(DEFINE_EGL_FALSE)
+#undef DEFINE_EGL_FALSE
 
 const char *axiom_gl_get_string(unsigned)
 {
@@ -33,85 +155,23 @@ int axiom_gl_get_uniform_location(unsigned, const char *) { return -1; }
 void axiom_gl_get_iv(unsigned, int *out) { if (out) *out = 0; }
 void axiom_gl_get_shader_iv(unsigned, unsigned, int *out) { if (out) *out = 0; }
 void axiom_gl_get_program_iv(unsigned, unsigned, int *out) { if (out) *out = 0; }
-void axiom_gl_gen(unsigned *out) { if (out) *out = 0; }
 void axiom_gl_get_info_log(unsigned, int len, int *written, char *log)
 {
     if (written) *written = 0;
     if (log && len > 0) log[0] = '\0';
 }
 
-void *axiom_egl_null() { return nullptr; }
-int axiom_egl_false() { return 0; }
 int axiom_egl_success() { return 0x3000; }
 
-#define GL_VOID(n) AXIOM_SHIM(#n, axiom_gl_void_stub),
-#define GL_GEN(n) AXIOM_SHIM(#n, axiom_gl_gen),
+#define GL_VOID(n) AXIOM_SHIM(#n, axiom_gl_void_##n),
+#define GL_GEN(n) AXIOM_SHIM(#n, axiom_gl_gen_##n),
+#define EGL_NULL(n) AXIOM_SHIM(#n, axiom_egl_null_##n),
+#define EGL_FALSE(n) AXIOM_SHIM(#n, axiom_egl_false_##n),
 
 const Symbol kGlesSymbols[] = {
-    GL_VOID(glBindRenderbuffer)
-    GL_VOID(glTexParameteri)
-    GL_VOID(glVertexAttribPointer)
-    GL_VOID(glDrawArrays)
-    GL_VOID(glRenderbufferStorage)
-    GL_VOID(glBindFramebuffer)
-    GL_VOID(glBufferData)
-    GL_VOID(glLinkProgram)
-    GL_VOID(glBlendFuncSeparate)
-    GL_VOID(glClearDepthf)
-    GL_VOID(glGetActiveUniform)
-    GL_VOID(glClearStencil)
-    GL_VOID(glFramebufferTexture2D)
-    GL_VOID(glViewport)
-    GL_VOID(glDeleteProgram)
-    GL_VOID(glDisableVertexAttribArray)
-    GL_VOID(glAttachShader)
-    GL_VOID(glEnableVertexAttribArray)
-    GL_VOID(glShaderSource)
-    GL_VOID(glCopyTexSubImage2D)
-    GL_VOID(glBindTexture)
-    GL_VOID(glUniform1i)
-    GL_VOID(glCompressedTexImage2D)
-    GL_VOID(glEnable)
-    GL_VOID(glBindBuffer)
-    GL_VOID(glColorMask)
-    GL_VOID(glGenerateMipmap)
-    GL_VOID(glBufferSubData)
-    GL_VOID(glCompileShader)
-    GL_VOID(glScissor)
-    GL_VOID(glTexImage2D)
-    GL_VOID(glDeleteFramebuffers)
-    GL_VOID(glBindAttribLocation)
-    GL_VOID(glTexParameterfv)
-    GL_VOID(glActiveTexture)
-    GL_VOID(glTexSubImage2D)
-    GL_VOID(glDeleteTextures)
-    GL_VOID(glReleaseShaderCompiler)
-    GL_VOID(glBlendFunc)
-    GL_VOID(glDepthFunc)
-    GL_VOID(glDrawElements)
-    GL_VOID(glReadPixels)
-    GL_VOID(glDeleteShader)
-    GL_VOID(glCompressedTexSubImage2D)
-    GL_VOID(glDepthMask)
-    GL_VOID(glDeleteBuffers)
-    GL_VOID(glDisable)
-    GL_VOID(glPixelStorei)
-    GL_VOID(glStencilFunc)
-    GL_VOID(glUseProgram)
-    GL_VOID(glDeleteRenderbuffers)
-    GL_VOID(glStencilMask)
-    GL_VOID(glPolygonOffset)
-    GL_VOID(glClearColor)
-    GL_VOID(glTexParameterf)
-    GL_VOID(glClear)
-    GL_VOID(glCullFace)
-    GL_VOID(glFramebufferRenderbuffer)
-    GL_VOID(glStencilOp)
+    AXIOM_GL_VOID_FUNCTIONS(GL_VOID)
 
-    GL_GEN(glGenFramebuffers)
-    GL_GEN(glGenRenderbuffers)
-    GL_GEN(glGenBuffers)
-    GL_GEN(glGenTextures)
+    AXIOM_GL_GEN_FUNCTIONS(GL_GEN)
 
     AXIOM_SHIM("glGetString", axiom_gl_get_string),
     AXIOM_SHIM("glGetError", axiom_gl_get_error),
@@ -125,27 +185,15 @@ const Symbol kGlesSymbols[] = {
     AXIOM_SHIM("glGetProgramInfoLog", axiom_gl_get_info_log),
     AXIOM_SHIM("glGetShaderInfoLog", axiom_gl_get_info_log),
 
-    AXIOM_SHIM("eglCreateContext", axiom_egl_null),
-    AXIOM_SHIM("eglGetProcAddress", axiom_egl_null),
-    AXIOM_SHIM("eglCreateWindowSurface", axiom_egl_null),
-    AXIOM_SHIM("eglGetDisplay", axiom_egl_null),
-    AXIOM_SHIM("eglGetCurrentContext", axiom_egl_null),
-    AXIOM_SHIM("eglCreatePbufferSurface", axiom_egl_null),
-    AXIOM_SHIM("eglDestroyContext", axiom_egl_false),
-    AXIOM_SHIM("eglSwapBuffers", axiom_egl_false),
-    AXIOM_SHIM("eglDestroySurface", axiom_egl_false),
-    AXIOM_SHIM("eglChooseConfig", axiom_egl_false),
-    AXIOM_SHIM("eglQuerySurface", axiom_egl_false),
-    AXIOM_SHIM("eglMakeCurrent", axiom_egl_false),
-    AXIOM_SHIM("eglTerminate", axiom_egl_false),
-    AXIOM_SHIM("eglInitialize", axiom_egl_false),
-    AXIOM_SHIM("eglSwapInterval", axiom_egl_false),
-    AXIOM_SHIM("eglGetConfigAttrib", axiom_egl_false),
+    AXIOM_EGL_NULL_FUNCTIONS(EGL_NULL)
+    AXIOM_EGL_FALSE_FUNCTIONS(EGL_FALSE)
     AXIOM_SHIM("eglGetError", axiom_egl_success),
 };
 
 #undef GL_VOID
 #undef GL_GEN
+#undef EGL_NULL
+#undef EGL_FALSE
 
 }  // namespace
 

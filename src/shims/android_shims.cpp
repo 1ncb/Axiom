@@ -125,7 +125,10 @@ int axiom_system_property_get(const char *name, char *value)
             return (int)n;
         }
     }
-    detail::logf("__system_property_get(%s): not found", name);
+    char key[160];
+    snprintf(key, sizeof(key), "prop:%s", name);
+    if (detail::log_once(key))
+        detail::logf("__system_property_get(%s): not found", name);
     if (value) value[0] = '\0';
     return 0;
 }
@@ -150,7 +153,10 @@ unsigned long axiom_getauxval(unsigned long type)
 #ifdef AT_HWCAP
     if (type == AT_HWCAP) return 0;
 #endif
-    detail::logf("getauxval(%lu) -> 0", type);
+    char key[64];
+    snprintf(key, sizeof(key), "getauxval:%lu", type);
+    if (detail::log_once(key))
+        detail::logf("getauxval(%lu) -> 0", type);
     return 0;
 }
 
@@ -433,7 +439,8 @@ ANativeWindow g_fake_window = {1280, 720};
 
 void *axiom_ANativeWindow_fromSurface(void *, void *)
 {
-    detail::logf("ANativeWindow_fromSurface: graphics layer not up yet");
+    if (detail::log_once("ANativeWindow_fromSurface"))
+        detail::logf("ANativeWindow_fromSurface: graphics layer not up yet");
     return &g_fake_window;
 }
 void axiom_ANativeWindow_acquire(ANativeWindow *) {}

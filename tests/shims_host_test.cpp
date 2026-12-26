@@ -15,8 +15,10 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <utime.h>
 
 #include "bionic_abi.h"
 #include "internal.h"
@@ -136,12 +138,136 @@ static void test_stat()
     fclose(f);
 
     auto stat_fn = sym<int (*)(const char *, void *)>("stat");
+    auto lstat_fn = sym<int (*)(const char *, void *)>("lstat");
+    auto fstat_fn = sym<int (*)(int, void *)>("fstat");
+    auto statvfs_fn = sym<int (*)(const char *, void *)>("statvfs");
+    auto realpath_fn = sym<char *(*)(const char *, char *)>("realpath");
+    auto readlink_fn = sym<ssize_t (*)(const char *, char *, size_t)>("readlink");
+    auto posix_fallocate_fn = sym<int (*)(int, off_t, off_t)>("posix_fallocate");
+    auto gethostname_fn = sym<int (*)(char *, size_t)>("gethostname");
+    int *gerrno = shim::detail::guest_errno();
+    CHECK(stat_fn && lstat_fn && fstat_fn && statvfs_fn && realpath_fn &&
+          readlink_fn && posix_fallocate_fn && gethostname_fn);
+    if (!stat_fn || !lstat_fn || !fstat_fn || !statvfs_fn || !realpath_fn ||
+        !readlink_fn || !posix_fallocate_fn || !gethostname_fn)
+        return;
+
+    char host[32] = {};
+    CHECK(gethostname_fn(host, sizeof(host)) == 0 &&
+          strcmp(host, "localhost") == 0);
+    *gerrno = 0;
+    CHECK(gethostname_fn(host, 4) == -1 && *gerrno == AX_ENAMETOOLONG);
+
     bionic::Stat st;
     memset(&st, 0, sizeof(st));
-    CHECK(stat_fn && stat_fn(path, &st) == 0);
+    CHECK(stat_fn(path, &st) == 0);
     CHECK(st.st_size == 5);
     CHECK((st.st_mode & AX_S_IFMT) == AX_S_IFREG);
+
+    // "/" exists on every host and console; run 8 crashed on lstat("/").
+    memset(&st, 0, sizeof(st));
+    CHECK(stat_fn("/", &st) == 0);
+    CHECK((st.st_mode & AX_S_IFMT) == AX_S_IFDIR);
+    memset(&st, 0, sizeof(st));
+    CHECK(lstat_fn("/", &st) == 0);
+    CHECK((st.st_mode & AX_S_IFMT) == AX_S_IFDIR);
+
+    // Open "." rather than "/" because Termux's Android sandbox denies
+    // O_DIRECTORY on the filesystem root; both are directories and go through
+    // the same fstat translation.
+    int dirfd = ::open(".", O_RDONLY | O_DIRECTORY);
+    CHECK(dirfd >= 0);
+    if (dirfd >= 0) {
+        memset(&st, 0, sizeof(st));
+        CHECK(fstat_fn(dirfd, &st) == 0);
+        CHECK((st.st_mode & AX_S_IFMT) == AX_S_IFDIR);
+        ::close(dirfd);
+    }
+
+    bionic::StatVfs sv;
+    memset(&sv, 0, sizeof(sv));
+    CHECK(statvfs_fn("/", &sv) == 0);
+    CHECK(sv.f_bsize != 0 && sv.f_namemax != 0);
+
+    char rp[64] = {};
+    CHECK(realpath_fn("/", rp) == rp);
+    CHECK(strcmp(rp, "/") == 0);
+    char *heap_rp = realpath_fn("/", nullptr);
+    CHECK(heap_rp != nullptr && strcmp(heap_rp, "/") == 0);
+    if (heap_rp) free(heap_rp);
+
+    // lstat/readlink are wrapped to the console's always-ENOSYS stubs, so
+    // these also exercise the stat fallback and guest errno translation.
+    *gerrno = 0;
+    CHECK(stat_fn("/axiom_definitely_missing_xyz", &st) == -1 &&
+          *gerrno == AX_ENOENT);
+    *gerrno = 0;
+    CHECK(lstat_fn("/axiom_definitely_missing_xyz", &st) == -1 &&
+          *gerrno == AX_ENOENT);
+    char lb[16];
+    *gerrno = 0;
+    CHECK(readlink_fn(path, lb, sizeof(lb)) == -1 && *gerrno == AX_EINVAL);
+    *gerrno = 0;
+    CHECK(readlink_fn("/axiom_definitely_missing_xyz", lb, sizeof(lb)) == -1 &&
+          *gerrno == AX_ENOENT);
+
+    int pfd = ::open(path, O_RDWR);
+    CHECK(pfd >= 0);
+    if (pfd >= 0) {
+        CHECK(posix_fallocate_fn(pfd, 0, 4096) == 0);
+        ::close(pfd);
+    }
+
     unlink(path);
+}
+
+// The PS4 kernel writes the FreeBSD amd64 pre-ino64 layout (120 bytes) while
+// OpenOrbis's declared struct stat is laid out differently.  Check the raw
+// byte translation directly (orbis-compat's measured offsets).
+static void test_raw_stat_translation()
+{
+    unsigned char raw[256] = {};
+    auto put = [&](size_t off, const void *p, size_t n) {
+        memcpy(raw + off, p, n);
+    };
+    uint32_t dev = 0x11223344u, ino = 0x55667788u, uid = 1000, gid = 1001,
+             rdev = 0x99aabbccu, blksize = 4096;
+    uint16_t mode = (uint16_t)(AX_S_IFREG | 0644), nlink = 3;
+    int64_t asec = 11, ansec = 12, msec = 21, mnsec = 22, csec = 31, cnsec = 32;
+    int64_t size = 0x123456789ll, blocks = 0x2000;
+    put(0x00, &dev, 4);
+    put(0x04, &ino, 4);
+    put(0x08, &mode, 2);
+    put(0x0a, &nlink, 2);
+    put(0x0c, &uid, 4);
+    put(0x10, &gid, 4);
+    put(0x14, &rdev, 4);
+    put(0x18, &asec, 8);
+    put(0x20, &ansec, 8);
+    put(0x28, &msec, 8);
+    put(0x30, &mnsec, 8);
+    put(0x38, &csec, 8);
+    put(0x40, &cnsec, 8);
+    put(0x48, &size, 8);
+    put(0x50, &blocks, 8);
+    put(0x58, &blksize, 4);
+
+    bionic::Stat st;
+    memset(&st, 0xcc, sizeof(st));
+    shim::detail::raw_stat_to_guest(raw, &st);
+    CHECK(st.st_dev == dev);
+    CHECK(st.st_ino == ino);
+    CHECK(st.st_mode == (uint32_t)mode);
+    CHECK(st.st_nlink == nlink);
+    CHECK(st.st_uid == uid);
+    CHECK(st.st_gid == gid);
+    CHECK(st.st_rdev == rdev);
+    CHECK(st.st_atim_sec == asec && st.st_atim_nsec == ansec);
+    CHECK(st.st_mtim_sec == msec && st.st_mtim_nsec == mnsec);
+    CHECK(st.st_ctim_sec == csec && st.st_ctim_nsec == cnsec);
+    CHECK(st.st_size == size);
+    CHECK(st.st_blocks == blocks);
+    CHECK(st.st_blksize == blksize);
 }
 
 static void test_file_mapping()
@@ -275,6 +401,26 @@ extern "C" void *__wrap_mmap(void *addr, size_t len, int prot, int flags, int fd
     return __real_mmap(addr, len, prot, flags, fd, off);
 }
 
+// OpenOrbis libc.a's lstat/fstatat/readlink are unconditional ENOSYS stubs.
+// Wrap the host calls the same way so the shim tests model the console.
+extern "C" int __real_lstat(const char *, struct stat *);
+extern "C" int __wrap_lstat(const char *path, struct stat *st)
+{
+    (void)path;
+    (void)st;
+    errno = ENOSYS;
+    return -1;
+}
+extern "C" ssize_t __real_readlink(const char *, char *, size_t);
+extern "C" ssize_t __wrap_readlink(const char *path, char *buf, size_t n)
+{
+    (void)path;
+    (void)buf;
+    (void)n;
+    errno = ENOSYS;
+    return -1;
+}
+
 static void test_mmap_anon_guest_contract()
 {
     auto mmap_fn = sym<void *(*)(void *, size_t, int, int, int, off_t)>("mmap");
@@ -318,6 +464,8 @@ static void test_guest_cwd()
     auto close_fn = sym<int (*)(int)>("close");
     auto write_fn = sym<ssize_t (*)(int, const void *, size_t)>("write");
     auto stat_fn = sym<int (*)(const char *, void *)>("stat");
+    auto utime_fn = sym<int (*)(const char *, const struct utimbuf *)>("utime");
+    auto utimes_fn = sym<int (*)(const char *, const struct timeval *)>("utimes");
     auto opendir_fn = sym<DIR *(*)(const char *)>("opendir");
     auto closedir_fn = sym<int (*)(DIR *)>("closedir");
     auto fopen_fn = sym<FILE *(*)(const char *, const char *)>("fopen");
@@ -326,11 +474,13 @@ static void test_guest_cwd()
     CHECK(getcwd_fn && chdir_fn && fchdir_fn && readlink_fn && access_fn &&
           unlink_fn && rmdir_fn && mkdir_fn && remove_fn && rename_fn &&
           realpath_fn && open_fn && close_fn && write_fn && stat_fn &&
-          opendir_fn && closedir_fn && fopen_fn && fclose_fn && free_fn);
+          utime_fn && utimes_fn && opendir_fn && closedir_fn && fopen_fn &&
+          fclose_fn && free_fn);
     if (!getcwd_fn || !chdir_fn || !fchdir_fn || !readlink_fn || !access_fn ||
         !unlink_fn || !rmdir_fn || !mkdir_fn || !remove_fn || !rename_fn ||
         !realpath_fn || !open_fn || !close_fn || !write_fn || !stat_fn ||
-        !opendir_fn || !closedir_fn || !fopen_fn || !fclose_fn || !free_fn)
+        !utime_fn || !utimes_fn || !opendir_fn || !closedir_fn || !fopen_fn ||
+        !fclose_fn || !free_fn)
         return;
 
     int *gerrno = shim::detail::guest_errno();
@@ -401,6 +551,12 @@ static void test_guest_cwd()
     bionic::Stat bst;
     memset(&bst, 0, sizeof(bst));
     CHECK(stat_fn("rel.txt", &bst) == 0 && bst.st_size == 2);
+    struct utimbuf ub = {1234567890, 1234567890};
+    CHECK(utime_fn("rel.txt", &ub) == 0);
+    struct timeval tv[2] = {{1234567890, 0}, {1234567891, 0}};
+    CHECK(utimes_fn("rel.txt", tv) == 0);
+    *gerrno = 0;
+    CHECK(utime_fn("no-such-entry", &ub) == -1 && *gerrno == AX_ENOENT);
     FILE *fp = fopen_fn("rel.txt", "rb");
     CHECK(fp != nullptr);
     if (fp) {
@@ -458,12 +614,17 @@ static void test_guest_cwd()
     if (ufd >= 0) close_fn(ufd);
     CHECK(unlink_fn("unlinked.txt") == 0);
     CHECK(rmdir_fn("sub") == 0);
+    CHECK(mkdir_fn("sub2", 0755) == 0);
+    CHECK(remove_fn("sub2") == 0);
 
     if (saved[0]) CHECK(chdir_fn(saved) == 0);
     ::unlink(rel_abs);
     ::unlink(moved_abs);
     ::unlink(unlinked_abs);
     ::rmdir(sub_abs);
+    char sub2_abs[P];
+    snprintf(sub2_abs, sizeof(sub2_abs), "%s/sub2", root_real);
+    ::rmdir(sub2_abs);
     ::rmdir(root);
 }
 
@@ -589,6 +750,7 @@ int main()
     test_errno();
     test_previously_resolved();
     test_stat();
+    test_raw_stat_translation();
     test_file_mapping();
     test_pthread();
     test_cond();
