@@ -1,6 +1,6 @@
 # Phase 4 - fake JavaVM/JNIEnv bring-up
 
-Status 2026-12-26: **run 7 ran all 2378 constructors and `JNI_OnLoad`, then hit `boost::filesystem::current_path: Invalid argument`; guest `getcwd`/cwd/path-resolution shims added and host-tested, next console run pending.**
+Status 2026-12-26: **run 8 passed `current_path`/`nativeSetAssetPath` and crashed in `boost::filesystem::status: Function not implemented: "/"`; file/path/stat/statvfs/utime shims fixed, unimplemented-shim logs deduplicated to once, host tests pass; flashable pkg from CI and console run 9 pending.**
 Sources: `src/android/fake_jni.{h,cpp}` (with the AOSP `jni.h`),
 `src/cpu_features.{h,cpp}`, `src/signal_guard.{h,cpp}`,
 `spikes/P4/spike_p4.cpp`.
@@ -519,4 +519,113 @@ What run 7 showed:
   old shim the test fails (missing `chdir`/`fchdir`, stale guest errno); with
   the fix `make -C tests run` passes all three test binaries (registry 620
   symbols, coverage 505/505 P1 imports). Cross-syntax check with the
-  OpenOrbis target succeeds. Console verification of run 8 is still pending.
+  OpenOrbis target succeeds. Console verification of run 9 is pending.
+
+### Run 8 (console, 2026-12-26) - passed `getcwd`/path; `lstat("/")` stub crash; file/path fixes + log-once
+
+Provenance: the supplied `~/P4.log` (192,692 bytes, 2,730 lines, mtime
+2026-12-26 16:11:04) and `~/P4.heartbeat` (1,772 bytes, 16 lines) carry the
+run-8 markers below. The log itself embeds no artifact hash; the package was
+assumed to be the latest CI `main` artifact at run time per the prior handoff
+(and must be matched to that CI run's artifact before run 9 is compared).
+
+What run 8 showed:
+- The getcwd/path-resolution fix worked for the tested calls: all `2378/2378`
+  constructors ran, `JNI_OnLoad` returned `0x10006`, the 5/5 signal guard and
+  settings setters ran, and the line before the crash was
+  `setAssetFolder /data/axiom/assets` (`P4.log:2729`). `P4.heartbeat` stops at
+  `HB 16 s alive step=call nativeSetFilesDirectory` while the log continued.
+- `P4.log:2730`: `RBXCRASH: UnhandledException
+  (N5boost10filesystem16filesystem_errorE boost::filesystem::status: Function
+  not implemented: "/")`. Guest disassembly at `libroblox.so+0x2199f6f`
+  calls `lstat@plt` at `0x2199fae` with `"/"`; OpenOrbis `libc.a` `lstat`
+  tail-calls `fstatat`, whose stub writes host `0x4e` (`ENOSYS`, FreeBSD 78)
+  and returns `-1`. Axiom exposed that as guest `AX_ENOSYS` (38), hence
+  `"Function not implemented"`. Full import/stub evidence is in
+  [docs/STUB-AUDIT.md](STUB-AUDIT.md).
+- The 16 bounded `mmap fail` lines were identical, now with caller:
+  `caller=0x2093460ad len=0x40010000 prot=0x3 flags=0x4022 -> hflags=0x1002
+  errno=22` (guest `MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE`, host
+  `MAP_NORESERVE` dropped, host `EINVAL`), and were non-fatal (execution
+  continued to `nativeSetAssetPath`). 140 `prctl(1398164801)` lines repeated
+  (`PR_SET_VMA_ANON_NAME`), with `prctl(42)` and `prctl(41)` once; also
+  non-fatal. The allocator prewarm skip message and one
+  `mmap: anon fd=0 off=0x0 -> fd=-1 off=0` line were present.
+
+Task 1 - fix file/path imports (implemented in `src/shims/`):
+- `stat`/`lstat` under `AXIOM_ORBIS` call `sceKernelStat(path, raw)` and
+  `fstat` calls `_fstat(fd, raw)`; `detail::raw_stat_to_guest` translates the
+  kernel's 120-byte raw FreeBSD amd64 layout by offset (offsets from
+  orbis-compat `6922a7b6f4291a28edd239f1a4db50ed7aa00359`) into Bionic
+  `Stat`. Kernel errors (`0x8002xxxx` or `-1`+host errno) go through
+  `set_guest_errno_from_sce`/`errno_to_guest`. Host builds use host `stat`/
+  `lstat`/`fstat` and fall back to `stat` if wrapped host `lstat` returns
+  `ENOSYS`.
+- `readlink`/`__readlink_chk` fall back on host `ENOSYS`: existing
+  non-symlink -> guest `EINVAL`, missing -> `stat` error; `realpath` uses a
+  component-walking resolver instead of host `realpath`/`getcwd`/`readlink`.
+- `statvfs` under `AXIOM_ORBIS` opens the path, calls `fstatfs` (weak
+  `__fstatfs` -> `_fstatfs`) and fills Bionic `StatVfs` fields; OpenOrbis
+  libc's `statvfs` had discarded its result and never filled output.
+- `utime`/`utimes` under `AXIOM_ORBIS` open + `sceKernelFutimes` + close
+  (host libc's `utimensat` is an `ENOSYS` stub); `remove` stats first then
+  chooses `rmdir`/`unlink` (host libc only retried on `EISDIR`);
+  `readdir` copies `d_fileno`/`d_namlen` under Orbis.
+- `posix_fallocate` now returns a guest error number and logs once on the
+  host `ENOSYS` stub (functional allocation still unsupported); `gethostname`
+  returns `"localhost"` rather than failing through the stub host `uname`;
+  `fchown` fails with guest `ENOSYS` and logs once.
+- Host tests extended in `tests/shims_host_test.cpp` and wrapped
+  `lstat`/`readlink` in `tests/Makefile`: `"/"` stat/lstat/realpath,
+  missing-path `ENOENT`, wrapped-`readlink` `EINVAL`, crafted 120-byte raw
+  stat translation, `statvfs("/")`, `fstat` on `.`, `utime`/`utimes`,
+  directory `remove`, `posix_fallocate`, `gethostname`. `make -C tests run`
+  passes all three binaries (registry 620 symbols, coverage 505/505 P1
+  imports).
+
+Task 2 - unimplemented shims log once:
+- `detail::log_once(key)` (mutex-protected, 256 entries) was added in
+  `src/shims/shim_registry.cpp`; used for `prctl` per option, `syscall` per
+  number, `fcntl` cmd/locks, `ioctl`, `clock_gettime`, `sysconf`,
+  `tcgetattr`/`tcsetattr`, `system`, `fork`/`exec*`, `mallinfo`, gcov,
+  GLES/EGL per function, media deferred calls, DNS deferred messages,
+  `getauxval`, `__system_property_get` missing property,
+  `ANativeWindow_fromSurface`, `timerfd`, `posix_fallocate`, `fchown`, and
+  unresolved trap logs (first hit per symbol, hit counter still increments).
+
+Task 3 - allocator behavior when the 1 GiB reservation fails (analysis only,
+no allocator code changed):
+- Static disassembly of the guest `libroblox.so` shows the outer allocator
+  function at `0x1b99e57`; its mapping wrapper at `0x1b9a095` calls
+  `mmap@plt` at `0x1b9a0a8` with `(addr, len, prot, flags, -1, 0)`, checks the
+  result at `0x1b9a0ad`, and on success calls
+  `prctl(0x53564d41, 0, addr, len)` at `0x1b9a0cf` (`PR_SET_VMA_ANON_NAME`);
+  it returns the mapping or 0 on `MAP_FAILED` (the `caller=0x2093460ad`
+  logged in run 8 is this wrapper's return address, not the outer callsite).
+- When the caller's allow-large argument is zero, the outer function jumps
+  directly from `0x1b99e81` to the regular fallback at `0x1b99fc7`. Otherwise
+  it calls the wrapper at `0x1b99f2f` with flags `0x78040022` (or
+  `0x54040022` depending on the global at `0x8415850`). If that first
+  attempt fails, `0x1b99f4e` tests flag bits; for `0x78040022` it logs the
+  huge-page fallback string at `0x4277ca` via `0x1b99f75` when the
+  commit/allow flag permits, then retries at `0x1b99f89` with `0x54040022`.
+  If the retry also fails (and the caller allows it), `0x1b99fc7` computes
+  final regular fallback flags `(global_0x74285f0 << 14) | 0x22` and calls
+  the wrapper at `0x1b99fdb`; on success it conditionally checks flags at
+  `0x1b9a03f` and may call `madvise(addr, len, 14)` at `0x1b9a00d`, then
+  returns the mapping or NULL at `0x1b9a012`. Other strings: `0x409b7a`
+  `unable to allocate OS memory (...)` and `0x5e7e1c` `mimalloc`.
+- Thus a failed 1 GiB mapping is handled without crashing or looping: the
+  wrapper returns 0 for `MAP_FAILED`, the allocator tries its larger-page
+  fallbacks when enabled and otherwise the regular fallback, and returns
+  NULL/error to its caller if every attempt fails. In run 8 all 16 logged
+  failures are regular-fallback calls (`flags=0x4022 -> hflags=0x1002`,
+  `len=0x40010000`, host `errno=22`), consistent with the direct fallback
+  path; no huge-page fallback log appeared. The host `EINVAL` is shown by the
+  shim log. Why Orbis rejects the mapping is not proven: OpenOrbis drops
+  `MAP_NORESERVE`, and a kernel swap-reservation failure is only the leading
+  hypothesis from run 7. The failures were non-fatal: constructors and
+  `JNI_OnLoad` continued (`prctl(1398164801)` was logged for other,
+  successful mappings).
+  No allocator behavior was changed without proof; the added caller field
+  identifies the wrapper return address in the next log.
