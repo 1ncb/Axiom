@@ -98,6 +98,23 @@ static bool read_file(const char *path, unsigned char **out, size_t *out_size)
     return true;
 }
 
+extern "C" {
+extern char __text_start[];
+extern char __eh_frame_end[];
+}
+
+// The P4 executable itself (not a guest .so) was not in the module table, so
+// run 10's fault at 0x42996c logged module=unknown even though it was inside
+// this binary. Cover text/rodata from the linker script's start/end symbols.
+static void register_main_signal_range()
+{
+    uintptr_t base = (uintptr_t)__text_start;
+    uintptr_t end = (uintptr_t)__eh_frame_end;
+    if (!base || end <= base) return;
+    axiom::signal_guard_add_module(base, end, "spike_p4.elf");
+    axiom_log("P4 signal range spike_p4.elf: %p..%p", (void *)base, (void *)end);
+}
+
 static void register_signal_range(axiom::Module *m, const char *name)
 {
     const Elf64_Phdr *ph = nullptr;
@@ -443,6 +460,7 @@ int main(void)
     mkdir(CACHEDIR, 0777);
 
     log_stack_limits();
+    register_main_signal_range();
     {
         axiom::GuardStatus gs;
         axiom::signal_guard_install("/data/axiom/logs/P4.log", "P4", &gs);
@@ -656,6 +674,29 @@ int main(void)
                           asset_mgr, nullptr, config);
             axiom_log("P4 initializeNativeCode -> 0x%llx", (unsigned long long)handle);
         }
+    }
+    if (!handle) {
+        // Continuing without a native handle only pushes the real failure
+        // later (run 10 crashed in nativeInitClientSettings). Stop here with
+        // a clear result instead of entering lifecycle/InitParams paths that
+        // require a valid GameActivity handle.
+        NOTE("step 6 failed: GameActivity.initializeNativeCode returned 0 - stopping");
+        axiom_log("P4: initializeNativeCode returned 0; lifecycle natives and "
+                  "NativeGLInterface boot skipped");
+        char kv[192];
+        snprintf(kv, sizeof(kv),
+                 "initializeNativeCode=0 modules=%zu jni_unimplemented=%zu avx2=%s",
+                 g_loaded_count, axiom::jni::unimplemented_count(),
+                 axiom::cpu_avx2_usable() ? "yes" : "no");
+        axiom_log_result("FAIL", kv,
+                         "GameActivity.initializeNativeCode returned 0");
+        axiom::jni::dump_summary();
+        axiom_log("P4 main: stopped after step 6 (no native handle)");
+        watchdog_stop();
+        heartbeat_stop();
+        axiom::shim::thread_fini();
+        axiom_log_shutdown();
+        return 0;
     }
 
     NOTE("step 7: lifecycle + surface");
