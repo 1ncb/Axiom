@@ -1,6 +1,6 @@
 # Phase 4 - fake JavaVM/JNIEnv bring-up
 
-Status 2026-12-24: **run 6 reached constructor 2's allocator-init failure path; anonymous `mmap` ABI fixed in `d321c7c`, run 7 pending.**
+Status 2026-12-26: **run 7 ran all 2378 constructors and `JNI_OnLoad`, then hit `boost::filesystem::current_path: Invalid argument`; guest `getcwd`/cwd/path-resolution shims added and host-tested, next console run pending.**
 Sources: `src/android/fake_jni.{h,cpp}` (with the AOSP `jni.h`),
 `src/cpu_features.{h,cpp}`, `src/signal_guard.{h,cpp}`,
 `spikes/P4/spike_p4.cpp`.
@@ -437,3 +437,86 @@ Fix and instrumentation:
 Next console run should show either the constructors progressing past
 constructor 2 (with `mmap: anon fd=0 ... -> fd=-1 ...` in `P4.log`) or a
 specific `mmap fail` / `mprotect fail` line with errno.
+
+### Run 7 (console, 2026-12-26) - all constructors + `JNI_OnLoad`; `current_path` crash; allocator fallback mmap failures
+
+Provenance: the supplied `~/P4.log` (192,381 bytes, 2,730 lines) and
+`~/P4.heartbeat` (1,867 bytes, 17 lines) carry run-7 markers (`mmap: anon
+fd=0 ...`, `2378/2378` constructors called, `JNI_OnLoad -> 0x10006`, settings
+and `nativeSetAssetPath` steps). They correspond to the run-7 package from
+CI run `51579864598` (pkg sha256 `240d701f...c9e5`); the log itself does not
+embed an artifact hash.
+
+What run 7 showed:
+- The anonymous-`mmap` normalization line appeared once and constructor 2 no
+  longer blocked. All `2378/2378` constructor slots were called (`skipped=0`),
+  `JNI_OnLoad` returned `0x10006`, all `NativeSettingsInterface` setters ran,
+  and `MainGameActivity.nativeSetAssetPath` logged `setAssetFolder
+  /data/axiom/assets`. The next line was `RBXCRASH: UnhandledException
+  (N5boost10filesystem16filesystem_errorE boost::filesystem::current_path:
+  Invalid argument)`. The supplied log ends there; no `SIGNAL:`/exit line or
+  result block was present in the supplied files.
+- The skipped allocator prewarm (`P4 allocator exports: ... calloc=0`;
+  `allocator prewarm: skipped (calloc export missing)`) did not stop the run:
+  constructors and `JNI_OnLoad` completed after it. No change made.
+- `prctl(42)`, `prctl(41)` and repeated `prctl(1398164801)` were logged as not
+  translated. `1398164801 = 0x53564d41` is Android `PR_SET_VMA_ANON_NAME`
+  (naming an anonymous VMA); `42`/`41` are Linux `PR_GET_THP_DISABLE`/
+  `PR_SET_THP_DISABLE`. Callers continued through constructors and
+  `JNI_OnLoad`; these are not the run-7 blocker. No change made.
+- Sixteen bounded `mmap fail` lines appeared starting after constructor 8,
+  all identical: `addr=0 len=0x40010000 prot=0x3 flags=0x4022 fd=-1 off=0x0
+  -> hflags=0x1002 hfd=-1 hoff=0x0 errno=22`. Guest flags `0x4022` are Bionic
+  `MAP_PRIVATE(2)|MAP_ANONYMOUS(0x20)|MAP_NORESERVE(0x4000)`; OpenOrbis
+  `bits/mman.h` undefines `MAP_NORESERVE`, so `mmap_flags_to_host` passes
+  host `0x1002` (`MAP_PRIVATE|MAP_ANON`) and the host `mmap` fails with
+  `EINVAL` (22). Static disassembly of the user's `libroblox.so` (`6067...343d`)
+  traces the 1 GiB requests through `0x1b9dfad -> 0x1b99967 -> 0x1b99cde ->
+  0x1b99e57 -> 0x1b99fc7`; `0x1b99fc7` is mimalloc's final regular fallback,
+  which logs `unable to allocate OS memory (...)`; the huge-page fallback
+  string at `0x4277ca` is `unable to allocate huge (1GiB) page, trying large
+  (2MiB) pages instead (errno: %i)`. After the final fallback fails, the path
+  returns error `0xc`/`NULL` and execution continues, matching the fact that
+  all constructors and `JNI_OnLoad` completed. Axiom does not fake success or
+  shrink the reservation; a bounded `caller=%p` field was added to the
+  existing 16-line `mmap fail` log to confirm the requester on the next run.
+- The host `EINVAL` is shown by the shim log. The internal Orbis cause is
+  **inferred, not console-proven**: FreeBSD 9 `vm_map_insert` calls
+  `swap_reserve(end - start)` for writable anonymous mappings and returns
+  `KERN_RESOURCE_SHORTAGE` on failure; `vm_mmap_to_errno` maps that through
+  `default:` to `EINVAL`. With `MAP_NORESERVE` dropped, a 1 GiB writable
+  anonymous mapping attempts to charge swap and can hit that path. No fake
+  `MAP_NORESERVE` flag bits or size workaround were added without proof.
+
+`getcwd` root cause and fix (Task 1):
+- Disassembly of the guest caller at `libroblox.so+0x21995bf` shows a 128-byte
+  stack buffer passed to `getcwd(buf, 128)`, then a read of the guest
+  `__errno()`: it retries on guest `ERANGE` (`0x22`, Bionic value 34), and
+  otherwise records the error. Axiom had mapped guest `getcwd` directly to
+  the host OpenOrbis libc `getcwd`, which is an always-failing stub (and
+  `readlink` is an `ENOSYS` stub); it never updates Axiom's separate guest
+  `errno`, leaving the stale guest `EINVAL` (22) that produced the boost
+  `current_path` error.
+- Implemented guest cwd state in `src/shims/libc_shims.cpp` (declared in
+  `src/shims/internal.h`). On console the default cwd is the first existing
+  writable directory among `/data/axiom/files`, `/data/axiom/cache`,
+  `/data/axiom`; the host `getcwd` fallback is used only when no candidate
+  exists (host tests). `getcwd` follows Linux semantics: `getcwd(NULL, 0)`
+  allocates, `getcwd(NULL, size)` allocates only if it fits (else `ERANGE`),
+  non-NULL `size == 0` is `EINVAL`, a short buffer is `ERANGE`, and all errors
+  set guest errno. Added `chdir`/`fchdir` with guest errno translation and
+  fd-path tracking, plus relative-path resolution in `open`/`__open_2`/`stat`/
+  `lstat`/`statvfs`/`access`/`unlink`/`rmdir`/`mkdir`/`remove`/`rename`/
+  `utime`/`utimes`/`readlink`/`__readlink_chk`/`realpath`/`opendir`/`fopen`.
+  `realpath` resolves components itself with host `lstat`/`readlink` rather
+  than the stubbed host `realpath`/`getcwd`; reading a symlink on console
+  still depends on host `readlink`, which is an Orbis stub, so symlink
+  targets are not console-verified.
+- Added `test_guest_cwd` in `tests/shims_host_test.cpp` covering all `getcwd`
+  forms, guest errno values, `/data/axiom`-independent host fallback, relative
+  file operations after `chdir` without moving the host process cwd,
+  `fchdir` errors/success, `realpath`, and rename/unlink/rmdir. Against the
+  old shim the test fails (missing `chdir`/`fchdir`, stale guest errno); with
+  the fix `make -C tests run` passes all three test binaries (registry 620
+  symbols, coverage 505/505 P1 imports). Cross-syntax check with the
+  OpenOrbis target succeeds. Console verification of run 8 is still pending.
