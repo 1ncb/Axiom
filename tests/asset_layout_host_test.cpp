@@ -42,13 +42,13 @@ int main()
     CHECK(strcmp(p.android_dir, "/data/axiom/assets/android") == 0);
 
     // The sibling folder the guest derives from the parent of nativeSetAssetPath.
-    char native_arg[320];
+    char native_arg[512];
     snprintf(native_arg, sizeof(native_arg), "%s", p.content);
     char *slash = strrchr(native_arg, '/');
     CHECK(slash != nullptr);
     if (slash) {
         *slash = '\0';
-        char derived[320];
+        char derived[512];
         snprintf(derived, sizeof(derived), "%s/android", native_arg);
         CHECK(strcmp(derived, p.android_dir) == 0);
     }

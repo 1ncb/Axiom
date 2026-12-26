@@ -1,6 +1,6 @@
 # Phase 4 - fake JavaVM/JNIEnv bring-up
 
-Status 2026-12-26: **run 8 passed `current_path`/`nativeSetAssetPath` and crashed in `boost::filesystem::status: Function not implemented: "/"`; file/path/stat/statvfs/utime shims fixed, unimplemented-shim logs deduplicated to once, host tests pass; flashable pkg from CI and console run 9 pending.**
+Status 2026-12-26: **run 9 passed `boost::filesystem::status("/")` and crashed in `boost::filesystem::canonical: No such file or directory: "/data/axiom/android"` because `nativeSetAssetPath` was given `/data/axiom/assets` instead of `/data/axiom/assets/content`. Asset-path fix, startup missing-folder logging and host test landed; flashable pkg for console run 10 pending.**
 Sources: `src/android/fake_jni.{h,cpp}` (with the AOSP `jni.h`),
 `src/cpu_features.{h,cpp}`, `src/signal_guard.{h,cpp}`,
 `spikes/P4/spike_p4.cpp`.
@@ -629,3 +629,71 @@ no allocator code changed):
   successful mappings).
   No allocator behavior was changed without proof; the added caller field
   identifies the wrapper return address in the next log.
+
+
+### Run 9 (console, 2026-12-26) - `nativeSetAssetPath` path layout fix (`<assets>/content`) and missing-folder logs
+
+Provenance: the supplied `~/P4.log` and `~/P4.heartbeat` carry run-9
+markers (`JNI_OnLoad -> 0x10006`, settings setters, then
+`MainGameActivity.nativeSetAssetPath`). The log itself embeds no artifact
+hash.
+
+What run 9 showed:
+- All `2378/2378` constructors ran, `JNI_OnLoad` returned `0x10006`, and all
+  `NativeSettingsInterface` directory setters ran. The last logged native
+  call was `MainGameActivity.nativeSetAssetPath`, which produced
+  `[FLog::Output] setAssetFolder /data/axiom/assets`.
+- The very next line was `RBXCRASH: UnhandledException
+  (N5boost10filesystem16filesystem_errorE boost::filesystem::canonical: No such
+  file or directory: "/data/axiom/android")`. The user's console has
+  `/data/axiom/assets/content` and `/data/axiom/assets/android` (both
+  populated), but no `/data/axiom/android`.
+- `roblox_x86_64.apk` has the same layout: files under `assets/content/`
+  (413 entries) and `assets/android/` (45 entries), e.g.
+  `android/textures`, `android/fonts`, `android/terrain` are siblings of
+  `content/`, not children of `assets/content`.
+
+Disassembly of the user's `libroblox.so` (`6067...343d`) explains the path:
+- `nativeSetAssetPath` (`0x2d25329`) calls internal `0x219839e`, which logs
+  `setAssetFolder %s` (`0x4cb2a7`) with the raw argument, copies the string,
+  and derives a sibling path from its parent. Helper `0x207570e` returns the
+  parent prefix of a path (slash scan `0x2075762`, substring `0x2075830`);
+  `0x21985c6` constructs the literal `"android"` (`0xa5b482`), `0x20754d8`
+  appends it (`path::operator/=`), and `0x21994e0`/`0x219971b` canonicalize the
+  result. With input `/data/axiom/assets`, the parent is `/data/axiom`, so the
+  derived folder is `/data/axiom/android` - exactly the failing path. Passing
+  `/data/axiom/assets/content` makes the parent `/data/axiom/assets`, so the
+  sibling resolves to `/data/axiom/assets/android`, matching the APK and the
+  console upload. This also matches ProsperoBlox's
+  `nativeSetAssetPath(<assets>/content)` in [PRIOR-ART.md](PRIOR-ART.md).
+- Other `NativeSettingsInterface` directory setters were checked by
+  disassembly and only copy their own jstring argument into globals:
+  `nativeSetCacheDirectory` (`0x207363e`), `nativeSetFilesDirectory`
+  (`0x20736f1`), `nativeSetExternalDirectory` (`0x2d07b31`), and
+  `nativeSetBaseDataDirectories` (`0x212d0c1`, two strings). None derives a
+  sibling folder like `setAssetFolder`, so no equivalent path bug was found.
+- `getProcessTimestamp` and `Class.getClassLoader` still log as
+  unimplemented, but run 9 proceeded through the setters to
+  `nativeSetAssetPath`; no evidence they blocked this run. Left unchanged.
+
+Fix:
+- Added `src/asset_layout.h`: derives `<root>`, `<root>/content`, and
+  `<root>/android` from the APK assets root and checks for missing required
+  folders without creating them.
+- `spikes/P4/spike_p4.cpp`: keeps the AAssetManager root at
+  `/data/axiom/assets` (guest asset names are `content/...` or `android/...`)
+  for both the libandroid shim and fake JNI, but passes
+  `/data/axiom/assets/content` to `MainGameActivity.nativeSetAssetPath`.
+  Removed the unconditional `mkdir("/data/axiom/assets")`; startup now logs
+  the derived paths and a `P4 required asset folder MISSING: <path>` line for
+  each missing required folder (never creating it to hide the error).
+- Added `tests/asset_layout_host_test.cpp` + Makefile target: verifies the
+  `/content` path passed to the engine has parent `/data/axiom/assets` and
+  sibling `/data/axiom/assets/android`, checks missing-folder reporting, and
+  confirms the check does not create directories. `make -C tests run` passes
+  all four binaries.
+- CI run `51992083851` on code commit `ef00931` is green (`build`,
+  `s1v-vulkan`, `s3-tls`); the build job ran all four host tests
+  (`asset_layout_host_test: PASS`) and uploaded artifact `Axiom` id
+  `17928979076` (P4 pkg `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`,
+  6,619,136 bytes). Console verification is pending run 10.
