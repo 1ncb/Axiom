@@ -7,6 +7,7 @@
 // translation helpers work against the host's Bionic or musl headers.
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdint.h>
