@@ -303,6 +303,37 @@ static void test_pthread()
     sem_destroy_fn(&s);
 }
 
+static volatile int g_attr_thread_ran;
+static void *attr_null_thread(void *arg)
+{
+    g_attr_thread_ran = 1;
+    return arg;
+}
+
+static void test_pthread_null_attr()
+{
+    auto create = sym<int (*)(uintptr_t *, const void *, void *(*)(void *), void *)>(
+        "pthread_create");
+    auto join = sym<int (*)(uintptr_t, void **)>("pthread_join");
+    auto setdetach = sym<int (*)(void *, int)>("pthread_attr_setdetachstate");
+    CHECK(create && join && setdetach);
+    if (!create || !join || !setdetach) return;
+
+    // Passing NULL attr to pthread_create is valid (default attributes).
+    // Run 10 crashed in attr_for(NULL) when Roblox created such a thread.
+    CHECK(setdetach(nullptr, 0) == EINVAL);
+
+    uintptr_t t = 0;
+    void *ret = nullptr;
+    g_attr_thread_ran = 0;
+    CHECK(create(&t, nullptr, attr_null_thread, (void *)0x1234) == 0);
+    if (t) {
+        CHECK(join(t, &ret) == 0);
+        CHECK(g_attr_thread_ran == 1);
+        CHECK(ret == (void *)0x1234);
+    }
+}
+
 struct CondArg {
     int (*signal)(void *);
     int (*lock)(void *);
@@ -960,6 +991,7 @@ int main()
     test_raw_stat_translation();
     test_file_mapping();
     test_pthread();
+    test_pthread_null_attr();
     test_cond();
     test_pthread_keys();
     test_eventfd_epoll();

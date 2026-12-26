@@ -288,6 +288,7 @@ static_assert(sizeof(HostAttr) <= AX_SIZEOF_PTHREAD_ATTR_T, "pthread_attr_t too 
 
 HostAttr *attr_for(void *g)
 {
+    if (!g) return nullptr;
     HostAttr *a = (HostAttr *)__atomic_load_n((HostAttr **)g, __ATOMIC_ACQUIRE);
     return a;
 }
@@ -393,7 +394,8 @@ int axiom_pthread_create(uintptr_t *thread, const void *attr, void *(*fn)(void *
 
     pthread_attr_t ha;
     pthread_attr_init(&ha);
-    HostAttr *a = attr_for((void *)attr);
+    // attr == NULL means default attributes; attr_for(NULL) would fault.
+    HostAttr *a = attr ? attr_for((void *)attr) : nullptr;
     if (a) {
         pthread_attr_setstacksize(&ha, a->stacksize);
         pthread_attr_setdetachstate(&ha,
