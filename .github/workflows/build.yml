@@ -122,6 +122,7 @@ jobs:
           path: |
             build/*.pkg
             build/eboot.bin
+            spikes/P4/build/obj/spike_p4.elf
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
