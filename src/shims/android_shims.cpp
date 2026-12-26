@@ -285,7 +285,34 @@ int axiom_AAsset_openFileDescriptor(AAsset *a, off_t *start, off_t *length)
 // ======================================================================
 // ALooper
 // ======================================================================
+// Android's ALooper is per-thread: ALooper_prepare() binds a looper to the
+// calling thread (and opts into its event loop), ALooper_forThread() returns
+// it.  A thread that never prepared one (the console main thread before
+// GameActivity starts, for instance) still needs a usable looper: returning
+// NULL made GameActivity.initializeNativeCode bail out with "Unable to
+// retrieve native ALooper".  As ProsperoBlox does, the first prepared looper
+// is the shared fallback returned to unprepared threads.
 struct ALooper;
+
+constexpr int kMaxLooperEntries = 64;
+
+enum {
+    kLooperPollWake = -1,
+    kLooperPollCallback = -2,
+    kLooperPollTimeout = -3,
+    kLooperPollError = -4,
+};
+
+// Android NDK <android/looper.h> event bits.  They are not Linux POLL*
+// constants: OUTPUT is bit 1 (2), while POLLOUT is 4, so they must be
+// translated in both directions.
+enum {
+    kLooperEventInput = 1 << 0,
+    kLooperEventOutput = 1 << 1,
+    kLooperEventError = 1 << 2,
+    kLooperEventHangup = 1 << 3,
+    kLooperEventInvalid = 1 << 4,
+};
 
 struct LooperEntry {
     int fd;
@@ -298,67 +325,172 @@ struct LooperEntry {
 
 struct ALooper {
     int refs;
+    bool shared;
     int wake_read;
     int wake_write;
-    LooperEntry entries[64];
+    LooperEntry entries[kMaxLooperEntries];
 };
 
 thread_local ALooper *g_looper = nullptr;
 pthread_mutex_t g_looper_lock = PTHREAD_MUTEX_INITIALIZER;
+ALooper *g_shared_looper = nullptr;
+bool g_shared_taken = false;
 
-ALooper *looper_create()
+ALooper *looper_create(bool shared)
 {
     ALooper *l = (ALooper *)calloc(1, sizeof(*l));
     if (!l) return nullptr;
+    l->wake_read = -1;
+    l->wake_write = -1;
     int p[2];
     if (pipe(p) == 0) {
         l->wake_read = p[0];
         l->wake_write = p[1];
+        // Both ends non-blocking: wake must never stall the caller, and the
+        // poller drains until EAGAIN.
         fcntl(l->wake_read, F_SETFL, fcntl(l->wake_read, F_GETFL) | O_NONBLOCK);
+        fcntl(l->wake_write, F_SETFL, fcntl(l->wake_write, F_GETFL) | O_NONBLOCK);
     }
     l->refs = 1;
+    l->shared = shared;
     return l;
+}
+
+// Caller holds g_looper_lock.
+ALooper *looper_shared_locked()
+{
+    if (!g_shared_looper) g_shared_looper = looper_create(true);
+    return g_shared_looper;
+}
+
+ALooper *looper_current()
+{
+    if (g_looper) return g_looper;
+    pthread_mutex_lock(&g_looper_lock);
+    ALooper *l = looper_shared_locked();
+    pthread_mutex_unlock(&g_looper_lock);
+    return l;
+}
+
+void looper_signal_wake(ALooper *l)
+{
+    if (!l || l->wake_write < 0) return;
+    char c = 1;
+    ssize_t n = write(l->wake_write, &c, 1);
+    (void)n;
+}
+
+short looper_events_to_poll(int events)
+{
+    short p = 0;
+    if (events & kLooperEventInput) p |= POLLIN;
+    if (events & kLooperEventOutput) p |= POLLOUT;
+    if (events & kLooperEventError) p |= POLLERR;
+    if (events & kLooperEventHangup) p |= POLLHUP;
+    if (events & kLooperEventInvalid) p |= POLLNVAL;
+    return p;
+}
+
+int looper_poll_to_events(short revents)
+{
+    int e = 0;
+    if (revents & POLLIN) e |= kLooperEventInput;
+    if (revents & POLLOUT) e |= kLooperEventOutput;
+    if (revents & POLLERR) e |= kLooperEventError;
+    if (revents & POLLHUP) e |= kLooperEventHangup;
+    if (revents & POLLNVAL) e |= kLooperEventInvalid;
+    return e;
 }
 
 ALooper *axiom_ALooper_prepare(int)
 {
-    if (!g_looper) g_looper = looper_create();
-    return g_looper;
+    if (g_looper) return g_looper;
+    pthread_mutex_lock(&g_looper_lock);
+    ALooper *shared = looper_shared_locked();
+    ALooper *l = nullptr;
+    if (shared && !g_shared_taken) {
+        g_shared_taken = true;
+        l = shared;
+    } else {
+        l = looper_create(false);
+    }
+    pthread_mutex_unlock(&g_looper_lock);
+    if (!l) l = shared;
+    g_looper = l;
+    return l;
 }
-ALooper *axiom_ALooper_forThread() { return g_looper; }
-void axiom_ALooper_acquire(ALooper *l) { if (l) ++l->refs; }
+
+ALooper *axiom_ALooper_forThread()
+{
+    if (g_looper) return g_looper;
+    pthread_mutex_lock(&g_looper_lock);
+    ALooper *l = looper_shared_locked();
+    pthread_mutex_unlock(&g_looper_lock);
+    return l;
+}
+
+// Loopers live for the thread/process lifetime (there is no thread-local
+// destructor to release the thread's reference).  Keep the reference count
+// for balanced acquire/release without allowing release to free a looper
+// another thread or the owning thread can still reach.
+void axiom_ALooper_acquire(ALooper *l)
+{
+    if (l) __atomic_add_fetch(&l->refs, 1, __ATOMIC_RELAXED);
+}
+
 void axiom_ALooper_release(ALooper *l)
 {
-    if (!l) return;
-    if (--l->refs == 0) {
-        if (l->wake_read >= 0) close(l->wake_read);
-        if (l->wake_write >= 0) close(l->wake_write);
-        free(l);
+    if (!l || l->shared) return;
+    int cur = __atomic_load_n(&l->refs, __ATOMIC_RELAXED);
+    while (cur > 1) {
+        if (__atomic_compare_exchange_n(&l->refs, &cur, cur - 1, false,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            return;
     }
 }
 
 int axiom_ALooper_addFd(ALooper *l, int fd, int ident, int events, void *callback,
                         void *data)
 {
+    if (!l) l = looper_current();
     if (!l) return -1;
+    int rc = -1;
     pthread_mutex_lock(&g_looper_lock);
-    for (size_t i = 0; i < 64; ++i) {
-        if (!l->entries[i].used) {
-            l->entries[i] = LooperEntry{fd, ident, events, callback, data, true};
-            pthread_mutex_unlock(&g_looper_lock);
-            return 1;
+    int slot = -1;
+    for (int i = 0; i < kMaxLooperEntries; ++i) {
+        if (l->entries[i].used && l->entries[i].fd == fd) {
+            slot = i;
+            break;
         }
     }
+    if (slot < 0) {
+        for (int i = 0; i < kMaxLooperEntries; ++i) {
+            if (!l->entries[i].used) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot >= 0) {
+        l->entries[slot] = LooperEntry{fd, ident, events, callback, data, true};
+        rc = 1;
+    }
     pthread_mutex_unlock(&g_looper_lock);
-    detail::logf("ALooper_addFd: table full");
-    return -1;
+    if (rc == 1) {
+        // Wake a poller that already built its fd set.
+        looper_signal_wake(l);
+    } else {
+        detail::logf("ALooper_addFd: table full");
+    }
+    return rc;
 }
 
 int axiom_ALooper_removeFd(ALooper *l, int fd)
 {
+    if (!l) l = looper_current();
     if (!l) return 0;
     pthread_mutex_lock(&g_looper_lock);
-    for (size_t i = 0; i < 64; ++i) {
+    for (int i = 0; i < kMaxLooperEntries; ++i) {
         if (l->entries[i].used && l->entries[i].fd == fd) {
             l->entries[i].used = false;
             pthread_mutex_unlock(&g_looper_lock);
@@ -371,60 +503,99 @@ int axiom_ALooper_removeFd(ALooper *l, int fd)
 
 void axiom_ALooper_wake(ALooper *l)
 {
-    if (l && l->wake_write >= 0) {
-        char c = 1;
-        (void)!write(l->wake_write, &c, 1);
-    }
+    if (!l) l = looper_current();
+    looper_signal_wake(l);
 }
 
-int axiom_ALooper_pollOnce(int timeout_ms, int *out_fd, int *out_events, void **out_data)
+int axiom_ALooper_pollOnce(int timeout_ms, int *out_fd, int *out_events,
+                           void **out_data)
 {
-    ALooper *l = g_looper;
-    if (!l) return -3;  // ALOOPER_POLL_TIMEOUT
+    ALooper *l = looper_current();
+    if (!l) return kLooperPollTimeout;
 
-    struct pollfd pfds[65];
-    LooperEntry *map[65];
+    struct pollfd pfds[kMaxLooperEntries + 1];
+    int fds[kMaxLooperEntries + 1];
     int n = 0;
-    pfds[n] = {l->wake_read, POLLIN, 0};
-    map[n++] = nullptr;
+    int wake_index = -1;
+    if (l->wake_read >= 0) {
+        wake_index = n;
+        pfds[n].fd = l->wake_read;
+        pfds[n].events = POLLIN;
+        pfds[n].revents = 0;
+        fds[n] = -1;
+        ++n;
+    }
     pthread_mutex_lock(&g_looper_lock);
-    for (size_t i = 0; i < 64; ++i) {
+    for (int i = 0; i < kMaxLooperEntries; ++i) {
         if (!l->entries[i].used) continue;
-        pfds[n] = {l->entries[i].fd, (short)(l->entries[i].events & 0xf), 0};
-        map[n++] = &l->entries[i];
+        pfds[n].fd = l->entries[i].fd;
+        pfds[n].events = looper_events_to_poll(l->entries[i].events);
+        pfds[n].revents = 0;
+        fds[n] = l->entries[i].fd;
+        ++n;
     }
     pthread_mutex_unlock(&g_looper_lock);
 
-    int r = poll(pfds, (nfds_t)n, timeout_ms);
-    if (r < 0) return -4;  // ALOOPER_POLL_ERROR
-    if (r == 0) return -3;  // ALOOPER_POLL_TIMEOUT
-    if (pfds[0].revents & POLLIN) {
-        char buf[16];
+    int r;
+    do {
+        r = poll(pfds, (nfds_t)n, timeout_ms);
+    } while (r < 0 && errno == EINTR);
+    if (r < 0) return kLooperPollError;
+    if (r == 0) return kLooperPollTimeout;
+
+    bool woke = false;
+    if (wake_index >= 0 && (pfds[wake_index].revents & POLLIN)) {
+        char buf[64];
         while (read(l->wake_read, buf, sizeof(buf)) > 0) {
         }
-        return -1;  // ALOOPER_POLL_WAKE
+        woke = true;
     }
-    for (int i = 1; i < n; ++i) {
-        if (!pfds[i].revents || !map[i]) continue;
-        int events = 0;
-        if (pfds[i].revents & POLLIN) events |= 1;
-        if (pfds[i].revents & POLLOUT) events |= 2;
-        if (pfds[i].revents & POLLERR) events |= 4;
-        if (pfds[i].revents & POLLHUP) events |= 8;
-        int ident = map[i]->ident;
-        int fd = map[i]->fd;
-        void *data = map[i]->data;
-        int (*cb)(int, int, void *) = (int (*)(int, int, void *))map[i]->callback;
+
+    for (int i = 0; i < n; ++i) {
+        if (i == wake_index) continue;
+        if (!pfds[i].revents) continue;
+        int fd = fds[i];
+        int events = looper_poll_to_events(pfds[i].revents);
+        int ident = 0;
+        void *callback = nullptr;
+        void *data = nullptr;
+        bool found = false;
+        pthread_mutex_lock(&g_looper_lock);
+        for (int k = 0; k < kMaxLooperEntries; ++k) {
+            if (l->entries[k].used && l->entries[k].fd == fd) {
+                ident = l->entries[k].ident;
+                callback = l->entries[k].callback;
+                data = l->entries[k].data;
+                found = true;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&g_looper_lock);
+        if (!found) continue;
+
+        if (callback) {
+            int (*cb)(int, int, void *) = (int (*)(int, int, void *))callback;
+            if (cb(fd, events, data) == 0) axiom_ALooper_removeFd(l, fd);
+            return kLooperPollCallback;
+        }
         if (out_fd) *out_fd = fd;
         if (out_events) *out_events = events;
         if (out_data) *out_data = data;
-        if (cb) {
-            cb(fd, events, data);
-            return -2;  // ALOOPER_POLL_CALLBACK
-        }
         return ident;
     }
-    return -3;
+
+    if (woke) return kLooperPollWake;
+    return kLooperPollTimeout;
+}
+
+int axiom_ALooper_pollAll(int timeout_ms, int *out_fd, int *out_events,
+                          void **out_data)
+{
+    int r;
+    while ((r = axiom_ALooper_pollOnce(timeout_ms, out_fd, out_events, out_data)) ==
+           kLooperPollCallback) {
+    }
+    return r;
 }
 
 // ======================================================================
@@ -489,6 +660,7 @@ const Symbol kAndroidSymbols[] = {
     AXIOM_SHIM("ALooper_removeFd", axiom_ALooper_removeFd),
     AXIOM_SHIM("ALooper_wake", axiom_ALooper_wake),
     AXIOM_SHIM("ALooper_pollOnce", axiom_ALooper_pollOnce),
+    AXIOM_SHIM("ALooper_pollAll", axiom_ALooper_pollAll),
 
     AXIOM_SHIM("ANativeWindow_fromSurface", axiom_ANativeWindow_fromSurface),
     AXIOM_SHIM("ANativeWindow_acquire", axiom_ANativeWindow_acquire),

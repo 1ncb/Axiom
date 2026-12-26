@@ -745,6 +745,212 @@ static void test_pthread_keys()
     CHECK(del(k1) == 0);
 }
 
+
+// ---------------------------------------------------------------------------
+// ALooper: per-thread loopers, shared fallback for unprepared threads, fd
+// callbacks, ALOOPER_EVENT_* translation, wake pipe drain and pollAll.
+// ---------------------------------------------------------------------------
+static int g_alooper_cb_calls;
+static int g_alooper_cb_events;
+static int g_alooper_cb_fd;
+static int g_alooper_cb_keep;
+
+static int alooper_test_callback(int fd, int events, void *data)
+{
+    ++g_alooper_cb_calls;
+    g_alooper_cb_fd = fd;
+    g_alooper_cb_events = events;
+    if (data) *(int *)data = 99;
+    return g_alooper_cb_keep;
+}
+
+struct AlooperThreadArg {
+    void *shared;
+    void *seen_for_thread;
+    void *prepared;
+};
+
+static void *alooper_thread(void *p)
+{
+    AlooperThreadArg *a = (AlooperThreadArg *)p;
+    auto prepare = sym<void *(*)(int)>("ALooper_prepare");
+    auto for_thread = sym<void *(*)()>("ALooper_forThread");
+    a->seen_for_thread = for_thread ? for_thread() : nullptr;
+    a->prepared = prepare ? prepare(0) : nullptr;
+    return nullptr;
+}
+
+struct AlooperPollArg {
+    int result;
+    int fd;
+    int events;
+    void *data;
+};
+
+static void *alooper_poll_thread(void *p)
+{
+    AlooperPollArg *a = (AlooperPollArg *)p;
+    a->fd = -1;
+    a->events = 0;
+    a->data = nullptr;
+    auto poll_once =
+        sym<int (*)(int, int *, int *, void **)>("ALooper_pollOnce");
+    a->result = poll_once ? poll_once(200, &a->fd, &a->events, &a->data) : -999;
+    return nullptr;
+}
+
+// Event bits as declared by Android's <android/looper.h>.
+static const int kAlooperEventInput = 1;
+static const int kAlooperEventOutput = 2;
+static const int kAlooperPollWake = -1;
+static const int kAlooperPollCallback = -2;
+static const int kAlooperPollTimeout = -3;
+
+static void test_alooper()
+{
+    auto prepare = sym<void *(*)(int)>("ALooper_prepare");
+    auto for_thread = sym<void *(*)()>("ALooper_forThread");
+    auto acquire = sym<void (*)(void *)>("ALooper_acquire");
+    auto release = sym<void (*)(void *)>("ALooper_release");
+    auto add_fd = sym<int (*)(void *, int, int, int, void *, void *)>("ALooper_addFd");
+    auto remove_fd = sym<int (*)(void *, int)>("ALooper_removeFd");
+    auto wake = sym<void (*)(void *)>("ALooper_wake");
+    auto poll_once =
+        sym<int (*)(int, int *, int *, void **)>("ALooper_pollOnce");
+    auto poll_all =
+        sym<int (*)(int, int *, int *, void **)>("ALooper_pollAll");
+    CHECK(prepare && for_thread && acquire && release && add_fd && remove_fd &&
+          wake && poll_once && poll_all);
+    if (!prepare || !for_thread || !acquire || !release || !add_fd ||
+        !remove_fd || !wake || !poll_once || !poll_all)
+        return;
+
+    // An unprepared thread must still get a usable looper (ProsperoBlox shares
+    // the first looper instead of returning NULL like the old Axiom shim).
+    void *shared = for_thread();
+    CHECK(shared != nullptr);
+    if (!shared) return;
+    CHECK(for_thread() == shared);
+    CHECK(prepare(0) == shared);
+    CHECK(prepare(0) == shared);
+    acquire(shared);
+    release(shared);
+
+    // A later thread that prepares gets its own looper, while a thread that
+    // never prepares still sees the shared one.
+    AlooperThreadArg ta;
+    memset(&ta, 0, sizeof(ta));
+    ta.shared = shared;
+    pthread_t t;
+    CHECK(pthread_create(&t, nullptr, alooper_thread, &ta) == 0);
+    CHECK(pthread_join(t, nullptr) == 0);
+    CHECK(ta.seen_for_thread == shared);
+    CHECK(ta.prepared != nullptr);
+    CHECK(ta.prepared != shared);
+
+    // pollOnce from an unprepared thread uses the shared looper too.
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    int data = 7;
+    CHECK(add_fd(shared, pfd[0], 42, kAlooperEventInput, nullptr, &data) == 1);
+    CHECK(write(pfd[1], "x", 1) == 1);
+    AlooperPollArg pa;
+    memset(&pa, 0, sizeof(pa));
+    CHECK(pthread_create(&t, nullptr, alooper_poll_thread, &pa) == 0);
+    CHECK(pthread_join(t, nullptr) == 0);
+    CHECK(pa.result == 42);
+    CHECK(pa.fd == pfd[0]);
+    CHECK((pa.events & kAlooperEventInput) != 0);
+    CHECK(pa.data == &data);
+
+    // Same-thread pollOnce and input event translation.
+    int out_fd = -1;
+    int out_events = 0;
+    void *out_data = nullptr;
+    int r = poll_once(200, &out_fd, &out_events, &out_data);
+    CHECK(r == 42);
+    CHECK(out_fd == pfd[0]);
+    CHECK((out_events & kAlooperEventInput) != 0);
+    CHECK(out_data == &data);
+    char byte;
+    CHECK(read(pfd[0], &byte, 1) == 1);
+    CHECK(poll_once(0, &out_fd, &out_events, &out_data) == kAlooperPollTimeout);
+    CHECK(remove_fd(shared, pfd[0]) == 1);
+    CHECK(remove_fd(shared, pfd[0]) == 0);
+    close(pfd[0]);
+    close(pfd[1]);
+
+    // ALOOPER_EVENT_OUTPUT is bit 2, which is POLLPRI if passed through
+    // untranslated; a writable pipe must report OUTPUT (bit 2 are user events).
+    CHECK(pipe(pfd) == 0);
+    int out_data2 = 8;
+    CHECK(add_fd(shared, pfd[1], 43, kAlooperEventOutput, nullptr, &out_data2) == 1);
+    r = poll_once(200, &out_fd, &out_events, &out_data);
+    CHECK(r == 43);
+    CHECK(out_fd == pfd[1]);
+    CHECK((out_events & kAlooperEventOutput) != 0);
+    CHECK(out_data == &out_data2);
+    CHECK(remove_fd(shared, pfd[1]) == 1);
+    close(pfd[0]);
+    close(pfd[1]);
+
+    // Callback returning 0 removes the fd; returning nonzero keeps it.
+    CHECK(pipe(pfd) == 0);
+    int cbdata = 0;
+    g_alooper_cb_calls = 0;
+    g_alooper_cb_events = 0;
+    g_alooper_cb_fd = -1;
+    g_alooper_cb_keep = 0;
+    CHECK(add_fd(shared, pfd[0], 44, kAlooperEventInput,
+                 (void *)alooper_test_callback, &cbdata) == 1);
+    CHECK(write(pfd[1], "y", 1) == 1);
+    r = poll_once(200, nullptr, nullptr, nullptr);
+    CHECK(r == kAlooperPollCallback);
+    CHECK(g_alooper_cb_calls == 1);
+    CHECK(g_alooper_cb_fd == pfd[0]);
+    CHECK((g_alooper_cb_events & kAlooperEventInput) != 0);
+    CHECK(cbdata == 99);
+    // Callback returned 0, so the still-readable fd must have been removed.
+    CHECK(poll_once(0, nullptr, nullptr, nullptr) == kAlooperPollTimeout);
+    CHECK(remove_fd(shared, pfd[0]) == 0);
+    CHECK(read(pfd[0], &byte, 1) == 1);
+    close(pfd[0]);
+    close(pfd[1]);
+
+    CHECK(pipe(pfd) == 0);
+    g_alooper_cb_calls = 0;
+    g_alooper_cb_keep = 1;
+    CHECK(add_fd(shared, pfd[0], 45, kAlooperEventInput,
+                 (void *)alooper_test_callback, nullptr) == 1);
+    CHECK(write(pfd[1], "z", 1) == 1);
+    CHECK(poll_once(200, nullptr, nullptr, nullptr) == kAlooperPollCallback);
+    CHECK(poll_once(200, nullptr, nullptr, nullptr) == kAlooperPollCallback);
+    CHECK(g_alooper_cb_calls == 2);
+    CHECK(remove_fd(shared, pfd[0]) == 1);
+    CHECK(poll_once(0, nullptr, nullptr, nullptr) == kAlooperPollTimeout);
+    CHECK(read(pfd[0], &byte, 1) == 1);
+    close(pfd[0]);
+    close(pfd[1]);
+
+    // pollAll processes callbacks until a non-callback result is returned.
+    CHECK(pipe(pfd) == 0);
+    g_alooper_cb_calls = 0;
+    g_alooper_cb_keep = 0;
+    CHECK(add_fd(shared, pfd[0], 46, kAlooperEventInput,
+                 (void *)alooper_test_callback, nullptr) == 1);
+    CHECK(write(pfd[1], "w", 1) == 1);
+    CHECK(poll_all(200, nullptr, nullptr, nullptr) == kAlooperPollTimeout);
+    CHECK(g_alooper_cb_calls == 1);
+    CHECK(read(pfd[0], &byte, 1) == 1);
+    close(pfd[0]);
+    close(pfd[1]);
+
+    // Wake is delivered once and the wake pipe is drained.
+    wake(shared);
+    CHECK(poll_once(200, nullptr, nullptr, nullptr) == kAlooperPollWake);
+    CHECK(poll_once(0, nullptr, nullptr, nullptr) == kAlooperPollTimeout);
+}
+
 int main()
 {
     test_duplicates();
@@ -760,6 +966,7 @@ int main()
     test_mmap_anon_guest_contract();
     test_guest_cwd();
     test_dl();
+    test_alooper();
     test_coverage();
     if (g_failures) {
         printf("RESULT: FAIL (%d checks)\n", g_failures);
