@@ -276,12 +276,22 @@ int axiom_sem_post(void *g)
 }
 
 // ---- attributes --------------------------------------------------------
+// Guest Bionic attributes are opaque 56-byte objects; the shim stores a
+// pointer to this heap record in the first eight bytes. The default guest
+// stack is 1 MiB (the same value Bionic's pthread_attr_init reports), which
+// must also apply to pthread_create(..., attr=NULL): Orbis's native default
+// is only 64 KiB, so leaving attr=NULL to the host produced 64 KiB worker
+// threads (P4 run 13). guardsize_set distinguishes an unset guard size (leave
+// the host's default guard page alone) from an explicit guest guardsize=0.
+constexpr size_t kDefaultGuestStackSize = 1024 * 1024;
+
 struct HostAttr {
     size_t stacksize;
     int detachstate;
     int policy;
     int sched_priority;
-    int guardsize;
+    size_t guardsize;
+    bool guardsize_set;
 };
 
 static_assert(sizeof(HostAttr) <= AX_SIZEOF_PTHREAD_ATTR_T, "pthread_attr_t too small");
@@ -297,9 +307,11 @@ int axiom_attr_init(void *g)
 {
     HostAttr *a = (HostAttr *)calloc(1, sizeof(*a));
     if (!a) return ENOMEM;
-    a->stacksize = 1024 * 1024;
+    a->stacksize = kDefaultGuestStackSize;
     a->detachstate = 0;  // PTHREAD_CREATE_JOINABLE
     a->policy = 0;
+    a->guardsize = 0;
+    a->guardsize_set = false;
     __atomic_store_n((HostAttr **)g, a, __ATOMIC_RELEASE);
     return 0;
 }
@@ -326,7 +338,7 @@ int axiom_attr_getdetachstate(const void *g, int *state)
 int axiom_attr_setstacksize(void *g, size_t size)
 {
     HostAttr *a = attr_for(g);
-    if (!a) return EINVAL;
+    if (!a || size < AX_PTHREAD_STACK_MIN) return EINVAL;
     a->stacksize = size;
     return 0;
 }
@@ -342,6 +354,14 @@ int axiom_attr_setguardsize(void *g, size_t size)
     HostAttr *a = attr_for(g);
     if (!a) return EINVAL;
     a->guardsize = size;
+    a->guardsize_set = true;
+    return 0;
+}
+int axiom_attr_getguardsize(const void *g, size_t *size)
+{
+    HostAttr *a = attr_for((void *)g);
+    if (!a || !size) return EINVAL;
+    *size = a->guardsize;
     return 0;
 }
 int axiom_attr_setschedparam(void *g, const struct sched_param *p)
@@ -393,11 +413,18 @@ int axiom_pthread_create(uintptr_t *thread, const void *attr, void *(*fn)(void *
     t->arg = arg;
 
     pthread_attr_t ha;
-    pthread_attr_init(&ha);
-    // attr == NULL means default attributes; attr_for(NULL) would fault.
+    if (pthread_attr_init(&ha) != 0) {
+        free(t);
+        return ENOMEM;
+    }
+    // attr == NULL means the guest's default attributes (1 MiB stack), not
+    // the host's native default. attr_for(NULL) would fault.
     HostAttr *a = attr ? attr_for((void *)attr) : nullptr;
-    if (a) {
-        if (a->stacksize) pthread_attr_setstacksize(&ha, a->stacksize);
+    size_t stacksize = (a && a->stacksize) ? a->stacksize : kDefaultGuestStackSize;
+    int attr_rc = pthread_attr_setstacksize(&ha, stacksize);
+    if (attr_rc == 0 && a && a->guardsize_set)
+        attr_rc = pthread_attr_setguardsize(&ha, a->guardsize);
+    if (attr_rc == 0 && a) {
         pthread_attr_setdetachstate(&ha,
                                    a->detachstate ? PTHREAD_CREATE_DETACHED
                                                   : PTHREAD_CREATE_JOINABLE);
@@ -407,6 +434,11 @@ int axiom_pthread_create(uintptr_t *thread, const void *attr, void *(*fn)(void *
             sp.sched_priority = a->sched_priority;
             pthread_attr_setschedparam(&ha, &sp);
         }
+    }
+    if (attr_rc != 0) {
+        pthread_attr_destroy(&ha);
+        free(t);
+        return attr_rc;
     }
     pthread_t h;
     int rc = pthread_create(&h, &ha, thread_trampoline, t);
@@ -467,6 +499,11 @@ int axiom_pthread_getattr_np(uintptr_t t, void *gattr)
     int detach = 0;
     pthread_attr_getdetachstate(&ha, &detach);
     if (a) a->detachstate = (detach == PTHREAD_CREATE_DETACHED) ? 1 : 0;
+    size_t guardsize = 0;
+    if (a && pthread_attr_getguardsize(&ha, &guardsize) == 0) {
+        a->guardsize = guardsize;
+        a->guardsize_set = true;
+    }
     pthread_attr_destroy(&ha);
     return 0;
 }
@@ -725,6 +762,7 @@ const Symbol kPthreadSymbols[] = {
     AXIOM_SHIM("pthread_attr_setstacksize", axiom_attr_setstacksize),
     AXIOM_SHIM("pthread_attr_getstacksize", axiom_attr_getstacksize),
     AXIOM_SHIM("pthread_attr_setguardsize", axiom_attr_setguardsize),
+    AXIOM_SHIM("pthread_attr_getguardsize", axiom_attr_getguardsize),
     AXIOM_SHIM("pthread_attr_setschedparam", axiom_attr_setschedparam),
     AXIOM_SHIM("pthread_attr_getschedparam", axiom_attr_getschedparam),
     AXIOM_SHIM("pthread_attr_getstack", axiom_attr_getstack),

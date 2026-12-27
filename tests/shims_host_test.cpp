@@ -993,6 +993,119 @@ static void test_pthread_null_attr()
     }
 }
 
+struct StackProbe {
+    size_t stacksize;
+    size_t guardsize;
+};
+
+static void *stack_probe_worker(void *p)
+{
+    StackProbe *out = (StackProbe *)p;
+    pthread_attr_t a;
+    if (pthread_getattr_np(pthread_self(), &a) == 0) {
+        size_t ss = 0, gs = 0;
+        if (pthread_attr_getstacksize(&a, &ss) == 0) out->stacksize = ss;
+        if (pthread_attr_getguardsize(&a, &gs) == 0) out->guardsize = gs;
+        pthread_attr_destroy(&a);
+    }
+    return nullptr;
+}
+
+static void test_pthread_attr_sizes()
+{
+    auto init = sym<int (*)(void *)>("pthread_attr_init");
+    auto destroy = sym<int (*)(void *)>("pthread_attr_destroy");
+    auto setstack = sym<int (*)(void *, size_t)>("pthread_attr_setstacksize");
+    auto getstack = sym<int (*)(const void *, size_t *)>("pthread_attr_getstacksize");
+    auto setguard = sym<int (*)(void *, size_t)>("pthread_attr_setguardsize");
+    auto getguard = sym<int (*)(const void *, size_t *)>("pthread_attr_getguardsize");
+    auto create = sym<int (*)(uintptr_t *, const void *, void *(*)(void *), void *)>(
+        "pthread_create");
+    auto join = sym<int (*)(uintptr_t, void **)>("pthread_join");
+    CHECK(init && destroy && setstack && getstack && setguard && getguard &&
+          create && join);
+    if (!init || !destroy || !setstack || !getstack || !setguard || !getguard ||
+        !create || !join)
+        return;
+
+    alignas(16) unsigned char attr[AX_SIZEOF_PTHREAD_ATTR_T];
+    memset(attr, 0, sizeof(attr));
+    CHECK(init(attr) == 0);
+    size_t ss = 0, gs = 123;
+    CHECK(getstack(attr, &ss) == 0);
+    CHECK(ss == 1024 * 1024);
+    CHECK(getguard(attr, &gs) == 0);
+    CHECK(gs == 0);
+    CHECK(setguard(nullptr, 4096) == EINVAL);
+    CHECK(setstack(nullptr, 1024 * 1024) == EINVAL);
+
+    // Bionic rejects stack sizes below its minimum; the stored size is unchanged.
+    CHECK(setstack(attr, 1024) == EINVAL);
+    CHECK(getstack(attr, &ss) == 0 && ss == 1024 * 1024);
+
+    // NULL attr means the guest default stack (1 MiB), not the host default
+    // (64 KiB on Orbis; larger on Linux). The host guard page is left intact.
+    StackProbe p;
+    uintptr_t t = 0;
+    memset(&p, 0, sizeof(p));
+    CHECK(create(&t, nullptr, stack_probe_worker, &p) == 0);
+    if (t) {
+        CHECK(join(t, nullptr) == 0);
+        // Host pthread_getattr_np may report the mapping size (requested
+        // stack +/- guard/TLS adjustments), but it stays near 1 MiB rather
+        // than the 64 KiB Orbis default or an 8 MiB host default.
+        CHECK(p.stacksize >= 1024 * 1024 - 16 * 1024);
+        CHECK(p.stacksize <= 1024 * 1024 + 16 * 1024);
+        CHECK(p.guardsize > 0);
+    }
+    size_t default_observed = p.stacksize;
+
+    // An initialised guest attr defaults to the same 1 MiB stack and does not
+    // disable the host guard page just because no guardsize was set.
+    memset(&p, 0, sizeof(p));
+    t = 0;
+    CHECK(create(&t, attr, stack_probe_worker, &p) == 0);
+    if (t) {
+        CHECK(join(t, nullptr) == 0);
+        CHECK(p.stacksize >= 1024 * 1024 - 16 * 1024);
+        CHECK(p.stacksize <= 1024 * 1024 + 16 * 1024);
+        CHECK(p.guardsize > 0);
+    }
+
+    // Explicit stacksize and guardsize reach pthread_create's host attr.
+    CHECK(setstack(attr, 256 * 1024) == 0);
+    CHECK(setguard(attr, 64 * 1024) == 0);
+    CHECK(getstack(attr, &ss) == 0 && ss == 256 * 1024);
+    CHECK(getguard(attr, &gs) == 0 && gs == 64 * 1024);
+    memset(&p, 0, sizeof(p));
+    t = 0;
+    CHECK(create(&t, attr, stack_probe_worker, &p) == 0);
+    if (t) {
+        CHECK(join(t, nullptr) == 0);
+        CHECK(p.stacksize >= 256 * 1024 - 16 * 1024);
+        CHECK(p.stacksize <= 256 * 1024 + 64 * 1024 + 16 * 1024);
+        CHECK(p.stacksize < default_observed);
+        CHECK(p.guardsize == 64 * 1024);
+    }
+
+    // An explicit guest guardsize of 0 (no guard page) is propagated too.
+    CHECK(setguard(attr, 0) == 0);
+    CHECK(getguard(attr, &gs) == 0 && gs == 0);
+    memset(&p, 0, sizeof(p));
+    t = 0;
+    CHECK(create(&t, attr, stack_probe_worker, &p) == 0);
+    if (t) {
+        CHECK(join(t, nullptr) == 0);
+        CHECK(p.stacksize >= 256 * 1024 - 16 * 1024);
+        CHECK(p.stacksize <= 256 * 1024 + 16 * 1024);
+        CHECK(p.guardsize == 0);
+    }
+
+    CHECK(destroy(attr) == 0);
+    CHECK(getstack(attr, &ss) == EINVAL);
+    CHECK(getguard(attr, &gs) == EINVAL);
+}
+
 struct CondArg {
     int (*signal)(void *);
     int (*lock)(void *);
@@ -1659,6 +1772,7 @@ int main()
     test_futex_wake_counts();
     test_futex_bitsets_and_realtime();
     test_pthread_null_attr();
+    test_pthread_attr_sizes();
     test_cond();
     test_pthread_keys();
     test_eventfd_epoll();
