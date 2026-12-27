@@ -1,225 +1,220 @@
 # HANDOFF
 
 ## Stage
-Phase 4: fake JavaVM/JNIEnv bring-up | status: **WAITING FOR CONSOLE RUN 13 (CI artifact ready)**
+Phase 4: fake JavaVM/JNIEnv bring-up | status: **WAITING FOR CONSOLE RUN 14 (CI artifact ready)**
 
 ## Summary
-P4 run 12 (supplied repo-root `P4.log` 208,336 bytes / 2,894 lines and
-`P4.heartbeat` 1,869 bytes / 17 lines; no `last_step.txt`) verified the
-run-11 fixes and then died silently again.  There was no `SIGNAL`, `RESULT`,
-exit line, or `HB stopped`; the last log line (2894) was
-`JNI: GetFieldID com/google/androidgamesdk/gametextinput/State.selectionEndI -> slot 2`,
-and the heartbeat ended at
-`HB 17 s alive step=step 6: GameActivity.initializeNativeCode stuck=1s guard=5/5 samples=3`.
+P4 run 13 (supplied `~/P4.log` 215,551 bytes / 2,912 lines, sha256
+`105e9520305c335c695c5b040e5b80fb444207a883849c1e2b9f4d64ffebc67e`;
+`~/P4.heartbeat` 1,876 bytes, sha256
+`0344c0d1f91c1fa6a0e04a68f059395f3c3c46b648131a9eabd2080c1bf840cc`,
+both mtime 2026-12-27 11:13; no `last_step.txt` was present) verified the
+run-12 fixes, reached NativeEngine initialization, and died in a real
+`SIGSEGV` on a worker thread.  The repo-root `P4.log` / `P4.heartbeat` are
+older run-12 copies and must not be overwritten or cited as run 13.
 
-Run 12 verified:
-- Process-wide canary/TLS: two guest threads logged
-  `thread start: tid=36523266752 self=0x880f4d2c0 ... fs28_new=0x361428b1273300 guard=0x361428b1273300`
-  and `thread start: tid=36523267904 ... fs28_new=0x361428b1273300 guard=0x361428b1273300`
-  (matching canary, no `__stack_chk_fail`).
-- JNI attach path: `JNI: vm->AttachCurrentThread -> env=0x4f1268 call#1`.
-- Progress to `[android_log] Roblox: ... [android_main] Create a new NativeEngine:`,
-  `[FLog::NativeEngine] initializing.`, and the GameTextInput JNI lookups.
-- No `syscall(202) -> ENOSYS` appeared in the run-12 log.
-- Run-12 exposed three concrete fake-JNI gaps:
-  - Locale (lines 2873-2877): SDK 33 selected
-    `Configuration.getLocales()` (UNIMPLEMENTED, returned NULL), then
-    `LocaleList.size()` (UNIMPLEMENTED, stub returned 0); native therefore
-    skipped the locale loop at this point, but a non-null list would call
-    `LocaleList.get(i)` and `Locale.getLanguage()/getScript()/getCountry()/
-    getVariant()`, passing each result straight to `GetStringUTFChars` +
-    `strlen` with no null check (verified by disassembling libroblox helper
-    `0x2c7e030`).  Locale getters must return non-null strings.
-  - GameTextInput State (lines 2879, 2892-2894): native resolved
-    `State.text`/`selectionStart`/`selectionEnd` fields (slots 0/1/2) and
-    later reads them via `GetStringUTFLength/GetStringUTFChars/GetIntField`;
-    the fake object had zeroed fields (NULL `text`) by default and its
-    `State.<init>(String;IIII)V` constructor did not copy arguments into
-    fields.
-  - InputConnection (lines 2882, 2884, 2888-2889): native resolved
-    `setState(State)V`, `setSoftKeyboardActive(ZI)V`, `restartInput()V`;
-    any invocation would have hit the unimplemented-method fallback.
+Run-13 facts verified from the log and the exact CI ELF (`spike_p4.elf` sha256
+`6b7790304c2c0c32ac7c338c2a9b38e622fa67bf66a9a031291d5e7f6308da30`, downloaded
+under `/data/data/com.termux/files/usr/tmp/opencode/run13`):
+- Process-wide canary/TLS and real stack reporting worked: main thread
+  `36523263296` had `stack=0x7eedfc000 size=2097152`; the faulting worker
+  `36523266752` had `stack=0x7eeca0000 size=1048576`;
+  a third guest thread `36523267904` had `stack=0x7eec8c000 size=65536`.
+  All logged matching `fs28_new=guard=0x36e9b1ef1da300` and `altstack=ok`.
+- Locale and GameTextInput/InputConnection stubs proceeded without
+  `UNIMPLEMENTED` spam; the faulting worker logged
+  `[android_main] Create a new NativeEngine:`, bind `DataModel services...`,
+  `[FLog::NativeEngine] initializing.`, and
+  `JNI: vm->GetEnv(version=0x10006) -> env=0x4dd278 call#10`.
+- The third thread started during that initialization and logged
+  `JNI: vm->AttachCurrentThread -> env=0x4dd278 call#1`.
+- The fatal signal was:
+  `SIGNAL: caught SIGSEGV tag=P4`, `fault address=0x7eec9fff8`, `si_code=0x2`,
+  `rip=0x42c205 (spike_p4.elf+0x2c205)`,
+  `rsp=0x7eeca0000 rbp=0x7eeca0020`, `rax=0x2 rdi=0x0`, `rsi=0x0`.
+  `rsp` equals the faulting worker's stack base `0x7eeca0000`, and the fault
+  address is 8 bytes below it (the guard page): the worker exhausted its
+  1 MiB stack.
+- Symbolization against the exact run-13 ELF resolves `0x2c205` to
+  `axiom::shim::(anonymous namespace)::axiom_getspecific(unsigned int)` at its
+  call to `key_vals_get()` (`src/shims/pthread_shims.cpp`); `rdi=0` is key 0.
+  The deeper recursive/deep caller chain that consumed the stack is **not**
+  recoverable from the run-13 log (it had no bounded rbp backtrace).
 
-Task 1 fixes (commit `e6d21fd`, 16 files, +802/-74) make the next silent
-death visible rather than guessing at run 12's cause:
-- **Per-thread alternate signal stacks** (`src/signal_guard.{h,cpp}`,
-  `src/shims/runtime_shims.cpp`, `src/android/fake_jni.cpp`): each guest
-  thread gets its own 64 KiB + 16 KiB runtime-allocated, 16 KiB-aligned,
-  pre-touched altstack (also installed from `signal_guard_install()`),
-  tracked in a guarded heap list by thread id and freed in `thread_fini()`
-  only when it is the active altstack.  The static `alt_stack_storage`
-  `.bss` buffer was removed to avoid the P4 run-4 `.bss` alignment
-  under-mapping.  `thread_init()` now reports the real pthread stack base and
-  size (`pthread_getattr_np`/`pthread_attr_getstack`) plus
-  `altstack=... sp=... alt_size=... alt_err=...`.
-- **Thread-id logging**: shim `log`/`logf` and fake-JNI `slog` lines now
-  start with `[tid=<id>] `; JNI, signal, and exit-path lines carry the
-  thread id.
-- **Exit-path logging**: `pthread_exit`, `exit`, `_exit`, `_Exit`, `abort`,
-  `quick_exit`, and `at_quick_exit` log tid/path; `raise`, `sigaction`,
-  `signal`, `sigaltstack` shims log tid/path; guest signal-handler
-  replacement warns even for reset to `SIG_DFL`/`SIG_IGN`;
-  `axiom_assert`/`__android_log_assert`/`__stack_chk_fail` log explicit
-  `-> abort()` branches.
-- **Signal-handler safety**: the guard logs a nested fault inside the guard
-  handler and logs `default re-raise returned; calling _exit(128+sig)` when
-  re-raise returns, so the fallback path is visible.
-- **Orbis ABI fixes** (`src/shims/bionic_abi.cpp`, `internal.h`,
-  `libc_shims.cpp`): FreeBSD signal numbers (e.g. SIGBUS=10, SIGUSR1=30),
-  FreeBSD `SA_*` bits, and the 24-byte Orbis `stack_t` layout
-  (`sp@0, size@8, flags@16`).
-- Host tests now link `signal_guard.cpp` into `shims_host_test`, link
-  `signal_guard_host_test` with `-pthread`, and cover the new logging and
-  per-thread altstack/exit behavior.  All five host test binaries PASS.
+Task 1 (`5c09787`) makes stack exhaustion diagnosable without faulting inside
+the handler:
+- `src/signal_guard.{h,cpp}`: lock-free fixed per-thread stack-window registry
+  (`kMaxStackWindows=256`, keyed by `thread_key()`), bounded `rbp` frame walk
+  (`kMaxWalkFrames=32`, every read checked against the thread's readable stack
+  window), x86_64/aarch64/Orbis `regs_from` support, automatic window
+  registration from `signal_guard_ensure_thread_altstack`, and explicit
+  `signal_guard_set_thread_stack` / `_clear_thread_stack` /
+  `_get_thread_stack` APIs.  On non-Orbis hosts the window is derived from
+  `/proc/self/maps` or `pthread_attr_getstack` minus the guard page so the
+  handler never probes the guard page.
+- `tests/signal_guard_host_test.cpp`: registry, bad-rbp, guard-rbp, fake
+  chain, real 64 KiB overflow, SIGUSR1 sampler, and bounded frame tests.
 
-Task 2 fixes (commit `019e7bb`, 2 files, +136):
-- `src/android/fake_jni.cpp`: `Configuration.getLocales()` returns a
-  non-null `LocaleList` (one `java/util/Locale`); `LocaleList.size()`/`get`
-  work via the list model; Locale getters return non-null strings
-  `getLanguage()="en"`, `getScript()=""`, `getCountry()="US"`,
-  `getVariant()=""` (matches the shims' `ro.product.locale=en-US`).
-- GameTextInput `State` defaults: non-null empty `text` string and zero
-  `selectionStart`/`selectionEnd`/`composingRegionStart`/
-  `composingRegionEnd`; `State.<init>(String;IIII)V` copies its arguments
-  into the fields (falling back to empty/non-null text if needed).
-- `InputConnection.setState(State)V`, `setSoftKeyboardActive(ZI)V`, and
-  `restartInput()V` are safe no-op stubs (no unimplemented-method fallback).
-- `tests/fake_jni_host_test.cpp`: exercises the locale chain, State field
-  defaults and constructor, and InputConnection callbacks, and asserts that
-  none of these increments `unimplemented_count()`.
+Task 2 (`088e0e9`, test cleanup `c6e09ff`, x86_64 test frame fix `129688f`)
+fixes the stack default and guard-size gap:
+- `src/shims/pthread_shims.cpp`: `HostAttr` initialized with guest default
+  `kDefaultGuestStackSize = 1 MiB`; `pthread_create` applies that default to
+  `attr == NULL` and uninitialized guest attrs instead of forwarding to
+  Orbis's 64 KiB host default.  `guardsize_set` distinguishes unset guard
+  size from explicit 0; guest `pthread_attr_setguardsize` now propagates to
+  host `pthread_attr_setguardsize`; `pthread_attr_getguardsize` was added and
+  registered; `pthread_attr_setstacksize` rejects sizes below
+  `AX_PTHREAD_STACK_MIN` (16 KiB); `pthread_getattr_np` reports guard size.
+- `tests/shims_host_test.cpp`: NULL-attr and initialized-attr default stack
+  checks, explicit >1 MiB stack with explicit guard sizes, 0 guard size,
+  invalid stack sizes, and host attr propagation.  `c6e09ff` makes the test
+  allocator-independent (tests 2 MiB / 3 MiB explicit stacks) after glibc's
+  stack cache reused a 1 MiB block on CI.
+
+Run-13 Task 3 stack-derivation audit:
+- Android/Bionic guest default used by the shim is 1 MiB (`HostAttr` init
+  value, `AX_PTHREAD_STACK_MIN=16384`); Orbis's native pthread default is
+  64 KiB (measured by orbis-ports, recorded in `docs/GRAPHICS.md`,
+  `docs/SPIKES.md`, `PROJECT_SPEC.md`).
+- Before Task 2 the shim honored initialized attrs' `stacksize`, but not
+  `attr == NULL` (it left host attr at Orbis's 64 KiB default), and it stored
+  `guardsize` without propagating it or exposing `getguardsize`.
+- Static scan of the user's `libroblox.so` found 55 direct
+  `callq pthread_create@plt` sites in 47 functions. 46 pass NULL attr (or
+  zeroed attr) and therefore requested the 64 KiB host default under the old
+  shim; 9 pass a non-NULL attr. Explicit non-NULL stack sizes found are
+  2 MiB (`0x2c81fa2`, `0x2c8886e`), 2,000,000 bytes (`0x4474b21`),
+  128 KiB (`0x68bd4d3`/`0x68bd52e`), and a dynamic wrapper
+  `0x2e59db6` (`r9d + 0x8000`, called only from `0x2e53311`). No direct site
+  explicitly requests 65536 bytes; the run-13 64 KiB thread is consistent
+  with a NULL-attr guest `pthread_create` inheriting Orbis's default.
+  The exact libroblox call site that created thread `36523267904` is **not
+  proven** from the stripped binary (the log had no pthread return address or
+  caller trace).  After Task 2 all NULL-attr/uninit-attr sites get 1 MiB.
 
 ## Repo state
 - GitHub repo: `1ncb/Axiom`, branch `main`.
-- Code commits since run-12 source (`4a2b871`): `e6d21fd` (Task 1:
-  per-thread altstack, tid logging, exit-path traces, signal/ABI fixes) and
-  `019e7bb` (Task 2: locale, GameTextInput State, InputConnection defaults).
-  This archive/handoff/docs update is a separate docs commit on top.
-- Local host tests (`make -C tests run`, Termux aarch64 after `019e7bb`):
-  all five binaries PASS locally (`shims_host_test` `RESULT: PASS` with
-  per-thread `stack=`/`altstack=ok` lines and matching guards,
-  `fake_jni_host_test: PASS (unimplemented=0)`, `loader_host_test: PASS`,
-  `asset_layout_host_test: PASS`, `signal_guard_host_test: RESULT: PASS`).
-- No OpenOrbis compiler is installed on the Termux host; Task 1/2 changed
-  source was checked against the toolchain headers/symbols, and CI compiled
-  the Orbis targets successfully in run `52085169033`.
-- CI: **GREEN** - run `52085169033` on `019e7bb`; jobs `build`,
-  `s1v-vulkan`, `s3-tls` all succeeded.  Build log confirms all five host
-  test binaries PASS on x86_64.
-- Artifact `Axiom` (build job), artifact id `17966785118`, 24,908,994 bytes,
-  downloaded and inspected under
-  `/data/data/com.termux/files/usr/tmp/opencode/run13`:
+- Code commits since run-13 source (`019e7bb`): `5c09787` (Task 1 bounded
+  stack-window backtrace), `088e0e9` (Task 2 guest stack default + guard
+  propagation), `c6e09ff` (allocator-independent pthread host test), `129688f`
+  (x86_64 GCC frame-pointer host test fix).  This archive/handoff/docs update
+  is a separate docs commit on top.
+- `make -C tests run` on the Termux aarch64 host: all five host binaries PASS
+  (`shims_host_test`, `fake_jni_host_test: PASS (unimplemented=0)`,
+  `loader_host_test`, `asset_layout_host_test`, `signal_guard_host_test`).
+- CI: **GREEN** — run `52120341180` on `129688f`; jobs `build`,
+  `s1v-vulkan`, `s3-tls` all succeeded. The `build` log confirms the host
+  shim tests on x86_64 PASS (`RESULT: PASS`, `fake_jni_host_test: PASS
+  (unimplemented=0)`, `loader_host_test: PASS`, `asset_layout_host_test:
+  PASS`, `RESULT: PASS`).
+- Artifact `Axiom` id `17979284995`, 24,911,858 bytes, downloaded under
+  `/data/data/com.termux/files/usr/tmp/opencode/run14` (from run
+  `52120341180`):
   - `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`, 6,619,136 bytes, sha256
+    `73772f46ddc3fdc9e347761fb7c4cde73fca7ceb67dc07b6111df95f9f055c09`
+    — the run-14 P4 console package.
+  - `build/eboot.bin`, 952,784 bytes, sha256
+    `1824636f6448a3996ea612e261fcd0c1fe0d10f5326a74522f74fda5bedd8434`.
+  - `spikes/P4/build/obj/spike_p4.elf`, 1,303,616 bytes, sha256
+    `c34e61f968559f32ab8213b28758909ec68079ceda50166b4add0c4ddc77647d`
+    — use this exact CI ELF for symbolizing run 14.
+  - Also in artifact: `IV0000-AXIM00001_00-AXIOMPS400000000.pkg` sha256
+    `3b88a74523b42be4605d1338c06ee554bb54c90c946c206bdef29ea78de2757c`,
+    `IV0000-AXIS00001_00-SPIKES1000000000.pkg` sha256
+    `562fa9950f3c48e51be6ffe4ae9ee155f671bd6af59409f1b2e070770c1708b2`,
+    `IV0000-AXIS00004_00-ROBLOXLOAD000000.pkg` sha256
+    `0db68e48757eef833c76f05b7b3f35651202c3a611a9ae9398b1ee258513520e`.
+  - Do not reuse the run-13 pkg sha256
     `01b3008d1a3edfb9acf9eb92f6302a5380bbc94de21764476e1f8ea0ab72dc0b`
-    (this is the run-13 console package).
-  - `build/eboot.bin`, 952,608 bytes, sha256
-    `d3ee5ca15edf31f35b99c5b6327beea169c6fac0e6e86adc959a2d0d75a3709f`
-    (main app eboot, not the P4 binary).
-  - `spikes/P4/build/obj/spike_p4.elf`, 1,286,248 bytes, sha256
-    `6b7790304c2c0c32ac7c338c2a9b38e622fa67bf66a9a031291d5e7f6308da30`
-    (run-13 P4 ELF for symbolization).
-  - The artifact also contains `IV0000-AXIM00001_00-AXIOMPS400000000.pkg`,
-    `IV0000-AXIS00001_00-SPIKES1000000000.pkg`, and
-    `IV0000-AXIS00004_00-ROBLOXLOAD000000.pkg`; the P4 console package is
-    `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` above.
-  - Do not reuse the run-12 pkg sha256
-    `ca59f29f7556be0a01f88d78d7968609eb256ee4e39cf7fd8a3f8b8ce74d91da`
-    or the old run-12 artifact id `17963128759`.
+    (artifact id `17966785118`) or the run-12 pkg.
 
 ## Files created or changed
-- 2026-12-27 - `src/signal_guard.h`, `src/signal_guard.cpp` - per-thread
-  runtime altstack list, guard-handler nested-fault/re-raise logs, Orbis
-  stack layout, shim/link updates.
-- 2026-12-27 - `src/shims/internal.h`, `src/shims/runtime_shims.cpp`,
-  `src/shims/libc_shims.cpp`, `src/shims/bionic_abi.cpp`,
-  `src/shims/pthread_shims.cpp`, `src/shims/shim_registry.cpp`,
-  `src/shims/android_shims.cpp` - thread-id log prefix, real stack/altstack
-  status, exit/abort/signal paths, FreeBSD signal/SA/stack_t ABI.
-- 2026-12-27 - `src/android/fake_jni.cpp` - JNI `slog` tid prefix,
-  per-thread altstack/JNI-attach interaction, locale defaults,
-  GameTextInput State defaults/constructor, InputConnection no-op stubs.
-- 2026-12-27 - `spikes/P4/spike_p4.cpp`, `spikes/P1/Makefile` - altstack /
-  signal-guard link update.
-- 2026-12-27 - `tests/shims_host_test.cpp`,
-  `tests/signal_guard_host_test.cpp`, `tests/fake_jni_host_test.cpp`,
-  `tests/Makefile` - per-thread altstack/exit/tid/ABI tests and locale/
-  State/InputConnection fake-JNI tests.
-- 2026-12-27 - `docs/handoff/27-phase4-run11-status.md` - archived previous
-  (run-11) handoff.
-- 2026-12-27 - `docs/PHASE4-JNI.md` - run-12 record, Task 1/2 fixes,
-  verification and run-13 artifact details.
-- 2026-12-27 - `README.md` - status updated for run 12 / run 13 pending.
+- 2026-12-27 - `src/signal_guard.h`, `src/signal_guard.cpp` - bounded
+  per-thread stack-window registry and rbp walk; x86_64/aarch64/Orbis regs.
+- 2026-12-27 - `src/shims/pthread_shims.cpp` - 1 MiB guest default for NULL/
+  uninitialized attr, guardsize propagation, `getguardsize`, stacksize
+  validation, getattr guardsize.
+- 2026-12-27 - `tests/signal_guard_host_test.cpp` - bounded walk, stack-window,
+  guard-page, real-overflow and sampler tests.
+- 2026-12-27 - `tests/shims_host_test.cpp` - stack/guard/attr tests;
+  allocator-independent explicit stack sizes.
+- 2026-12-27 - `docs/handoff/28-phase4-run12-status.md` - archived previous
+  (run-12) handoff.
+- 2026-12-27 - `docs/PHASE4-JNI.md` - run-13 record, Tasks 1/2/3, run-14
+  artifact details.
+- 2026-12-27 - `README.md` - status updated for run 13 findings / run 14 next.
 - 2026-12-27 - `HANDOFF.md` - this rewrite.
 
 ## Verified vs unverified
 | Item | Status | Evidence or how to verify |
 | --- | --- | --- |
-| Run-12 canary/TLS and JNI attach (`fs28_new`/`guard` match, `AttachCurrentThread`, no `__stack_chk_fail`) | **VERIFIED** | `P4.log` lines 2878, 2883, 2887; matching guard `0x361428b1273300`. |
-| Run-12 progress to `Create a new NativeEngine:` and GameTextInput/locale JNI lookups | **VERIFIED** | `P4.log` lines 2873-2894; heartbeat `HB 17 ... step 6`. |
-| Run-12 silent death cause | **NOT YET IDENTIFIED** | No `SIGNAL`/exit/result line; last line 2894; Task 1 adds tid/altstack/exit/signal visibility for run 13. Do not assume a specific crash. |
-| Per-thread altstack (allocation, alignment, install, tracking, free) and real stack-size logging | **VERIFIED locally + CI x86_64 host tests** | Host `thread start` lines show `stack=... size=... altstack=ok sp=... alt_size=65536 alt_err=0`; tests exercise multi-thread setup/teardown; console **UNVERIFIED until run 13**. |
-| Thread-id prefixes on JNI/shim logs and exit/signal path traces | **VERIFIED locally + CI x86_64 host tests** | `fake_jni_host_test` checks every line has `[tid=`; signal guard/shims tests PASS; console **UNVERIFIED until run 13**. |
-| Orbis FreeBSD signal numbers/SA bits/24-byte `stack_t` ABI | **VERIFIED by source/toolchain reference + CI cross-build** | `bionic_abi.cpp`/`internal.h`/`libc_shims.cpp`; CI run 52085169033 built S1v/S3/Orbis targets green; console **UNVERIFIED until run 13**. |
-| Locale defaults (`getLocales` non-null list, size 1/get Locale, non-null en/""/US/"") | **VERIFIED locally + CI x86_64 host tests** | New `fake_jni_host_test` assertions PASS, `unimplemented=0`; console **UNVERIFIED until run 13**. |
-| GameTextInput State defaults/constructor and InputConnection no-op callbacks | **VERIFIED locally + CI x86_64 host tests** | New `fake_jni_host_test` assertions PASS, `unimplemented=0`; console **UNVERIFIED until run 13**. |
+| Run-13 crash at `spike_p4.elf+0x2c205` = `axiom_getspecific` -> `key_vals_get`, `rdi=0`, on 1 MiB worker stack with `rsp` at stack base and fault 8 bytes below it | **VERIFIED** | `~/P4.log` lines 2849, 2866-2876; exact ELF `run13/.../spike_p4.elf` sha `6b779030...` disassembly/symbolization. |
+| Run-13 64 KiB thread stack existed and attached JNI once | **VERIFIED** | `~/P4.log` lines 2854, 2858 (`size=65536`, `AttachCurrentThread call#1`). |
+| Run-13 deep stack-exhaustion call chain | **NOT YET IDENTIFIED** | Run-13 had no bounded frame backtrace; new Task 1 handler prints up to 32 bounded frames for run 14. Do not guess the recursion/call chain. |
+| Exact libroblox site requesting the 64 KiB thread | **NOT PROVEN** | Static scan: 55 direct create sites/47 functions; 46 NULL-attr, explicit sites 2/1.9/0.125 MiB or dynamic `r9d+0x8000`; no direct 65536 request. |
+| Shim pre-Task-2 NULL attr inherited Orbis 64 KiB default; guardsize not propagated; getguardsize absent | **VERIFIED** | `git show 5c09787:src/shims/pthread_shims.cpp`; Task 2 diff `088e0e9`. |
+| Task 1 bounded stack-window backtrace and Task 2 stack/guard fixes | **VERIFIED locally + CI x86_64 host tests** | `5c09787`, `088e0e9`, `c6e09ff`, `129688f`; local `make -C tests run` all PASS; CI run `52120341180` green. Console behavior **UNVERIFIED until run 14**. |
+| Past run-12/run-13 fixes (canary, tid, altstack, locale, State, InputConnection) | **VERIFIED in run 13** | Matching `fs28_new=guard`, tid prefixes, `altstack=ok`, `Create a new NativeEngine`, `initializing`, no `__stack_chk_fail`/futex `ENOSYS` before SIGSEGV. |
 | AVX2 dispatch safe | **UNVERIFIED - gate open** | `docs/S4-avx2-dispatch-20261223.md`; gate remains open. |
-| `PlatformParams.assetFolderPath` value | **OPEN** | Still `<assets>` root (`g_asset_dir`); no run-12 evidence it blocked before the silent death. |
+| `PlatformParams.assetFolderPath` value | **OPEN** | Still `<assets>` root; run 13 progressed past it, no new evidence. |
 | Host-side fake_jni `stat` layout | **OPEN RISK** | `src/android/fake_jni.cpp` calls OpenOrbis libc `stat` directly; unchanged (see `docs/STUB-AUDIT.md`). |
 
 ## What the user must do next
-1. Download the `Axiom` artifact from green CI run `52085169033` (artifact
-   id `17966785118`) and install
+1. Download the `Axiom` artifact from green CI run `52120341180` (artifact
+   id `17979284995`) and install
    `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` (6,619,136 bytes; sha256
-   `01b3008d1a3edfb9acf9eb92f6302a5380bbc94de21764476e1f8ea0ab72dc0b`)
-   from `/data/pkg` as before.  Do not reuse the run-12 pkg.
+   `73772f46ddc3fdc9e347761fb7c4cde73fca7ceb67dc07b6111df95f9f055c09`)
+   from `/data/pkg` as before.  Do not reuse the run-13 pkg.
 2. Keep `/data/axiom/lib/` and `/data/axiom/assets/` unchanged
    (`assets/content` and `assets/android` already present); `/data/axiom/files`
    and `/data/axiom/cache` already exist.
-3. Install and run P4 (run 13); wait ~30 s if it looks stuck, then send back
+3. Install and run P4 (run 14); wait ~30 s if it looks stuck, then send back
    `/data/axiom/logs/P4.log`, `/data/axiom/logs/P4.heartbeat`, and
    `/data/axiom/logs/last_step.txt` (include any retry files, naming which
    run produced which file).  Also report whether the console closed
    normally, froze, or showed a CE error, and confirm the pkg hash if
    convenient.
 4. In the new log, check:
-   - `thread start: tid=... self=... fs0=... fs28_old=... fs28_new=...
-     guard=... errno=... stack=... size=... stack_rc=... altstack=ok
-     sp=... alt_size=... alt_err=...` for each guest thread; the `guard` and
-     `fs28_new` values should match across threads and `altstack=ok`.
-   - Every JNI/shim line starts with `[tid=...]`; the failing thread can be
-     correlated with the thread-start and signal/exit lines.
-   - If a crash/signal occurs, send the full `SIGNAL:` block (module +
-     offset, fault/NULL fields, nested-fault or re-raise fallback lines);
-     symbolize against the run-13 `spike_p4.elf` sha256
-     `6b779030...` or the libroblox offset.
+   - `thread start` lines: guest threads created with NULL/default attrs
+     should now report `size=1048576` (or larger explicit values: 2 MiB,
+     2,000,000, 128 KiB, or dynamic >=32 KiB) instead of the old 64 KiB
+     Orbis default.
+   - If a crash/signal occurs, send the full `SIGNAL:` block including the
+     new `SIGNAL: frames (rbp walk, innermost first):` lines (bounded to 32
+     frames, only within the thread's readable stack window), fault/register
+     fields, and nested-fault/re-raise fallback lines.  Symbolize against
+     the run-14 `spike_p4.elf` sha256 `c34e61f9...` (or libroblox offset).
    - If the process exits/aborts, send the `exit`/`abort`/`pthread_exit`
      tid/path lines and whether a guest signal-handler replacement warning
      appeared.
-   - Confirm whether the locale `UNIMPLEMENTED` lines and State/
-     InputConnection lookups now proceed without UNIMPLEMENTED method calls
-     and reach lifecycle calls beyond `Create a new NativeEngine:`.
+   - Confirm whether the engine now gets past the former run-13 crash point
+     (post-`NativeEngine initializing.` / native lifecycle calls) and note
+     any new blocker.
 
 ## Open questions
-- Run 12 ended after `GetFieldID ...State.selectionEndI -> slot 2` with no
-  signal/result/heartbeat stop.  Run 13's per-thread altstack + tid/exit/
-  signal traces should identify the exact fault or exit path; do not guess
-  the cause before reading its logs.
-- Does the engine proceed past `NativeEngine initializing` into lifecycle
-  callbacks (`onStartNative`, etc.) and `nativeInitClientSettings` now that
-  locale/State/InputConnection stubs return valid data?
+- What recursive or deep call chain exhausted the 1 MiB stack at
+  `axiom_getspecific(0)`? Run 14's bounded rbp frames should identify it
+  without touching the guard page; do not guess from the top frame alone.
+- Does fixing the NULL-attr default from Orbis 64 KiB to guest 1 MiB change
+  the engine's worker-thread behavior and get past `NativeEngine` init? Run
+  14 is the first console test of this.
+- Does the engine proceed into lifecycle callbacks (`onStartNative`, etc.),
+  `nativeInitClientSettings`, and later game init now that locale/State/
+  InputConnection defaults and thread stacks are fixed?
 - Does `PlatformParams.assetFolderPath` need `<assets>/content` rather than
-  `<assets>` root? Still no run-12 evidence.
+  `<assets>` root? Still no run-13 evidence.
 - AVX2 dispatch remains unproven; gate open.
 - Do `getProcessTimestamp` and `Class.getClassLoader` return values ever
   matter?
 
 ## Next stage plan
-1. Read run-13 `P4.log`/`P4.heartbeat`/`last_step.txt`; verify per-thread
-   altstack/stack lines, tid prefixes, and absence of silent termination.
-2. If a `SIGNAL`/exit/abort line appears, symbolize the reported module +
-   offset against the run-13 `spike_p4.elf` (`sha 6b779030...`) or libroblox
-   offset; do not disable stack checks or guard handlers.
-3. If locale/State/InputConnection paths now run, fix only the next concrete
-   blocker shown by run-13 logs/host tests.
+1. Read run-14 `P4.log`/`P4.heartbeat`/`last_step.txt`; verify default thread
+   `size=` values now show 1 MiB and no 64 KiB NULL-attr threads remain.
+2. If a `SIGNAL` block appears, use the bounded `frames (rbp walk...)` and
+   symbolize against run-14 `spike_p4.elf` (`sha c34e61f9...`) or libroblox
+   offset; identify the exact deep/recursive caller.  Do not disable stack
+   checks or guard handlers.
+3. Fix only the next concrete blocker shown by run-14 logs/host tests.
 4. Keep the AVX2 gate open until console evidence or emulation justifies
    lifting it.
 

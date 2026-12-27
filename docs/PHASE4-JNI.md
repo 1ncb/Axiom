@@ -1,6 +1,6 @@
 # Phase 4 - fake JavaVM/JNIEnv bring-up
 
-Status 2026-12-27: **run 12 verified the run-11 canary/TLS fixes (matching guard `0x361428b1273300` across two guest threads, `AttachCurrentThread`, no `__stack_chk_fail`, no futex ENOSYS) and reached `GameActivity.initializeNativeCode` / `[android_main] Create a new NativeEngine:`, then stopped silently after `GetFieldID ...State.selectionEndI -> slot 2` with no SIGNAL/RESULT/exit line. It exposed locale `getLocales`/`LocaleList.size` UNIMPLEMENTED stubs, zeroed GameTextInput `State` fields, and `InputConnection` method IDs with only unimplemented fallbacks. Task 1 (`e6d21fd`) added per-thread runtime altstacks, real stack-size logs, tid-prefixed JNI/shim lines, exit/abort/signal-handler traces, FreeBSD signal/SA/`stack_t` ABI fixes. Task 2 (`019e7bb`) implemented non-null locale defaults (en-US), GameTextInput `State` defaults/constructor, and safe `InputConnection` no-ops with host tests. CI run `52085169033` is green; flashable pkg for console run 13 is ready.**
+Status 2026-12-27: **run 13 verified the run-12 fixes (matching guard, locale/State/InputConnection defaults, tid/altstack logs) and reached `[android_main] Create a new NativeEngine:` / `[FLog::NativeEngine] initializing.`, then hit a real `SIGSEGV` inside `axiom::shim::axiom_getspecific(unsigned int)` called by the faulting 1 MiB worker thread with `rsp` at its stack base and the fault address in the guard page (stack exhaustion). Run 13 also exposed a 64 KiB guest thread created with NULL attr inheriting Orbis's native pthread default. Task 1 (`5c09787`) added a bounded per-thread stack-window rbp backtrace (max 32 frames) to signal/sampler reports; Task 2 (`088e0e9`, `c6e09ff`, `129688f`) applied the 1 MiB guest default to NULL/uninitialized attrs and propagated guard sizes/validation; host tests pass locally and CI run `52120341180` is green. Flashable run-14 pkg is ready.**
 Sources: `src/android/fake_jni.{h,cpp}` (with the AOSP `jni.h`),
 `src/cpu_features.{h,cpp}`, `src/signal_guard.{h,cpp}`,
 `spikes/P4/spike_p4.cpp`.
@@ -1034,3 +1034,116 @@ CI/artifact for run 13:
     `6b7790304c2c0c32ac7c338c2a9b38e622fa67bf66a9a031291d5e7f6308da30`.
 - Console verification is pending run 13.  Do not reuse the run-12 pkg
   (`ca59f29f7556be0a01f88d78d7968609eb256ee4e39cf7fd8a3f8b8ce74d91da`).
+
+### Run 13 (console, 2026-12-27) - stack exhaustion at `axiom_getspecific`; bounded rbp backtrace + guest stack defaults
+
+Provenance: `~/P4.log` 215,551 bytes / 2,912 lines, sha256
+`105e9520305c335c695c5b040e5b80fb444207a883849c1e2b9f4d64ffebc67e`, and
+`~/P4.heartbeat` 1,876 bytes, sha256
+`0344c0d1f91c1fa6a0e04a68f059395f3c3c46b648131a9eabd2080c1bf840cc`
+(both mtime 2026-12-27 11:13; no `last_step.txt`).  The repo-root `P4.log` /
+`P4.heartbeat` are older run-12 copies, not run 13.  Exact run-13 CI ELF:
+`spikes/P4/build/obj/spike_p4.elf` sha256
+`6b7790304c2c0c32ac7c338c2a9b38e622fa67bf66a9a031291d5e7f6308da30`
+(downloaded under `.../run13`).
+
+Verified from run 13:
+- Canary/TLS and real stack logs: main tid `36523263296`
+  `stack=0x7eedfc000 size=2097152`; worker tid `36523266752`
+  `stack=0x7eeca0000 size=1048576`; third thread tid `36523267904`
+  `stack=0x7eec8c000 size=65536`; all matching
+  `fs28_new=guard=0x36e9b1ef1da300 errno=0 altstack=ok`.
+- Locale and GameTextInput/InputConnection paths proceeded with no
+  `UNIMPLEMENTED` lines in the fault region; the faulting worker logged
+  `[android_main] Create a new NativeEngine:`, repeated
+  `onDataModelNotification: bind DataModel services...`,
+  `[FLog::NativeEngine] initializing.`, and
+  `JNI: vm->GetEnv(version=0x10006) -> env=0x4dd278 call#10`.
+- The 64 KiB thread started during that init and logged
+  `JNI: vm->AttachCurrentThread -> env=0x4dd278 call#1` (not the faulting
+  thread).
+- Fatal block: `SIGNAL: caught SIGSEGV tag=P4`,
+  `fault address=0x7eec9fff8`, `si_code=0x2`,
+  `module=unknown offset=0x0`, `rip=0x42c205` (`spike_p4.elf+0x2c205`),
+  `rsp=0x7eeca0000 rbp=0x7eeca0020`, `rax=0x2 rdi=0x0 rsi=0x0`.
+  Exact-ELF symbolization: `axiom::shim::(anonymous namespace)::axiom_getspecific(unsigned int)`
+  at `src/shims/pthread_shims.cpp`, at its call to `key_vals_get()`
+  (`0x2c205`); `rdi=0` is pthread key 0.  `rsp` is the 1 MiB worker's stack
+  base and the fault address is 8 bytes below it (guard page), proving stack
+  exhaustion.  The caller chain that exhausted the stack was not in run 13's
+  log; Task 1 adds a bounded rbp walk for the next run.
+
+Task 1 (`5c09787`) - bounded stack-exhaustion-safe rbp backtrace:
+- `src/signal_guard.{h,cpp}`: lock-free fixed table of per-thread readable
+  stack windows (`kMaxStackWindows=256`, keyed by `thread_key()`), registered
+  automatically by `signal_guard_ensure_thread_altstack` and managed by
+  `signal_guard_set_thread_stack` / `_clear_thread_stack` /
+  `_get_thread_stack`.
+- The fatal-signal and SIGUSR1 sampler walks are bounded to 32 frames and
+  every candidate frame/return address read is checked against the current
+  thread's registered stack window, so a stack overflow cannot recurse into
+  the handler or probe the guard page.  On Linux/Bionic hosts the window is
+  read from `/proc/self/maps` or `pthread_attr_getstack` minus guard page;
+  Orbis uses `pthread_attr_getstack`.
+- `regs_from` covers x86_64, aarch64, and Orbis ucontext layouts; tests cover
+  registry, bad/beyond-window rbp, guard-page rbp, fake chains, real 64 KiB
+  overflow, and SIGUSR1 sampler.
+
+Task 2 (`088e0e9`, test fix `c6e09ff`, x86_64 test frame fix `129688f`) -
+guest stack defaults and guard sizes:
+- `HostAttr` has `kDefaultGuestStackSize = 1 MiB` (Bionic's default), now
+  applied to `pthread_create(attr == NULL)` and uninitialized attrs rather
+  than inheriting Orbis's 64 KiB host default.
+- `HostAttr` records `guardsize_set` separately from `guardsize` so an
+  explicit guest 0 is propagated while an unset value leaves the host default
+  guard page alone.  `axiom_pthread_create` calls host
+  `pthread_attr_setguardsize` when set; `axiom_attr_getguardsize` was added
+  and registered; `axiom_pthread_getattr_np` reports guardsize;
+  `axiom_attr_setstacksize` rejects `< AX_PTHREAD_STACK_MIN` (16 KiB).
+- Host tests in `tests/shims_host_test.cpp` cover NULL attr, initialized
+  default attr, explicit 2 MiB + 64 KiB guard, 3 MiB + 0 guard, invalid
+  stacksize, and attr propagation.  `c6e09ff` makes stack-size checks
+  allocator-independent (>1 MiB explicit sizes).  `129688f` makes
+  `fault_null` keep a real rbp frame on x86_64 GCC.
+
+Task 3 audit - Android/Orbis thread stack defaults, invoker, shim gaps:
+- Guest/Bionic default stack recorded by the shim is 1 MiB
+  (`AX_PTHREAD_STACK_MIN=16384`); Orbis's native pthread default is 64 KiB
+  (measured by orbis-ports; `docs/GRAPHICS.md`, `docs/SPIKES.md`,
+  `PROJECT_SPEC.md`).
+- Pre-Task-2 shim honored initialized guest attr `stacksize`, but not
+  `attr == NULL` (left host attr default 64 KiB), stored but never applied
+  `guardsize`, omitted `pthread_attr_getguardsize`, and did not report
+  guardsize from `pthread_attr_get_np`.  Task 2 fixes all four.
+- Static scan of the user's stripped `libroblox.so` (sha256
+  `60678784...`) found 55 direct `callq pthread_create@plt` sites in 47
+  FDE functions.  46 sites pass NULL/zero attr (requesting Orbis's 64 KiB
+  default under the old shim); 9 pass non-NULL attr.  Non-NULL explicit
+  stack sizes: 2 MiB (`0x2c81fa2`, `0x2c8886e`), 2,000,000 bytes
+  (`0x4474b21`), 128 KiB (`0x68bd4d3`/`0x68bd52e`), and one dynamic wrapper
+  at `0x2e59db6` (`caller r9d + 0x8000`, sole caller `0x2e53311`).  No
+  direct site explicitly requests 65536 bytes; the run-13 64 KiB thread is
+  consistent with a NULL-attr `pthread_create` inheriting Orbis's default.
+  Exact libroblox caller of thread `36523267904` is **not proven** from the
+  stripped binary; after Task 2 all NULL/uninit-attr sites get 1 MiB.
+
+Host tests and CI/artifact for run 14:
+- Local Termux aarch64 `make -C tests run`: all five host binaries PASS
+  (`shims_host_test`, `fake_jni_host_test` `unimplemented=0`,
+  `loader_host_test`, `asset_layout_host_test`, `signal_guard_host_test`).
+- CI run `52120341180` on `129688f` is green (`build`, `s1v-vulkan`,
+  `s3-tls`); `build` log confirms host tests PASS on x86_64
+  (`RESULT: PASS`, `fake_jni_host_test: PASS (unimplemented=0)`,
+  `loader_host_test: PASS`, `asset_layout_host_test: PASS`,
+  `RESULT: PASS`).
+- Artifact `Axiom` id `17979284995`, 24,911,858 bytes, downloaded under
+  `/data/data/com.termux/files/usr/tmp/opencode/run14`:
+  - `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`, 6,619,136 bytes, sha256
+    `73772f46ddc3fdc9e347761fb7c4cde73fca7ceb67dc07b6111df95f9f055c09`
+    (run-14 console package).
+  - `build/eboot.bin`, 952,784 bytes, sha256
+    `1824636f6448a3996ea612e261fcd0c1fe0d10f5326a74522f74fda5bedd8434`.
+  - `spikes/P4/build/obj/spike_p4.elf`, 1,303,616 bytes, sha256
+    `c34e61f968559f32ab8213b28758909ec68079ceda50166b4add0c4ddc77647d`.
+- Console verification is pending run 14.  Do not reuse the run-13 pkg
+  (`01b3008d1a3edfb9acf9eb92f6302a5380bbc94de21764476e1f8ea0ab72dc0b`).
