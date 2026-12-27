@@ -1147,3 +1147,117 @@ Host tests and CI/artifact for run 14:
     `c34e61f968559f32ab8213b28758909ec68079ceda50166b4add0c4ddc77647d`.
 - Console verification is pending run 14.  Do not reuse the run-13 pkg
   (`01b3008d1a3edfb9acf9eb92f6302a5380bbc94de21764476e1f8ea0ab72dc0b`).
+
+### Run 14 (console, 2026-12-27) - per-thread JNIEnv wrapper recursion on a shared fake JNIEnv
+
+Provenance: `~/P4.log` 216,925 bytes / 2,942 lines, sha256
+`2ec457b393cdcc55903e456b1a784376ca72393509e2c1902b98340e45df7792`; and
+`~/P4.heartbeat` 1,876 bytes, sha256
+`f51b0062925ba3124f22564d13ccea8faae66cb347a348bde0a09a1596351fab`
+(both mtime 2026-12-27 17:45:53; no `last_step.txt`; repo-root
+`P4.log`/`P4.heartbeat` remain stale and were not used).  The guest binary
+`libroblox.so` used for disassembly is sha256
+`606787840e852fcaf8d5707cb1c882246d66036a776ed616841c75f75233343d`.
+
+Verified from run 14:
+- All 2378/2378 constructors ran; `JNI_OnLoad` logged
+  `P4 JNI_OnLoad -> 0x10006` (called at `libroblox.so+0x204e853`), steps 4-6
+  ran, and `P4 initializeNativeCode -> 0x200f55800`.  The heartbeat reached
+  `HB 17 s alive step=step 6: GameActivity.initializeNativeCode stuck=2s
+  guard=5/5 samples=3`.
+- Both new worker threads now received the 1 MiB guest default:
+  `tid=36523266752` had `stack=0x7eeca0000 size=1048576`, and
+  `tid=36523267904` had `stack=0x7eeb9c000 size=1048576`, both with matching
+  canary/`altstack=ok`.  The recurring-run-13 64 KiB NULL-attr thread issue is
+  gone.
+- Every thread's `GetEnv`/`AttachCurrentThread` in the log returned the same
+  address: main `tid=36523263296` `GetEnv -> env=0x4e2a88` calls #1-#9,
+  `tid=36523267904` `AttachCurrentThread -> env=0x4e2a88` call #1, and
+  faulting worker `tid=36523266752` `GetEnv(version=0x10006) ->
+  env=0x4e2a88 call#10`.
+- The bounded rbp walk caught stack exhaustion on worker `tid=36523266752`:
+  `SIGNAL: caught SIGSEGV tag=P4`, `fault address=0x7eec9fff8`, `si_code=0x2`,
+  `rip=0x42cdc5 (spike_p4.elf+0x2cdc5)`, `rsp=0x7eeca0000 rbp=0x7eeca0020`,
+  `rax=0x2 rdi=0x0 rsi=0x0`.  `rsp` is the worker stack base and the fault is
+  8 bytes below it (guard page).  Innermost frames:
+  `0x0: libroblox.so+0x2c823c7`, `0x1: +0x2c88e64`,
+  `0x2: +0x20501ee`, and `0x3..0x1f: +0x2050268` repeated.
+
+Disassembly proof on the exact `libroblox.so`:
+- `JNI_OnLoad+0x9e7` (`0x204f23a`) replaces the process-wide `JavaVM`
+  `functions` table with Roblox's static `JNIInvokeInterface` wrappers
+  (`GetEnv` at `0x6d9a750`, `AttachCurrentThread` at `0x6d9a8b0`,
+  `DetachCurrentThread` at `0x6d9aacc`, `AttachCurrentThreadAsDaemon` at
+  `0x6d9ac6a`) and saves the original table at `0x7ac15d0`.
+- Each of those VM wrappers calls the original VM function, then stores the
+  returned `JNIEnv*` into the current thread's 32-byte context at `+0x18`
+  (`0x1ba2ad0`, descriptor `0x7378928`) and calls `0x204f391(JNIEnv*)`.
+- `0x204f391` obtains a zeroed per-thread `0x748`-byte `JNINativeInterface`
+  from `0x2050080` -> `0x2cee960` (descriptor `0x7378968`, size `0x748`).
+  If `env->functions` differs from that new table, it saves the previous
+  `env->functions` in a per-thread 8-byte slot from `0x20500a0` ->
+  `0x2cee960` (descriptor `0x7378948`, initial value copied from zeroed
+  `.rodata` at `0x65c1a0`), copies the first four entries, fills slots
+  `0x20..0x740` with Roblox wrappers, and writes `env->functions = new`.
+  Slot `0x720` (`JNI_OnLoad+0x196f` = `0x20501c2`) is the wrapped
+  `ExceptionCheck`.
+- `0x20501c2` calls `0x2c88e50(&local, 0, 0)`.  In run 14 that returns false
+  (`0x2c82350` uses guest pthread key `0x744bdc8`; the check loads
+  `[*(0x2c82350())+0x28]`, which is null).  The false path at `0x205024e`
+  loads the saved `JNIEnv*` from the per-thread context `+0x18`, gets the
+  current thread's saved table via `0x20500a0`, and calls
+  `saved_table[0x720](env)` at `0x2050262`; the return address is `0x2050268`,
+  exactly the repeated frame in the signal walk.  The true path at
+  `0x20501f2` uses the exception callback machinery and also returns via
+  `0x2050268`.
+- Axiom's old fake JNI returned the single global `_JNIEnv g_env_obj` for
+  `GetEnv`/`AttachCurrentThread`.  The first thread set
+  `g_env_obj.functions` to wrapper table `T1` and saved the original
+  `&g_native_table` in its own TLS slot.  The worker then received the same
+  `g_env_obj`, saw `env->functions == T1 != T2`, saved `T1` as its
+  "original" table, and installed `T2`.  Its wrapper then called `T1[0x720]`
+  = the same `0x20501c2`, which re-read the worker's saved table `T1` and
+  looped forever until the stack hit the guard page.  This is a wrapper
+  self-dispatch recursion, not an error-return shim retry loop.
+
+API-layout check and fix:
+- Real ART has one process-wide `JavaVMExt` (`JavaVM*`) but a per-thread
+  `JNIEnvExt` (`JNIEnv*`); `GetEnv`/`AttachCurrentThread` return the calling
+  thread's `JNIEnv`, and each `JNIEnv` has its own mutable `functions`
+  pointer.  ProsperoBlox/FalsoJNI remains prior art only (`docs/PRIOR-ART.md`);
+  Axiom's object model is its own, and no third-party code was copied.
+- `f00970d` adds a failing-first host test in `tests/fake_jni_host_test.cpp`
+  that simulates Roblox's per-thread wrapper installation and `ExceptionCheck`
+  delegation across two threads.  On the old code it failed with
+  `wr.env != env`, wrong `old_table`, recursion detected, and pending
+  exception check false; `tests/Makefile` links `fake_jni_host_test` with
+  `-pthread`.
+- `e0ea199` replaces the global `_JNIEnv` with a host pthread-keyed,
+  lazily allocated per-thread `_JNIEnv` whose `functions` starts at
+  `&g_native_table`; `env()`, `GetEnv`, `AttachCurrentThread`, and
+  `AttachCurrentThreadAsDaemon` all return the current thread's object, while
+  `JavaVM` stays shared.  Each thread now independently saves the original
+  table before installing its wrapper table.
+- Local Termux aarch64 `make -C tests run`: all five host binaries PASS,
+  including the new fake-JNI two-thread test (`unimplemented=0`).
+- CI run `52134221404` on `e0ea199` is green (`build`, `s1v-vulkan`,
+  `s3-tls`); the `build` log confirms `fake_jni_host_test: PASS
+  (unimplemented=0)` and all host tests PASS.
+- Artifact `Axiom` id `17985184050`, 24,912,167 bytes, downloaded under
+  `/data/data/com.termux/files/usr/tmp/opencode/run15`:
+  - `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`, 6,619,136 bytes, sha256
+    `5aeda5de30777cf91e15c98ec3f33c5f5115f7b98ae55b7d5adcf3820499dd18`
+    (run-15 console package).
+  - `build/eboot.bin`, 952,784 bytes, sha256
+    `15b42cc3e63dda32c8e8a473d938bdcae792cb3d7c4ed8607fb2e1bc4e5c66e9`.
+  - `spikes/P4/build/obj/spike_p4.elf`, 1,303,888 bytes, sha256
+    `ed5a85a6baf63d37982f5f7518f3f3b2f390de03d48db31f6e9586090f1480b2`
+    (use this exact ELF for symbolizing run 15).
+  - Other packages: `IV0000-AXIM00001_00-AXIOMPS400000000.pkg` sha256
+    `12e347089499f6cc0290aab7079a5378e637af3c8e0a57a8e0605b2ec2912445`;
+    `IV0000-AXIS00001_00-SPIKES1000000000.pkg` sha256
+    `fed2732e3c0325572246d73a2b0c7c470550f0cc4b80269cdd6384da51c5b32c`;
+    `IV0000-AXIS00004_00-ROBLOXLOAD000000.pkg` sha256
+    `fc0a8e95d1dbf8c41b6d820f15f2112432ee815d94184ddecbc8c65fa4c09167`.
+- Console verification is pending run 15.  Do not reuse the run-14 pkg
+  (`73772f46ddc3fdc9e347761fb7c4cde73fca7ceb67dc07b6111df95f9f055c09`).
