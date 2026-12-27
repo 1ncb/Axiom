@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <utime.h>
 
@@ -436,6 +438,125 @@ static void test_process_wide_canary()
 #if defined(__x86_64__)
     CHECK(read_fs28() == host_main_old);
 #endif
+}
+
+static pthread_mutex_t g_capture_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_capture[8192];
+static size_t g_capture_len = 0;
+
+static void capture_logger(const char *line)
+{
+    pthread_mutex_lock(&g_capture_lock);
+    size_t n = strlen(line);
+    if (g_capture_len + n + 2 < sizeof(g_capture)) {
+        memcpy(g_capture + g_capture_len, line, n);
+        g_capture_len += n;
+        g_capture[g_capture_len++] = '\n';
+        g_capture[g_capture_len] = '\0';
+    }
+    pthread_mutex_unlock(&g_capture_lock);
+}
+
+static void capture_clear()
+{
+    pthread_mutex_lock(&g_capture_lock);
+    g_capture_len = 0;
+    g_capture[0] = '\0';
+    pthread_mutex_unlock(&g_capture_lock);
+}
+
+static size_t count_substr(const char *hay, const char *needle)
+{
+    size_t n = 0, len = strlen(needle);
+    const char *p = hay;
+    while ((p = strstr(p, needle)) != nullptr) {
+        ++n;
+        p += len;
+    }
+    return n;
+}
+
+static void *thread_start_log_worker(void *)
+{
+    shim::thread_init();
+    // Repeated initialization on the same thread must not duplicate the line.
+    shim::thread_init();
+    shim::thread_fini();
+    return nullptr;
+}
+
+static void test_thread_start_log()
+{
+    capture_clear();
+    shim::set_logger(capture_logger);
+    pthread_t th;
+    CHECK(pthread_create(&th, nullptr, thread_start_log_worker, nullptr) == 0);
+    pthread_join(th, nullptr);
+    shim::set_logger(nullptr);
+
+    char log[sizeof(g_capture)];
+    pthread_mutex_lock(&g_capture_lock);
+    memcpy(log, g_capture, g_capture_len + 1);
+    pthread_mutex_unlock(&g_capture_lock);
+
+    CHECK(count_substr(log, "thread start:") == 1);
+    CHECK(strstr(log, "thread start: tid=") != nullptr);
+    CHECK(strstr(log, " self=0x") != nullptr);
+    CHECK(strstr(log, " fs0=0x") != nullptr);
+    CHECK(strstr(log, " fs28_old=0x") != nullptr);
+    CHECK(strstr(log, " fs28_new=0x") != nullptr);
+    CHECK(strstr(log, " guard=0x") != nullptr);
+    CHECK(strstr(log, " errno=") != nullptr);
+}
+
+static void (*g_stack_fail_fn)() = nullptr;
+
+static bool file_contains(const char *buf, const char *needle)
+{
+    return buf && needle && strstr(buf, needle) != nullptr;
+}
+
+static void test_stack_chk_fail_log()
+{
+    g_stack_fail_fn = sym<void (*)()>("__stack_chk_fail");
+    CHECK(g_stack_fail_fn != nullptr);
+    if (!g_stack_fail_fn) return;
+
+    char path[] = "./shim_stack_chk_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd < 0) return;
+
+    fflush(nullptr);
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (dup2(fd, STDERR_FILENO) < 0) _exit(110);
+        close(fd);
+        g_stack_fail_fn();
+        _exit(112);  // must not return from __stack_chk_fail
+    }
+    close(fd);
+    int status = 0;
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid);
+    bool returned = WIFEXITED(status) && WEXITSTATUS(status) == 112;
+    CHECK(!returned);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+
+    FILE *f = fopen(path, "rb");
+    char buf[4096];
+    size_t n = f ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
+    if (f) fclose(f);
+    buf[n] = '\0';
+    unlink(path);
+
+    CHECK(file_contains(buf, "FATAL: __stack_chk_fail - guest stack canary mismatch\n"));
+    CHECK(file_contains(buf, "FATAL: __stack_chk_fail thread: tid="));
+    CHECK(file_contains(buf, "self=0x"));
+    CHECK(file_contains(buf, "fs0=0x"));
+    CHECK(file_contains(buf, "fs28=0x"));
+    CHECK(file_contains(buf, "guard=0x"));
+    CHECK(file_contains(buf, "errno="));
+    CHECK(file_contains(buf, "FATAL: __stack_chk_fail caller: module=unknown offset=0x0 raw=0x"));
 }
 
 static void test_pthread_null_attr()
@@ -1120,6 +1241,8 @@ int main()
     test_file_mapping();
     test_pthread();
     test_process_wide_canary();
+    test_thread_start_log();
+    test_stack_chk_fail_log();
     test_pthread_null_attr();
     test_cond();
     test_pthread_keys();

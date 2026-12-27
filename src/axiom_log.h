@@ -31,6 +31,7 @@
 #define AXIOM_LOG_H
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -197,9 +198,16 @@ static void axiom_log_init(const char *spike_name)
      * channel can fail. */
     printf("axiom_log: FTP path of this log: %s\n", path);
 
-    axlog_file = fopen(path, "w");
+    /* Open O_APPEND: signal_guard writes the same path through a separate
+     * O_APPEND descriptor.  A plain fopen("w") FILE* keeps its own offset
+     * and would overwrite fatal-signal lines written after its last flush. */
+    int log_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
+    if (log_fd >= 0) {
+        axlog_file = fdopen(log_fd, "a");
+        if (!axlog_file) close(log_fd);
+    }
     if (!axlog_file) {
-        printf("axiom_log: fopen %s failed errno=%d (%s)\n", path, errno,
+        printf("axiom_log: open %s failed errno=%d (%s)\n", path, errno,
                strerror(errno));
     }
 

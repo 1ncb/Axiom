@@ -273,6 +273,26 @@ int main(void)
         axiom::Module *m = axiom::load_module(img.data(), img.size(), opts);
         check(m != nullptr, "load a module with 3 null init slots");
         if (m) {
+            const Elf64_Phdr *ph = nullptr;
+            uint16_t phnum = 0;
+            uintptr_t base = 0;
+            size_t modid = 0;
+            void *tls_data = nullptr;
+            bool ok = axiom::module_phdr(m, &ph, &phnum, &base, &modid, &tls_data);
+            check(ok && ph != nullptr && phnum >= 1 && base != 0,
+                  "module base is known for address resolution");
+            const char *rname = nullptr;
+            uintptr_t roff = 99;
+            check(axiom::module_resolve_address(base, &rname, &roff) &&
+                      rname && strcmp(rname, "test-all-null.so") == 0 && roff == 0,
+                  "module_resolve_address resolves base to name+0");
+            check(axiom::module_resolve_address(base + 1, &rname, &roff) &&
+                      rname && strcmp(rname, "test-all-null.so") == 0 && roff == 1,
+                  "module_resolve_address reports bias-relative offset");
+            check(!axiom::module_resolve_address((uintptr_t)&rname, &rname, &roff) &&
+                      strcmp(rname, "unknown") == 0 && roff == 0,
+                  "module_resolve_address rejects addresses outside modules");
+
             Recorder r = {0, 0, {nullptr}};
             axiom::InitStats st = {99, 99, 99};
             axiom::run_initializers(m, record, &r, &st);
@@ -282,6 +302,11 @@ int main(void)
             check(st.called == 0, "stats.called is 0");
             check(st.skipped == 3, "stats.skipped is 3");
             axiom::unload_module(m);
+            const char *uname = nullptr;
+            uintptr_t uoff = 77;
+            check(!axiom::module_resolve_address(base, &uname, &uoff) &&
+                      strcmp(uname, "unknown") == 0 && uoff == 0,
+                  "module_resolve_address forgets unloaded modules");
         }
     }
 

@@ -7,10 +7,11 @@
 
 #include <pthread.h>
 #include <stdlib.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
-#include "loader.h"  // axiom::tls_get_addr
+#include "loader.h"  // axiom::tls_get_addr, module_resolve_address
 
 extern "C" int __cxa_atexit(void (*)(void *), void *, void *);
 extern "C" void __cxa_finalize(void *);
@@ -30,6 +31,7 @@ struct ThreadCtx {
     AtexitNode *atexit;
     uint64_t saved_fs_canary;
     bool canary_saved;
+    bool start_logged;
 };
 
 pthread_key_t g_ctx_key;
@@ -79,14 +81,27 @@ uint64_t make_canary()
     return x ? x : 0x9e3779b97f4a7c00ull;
 }
 
+uint64_t read_fs0()
+{
 #if defined(__x86_64__)
+    uint64_t v = 0;
+    __asm__ __volatile__("movq %%fs:0, %0" : "=r"(v));
+    return v;
+#else
+    return 0;
+#endif
+}
+
 uint64_t read_fs_canary()
 {
+#if defined(__x86_64__)
     uint64_t v = 0;
     __asm__ __volatile__("movq %%fs:0x28, %0" : "=r"(v));
     return v;
-}
+#else
+    return 0;
 #endif
+}
 
 void write_fs_canary(uint64_t v)
 {
@@ -94,6 +109,18 @@ void write_fs_canary(uint64_t v)
     __asm__ __volatile__("movq %0, %%fs:0x28" ::"r"(v) : "memory");
 #else
     (void)v;
+#endif
+}
+
+long current_tid()
+{
+#if defined(AXIOM_ORBIS)
+    // Match the guest-visible gettid shim on Orbis.
+    return (long)(uintptr_t)pthread_self();
+#elif defined(SYS_gettid)
+    return (long)syscall(SYS_gettid);
+#else
+    return (long)(uintptr_t)pthread_self();
 #endif
 }
 
@@ -119,18 +146,23 @@ uintptr_t ensure_stack_guard()
 void thread_init()
 {
     ThreadCtx *c = ctx_get();
-#if defined(__x86_64__)
     uintptr_t guard = ensure_stack_guard();
-    uint64_t cur = read_fs_canary();
+    uint64_t old_canary = read_fs_canary();
     if (c && !c->canary_saved) {
-        c->saved_fs_canary = cur;
+        c->saved_fs_canary = old_canary;
         c->canary_saved = true;
     }
     write_fs_canary((uint64_t)guard);
-#else
-    ensure_stack_guard();
-    (void)c;
-#endif
+    if (c && !c->start_logged) {
+        c->start_logged = true;
+        detail::logf("thread start: tid=%ld self=0x%llx fs0=0x%llx "
+                     "fs28_old=0x%llx fs28_new=0x%llx guard=0x%llx errno=%d",
+                     current_tid(), (unsigned long long)(uintptr_t)pthread_self(),
+                     (unsigned long long)read_fs0(),
+                     (unsigned long long)old_canary,
+                     (unsigned long long)read_fs_canary(),
+                     (unsigned long long)guard, *detail::guest_errno());
+    }
 }
 
 void thread_fini()
@@ -207,8 +239,24 @@ extern "C" int axiom_register_atfork(void (*prepare)(void), void (*parent)(void)
 
 extern "C" void axiom_stack_chk_fail()
 {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    const char *caller_mod = "unknown";
+    uintptr_t caller_off = 0;
+    axiom::module_resolve_address(caller, &caller_mod, &caller_off);
+    uint64_t fs0 = read_fs0();
+    uint64_t fs28 = read_fs_canary();
+    uintptr_t guard = __atomic_load_n(&g_stack_chk_guard, __ATOMIC_ACQUIRE);
     detail::logf("FATAL: __stack_chk_fail - guest stack canary mismatch");
+    detail::logf("FATAL: __stack_chk_fail thread: tid=%ld self=0x%llx "
+                 "fs0=0x%llx fs28=0x%llx guard=0x%llx errno=%d",
+                 current_tid(), (unsigned long long)(uintptr_t)pthread_self(),
+                 (unsigned long long)fs0, (unsigned long long)fs28,
+                 (unsigned long long)guard, *detail::guest_errno());
+    detail::logf("FATAL: __stack_chk_fail caller: module=%s offset=0x%llx raw=0x%llx",
+                 caller_mod, (unsigned long long)caller_off,
+                 (unsigned long long)caller);
     abort();
+    _exit(127);
 }
 
 const Symbol kRuntimeSymbols[] = {

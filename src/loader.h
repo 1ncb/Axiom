@@ -80,6 +80,9 @@ size_t module_count();
 Module *module_at(size_t index);
 uintptr_t module_base(Module *m);
 const char *module_name(Module *m);
+// Resolve an address inside a loaded guest module to its name and bias-relative
+// offset. Returns false (name "unknown", offset 0) when no module covers it.
+bool module_resolve_address(uintptr_t addr, const char **name, uintptr_t *offset);
 // Fills the program-header view of a module. phdr points at the loader's host
 // copy; tls_data is this thread's TLS image for the module (may be null until
 // the guest first touches its TLS).

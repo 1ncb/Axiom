@@ -930,6 +930,33 @@ Module *module_at(size_t index)
 uintptr_t module_base(Module *m) { return m ? m->bias : 0; }
 const char *module_name(Module *m) { return m ? m->name : ""; }
 
+bool module_resolve_address(uintptr_t addr, const char **name, uintptr_t *offset)
+{
+    if (name) *name = "unknown";
+    if (offset) *offset = 0;
+    if (!addr) return false;
+    bool found = false;
+    pthread_mutex_lock(&g_registry_lock);
+    for (size_t i = 0; i < g_modules_count && !found; ++i) {
+        Module *m = g_modules[i];
+        if (!m) continue;
+        for (uint16_t j = 0; j < m->phnum; ++j) {
+            const Elf64_Phdr &ph = m->phdr_copy[j];
+            if (ph.p_type != PT_LOAD) continue;
+            uintptr_t start = m->bias + (uintptr_t)ph.p_vaddr;
+            uintptr_t end = start + (uintptr_t)ph.p_memsz;
+            if (addr >= start && addr < end) {
+                if (name) *name = m->name;
+                if (offset) *offset = addr - m->bias;
+                found = true;
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_registry_lock);
+    return found;
+}
+
 bool module_phdr(Module *m, const Elf64_Phdr **phdr, uint16_t *phnum, uintptr_t *base,
                  size_t *tls_modid, void **tls_data)
 {
