@@ -9,6 +9,12 @@
 #include "fake_jni.h"
 
 static int g_fail = 0;
+static int g_thread_init_hook_calls = 0;
+
+extern "C" void axiom_shim_thread_init_for_jni()
+{
+    ++g_thread_init_hook_calls;
+}
 
 #define CHECK(cond) do { \
     if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); ++g_fail; } \
@@ -38,6 +44,14 @@ int main()
     JavaVM *vm = axiom::jni::vm();
     CHECK(env != nullptr);
     CHECK(vm != nullptr);
+
+    // AttachCurrentThread must initialize TLS/canary for threads that did not
+    // enter through the guest pthread trampoline.
+    JNIEnv *attached = nullptr;
+    int before_attach = g_thread_init_hook_calls;
+    CHECK(vm->AttachCurrentThread(&attached, nullptr) == 0);
+    CHECK(attached != nullptr);
+    CHECK(g_thread_init_hook_calls == before_attach + 1);
 
     jclass str = env->FindClass("java/lang/String");
     CHECK(str != nullptr);

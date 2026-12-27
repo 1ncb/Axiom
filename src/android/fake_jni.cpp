@@ -21,6 +21,8 @@
 #include <time.h>
 #include <unistd.h>
 
+extern "C" void axiom_shim_thread_init_for_jni(void) __attribute__((weak));
+
 namespace axiom {
 namespace jni {
 
@@ -1833,6 +1835,9 @@ jint DestroyJavaVM(JavaVM *) { return 0; }
 jint AttachCurrentThread(JavaVM *, JNIEnv **penv, void *) {
     static int calls = 0;
     ++calls;
+    // A JNI-attached thread may not have come through the guest pthread
+    // trampoline; give it the shared guest canary and destructor context.
+    if (axiom_shim_thread_init_for_jni) axiom_shim_thread_init_for_jni();
     if (penv) *penv = (JNIEnv *)&g_env_obj;
     if (calls <= 100)
         slog("JNI: vm->AttachCurrentThread -> env=%p call#%d", (void *)(penv ? *penv : nullptr), calls);

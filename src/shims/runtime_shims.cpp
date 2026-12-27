@@ -28,6 +28,8 @@ struct AtexitNode {
 
 struct ThreadCtx {
     AtexitNode *atexit;
+    uint64_t saved_fs_canary;
+    bool canary_saved;
 };
 
 pthread_key_t g_ctx_key;
@@ -77,22 +79,58 @@ uint64_t make_canary()
     return x ? x : 0x9e3779b97f4a7c00ull;
 }
 
+#if defined(__x86_64__)
+uint64_t read_fs_canary()
+{
+    uint64_t v = 0;
+    __asm__ __volatile__("movq %%fs:0x28, %0" : "=r"(v));
+    return v;
+}
+#endif
+
+void write_fs_canary(uint64_t v)
+{
+#if defined(__x86_64__)
+    __asm__ __volatile__("movq %0, %%fs:0x28" ::"r"(v) : "memory");
+#else
+    (void)v;
+#endif
+}
+
+// Bionic has one process-wide canary shared by libc's __stack_chk_guard
+// symbol and every thread's %fs:0x28 slot.  Libroblox uses both forms (the
+// global GOT entry in most functions, %fs:0x28 directly in others), so a new
+// thread must never replace the process canary while older frames still hold
+// it.  Initialize it exactly once and copy that value into every guest thread.
+uintptr_t ensure_stack_guard()
+{
+    uintptr_t g = __atomic_load_n(&g_stack_chk_guard, __ATOMIC_ACQUIRE);
+    if (g) return g;
+    uintptr_t candidate = (uintptr_t)make_canary();
+    uintptr_t expected = 0;
+    if (__atomic_compare_exchange_n(&g_stack_chk_guard, &expected, candidate, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return candidate;
+    return expected ? expected : __atomic_load_n(&g_stack_chk_guard, __ATOMIC_ACQUIRE);
+}
+
 }  // namespace
 
 void thread_init()
 {
+    ThreadCtx *c = ctx_get();
 #if defined(__x86_64__)
-    uint64_t cur = 0;
-    __asm__ __volatile__("movq %%fs:0x28, %0" : "=r"(cur));
-    if (!cur) {
-        cur = make_canary();
-        __asm__ __volatile__("movq %0, %%fs:0x28" ::"r"(cur) : "memory");
+    uintptr_t guard = ensure_stack_guard();
+    uint64_t cur = read_fs_canary();
+    if (c && !c->canary_saved) {
+        c->saved_fs_canary = cur;
+        c->canary_saved = true;
     }
-    g_stack_chk_guard = (uintptr_t)cur;
+    write_fs_canary((uint64_t)guard);
 #else
-    if (!g_stack_chk_guard) g_stack_chk_guard = (uintptr_t)make_canary();
+    ensure_stack_guard();
+    (void)c;
 #endif
-    ctx_get();
 }
 
 void thread_fini()
@@ -104,8 +142,17 @@ void thread_fini()
     ThreadCtx *c = (ThreadCtx *)pthread_getspecific(g_ctx_key);
     if (!c) return;
     pthread_setspecific(g_ctx_key, nullptr);
+    bool restore = c->canary_saved;
+    uint64_t saved = c->saved_fs_canary;
     ctx_destructor(c);
+    // Thread trampolines return through host pthread frames.  Restore the
+    // host canary those frames were compiled against after guest destructors.
+    if (restore) write_fs_canary(saved);
 }
+
+// AttachCurrentThread can be called by a thread that was not created through
+// the guest pthread shim.  Eagerly initialize its guest TLS state/canary.
+extern "C" void axiom_shim_thread_init_for_jni() { thread_init(); }
 
 // ======================================================================
 // Symbols

@@ -310,6 +310,134 @@ static void *attr_null_thread(void *arg)
     return arg;
 }
 
+static uint64_t read_fs28()
+{
+#if defined(__x86_64__)
+    uint64_t v = 0;
+    __asm__ __volatile__("movq %%fs:0x28, %0" : "=r"(v));
+    return v;
+#else
+    return 0;
+#endif
+}
+
+static void write_fs28(uint64_t v)
+{
+#if defined(__x86_64__)
+    __asm__ __volatile__("movq %0, %%fs:0x28" ::"r"(v) : "memory");
+#else
+    (void)v;
+#endif
+}
+
+struct CanaryArg {
+    int id;
+    uintptr_t expected_guard;
+    uintptr_t *guard_slot;
+    uintptr_t seen_guard;
+    uint64_t seen_fs;
+    uintptr_t seen_after;
+    uint64_t host_old;
+};
+
+static volatile int g_canary_ready;
+static volatile int g_canary_go;
+static volatile int g_canary_done;
+static volatile int g_canary_release;
+
+static void *canary_thread(void *p)
+{
+    CanaryArg *a = (CanaryArg *)p;
+    uint64_t host_old = read_fs28();
+    a->host_old = host_old;
+    // A nonzero, thread-specific value must not be adopted as the global
+    // canary: the old thread_init() copied this into g_stack_chk_guard.
+    uint64_t fake = ((uint64_t)(a->id + 1) << 32) | 0x5a5a5a5a00ull;
+    write_fs28(fake);
+    __atomic_add_fetch(&g_canary_ready, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&g_canary_go, __ATOMIC_ACQUIRE)) {
+#if defined(__x86_64__) || defined(__i386__)
+        __asm__ __volatile__("pause");
+#endif
+    }
+    shim::thread_init();
+    a->seen_guard = __atomic_load_n(a->guard_slot, __ATOMIC_ACQUIRE);
+    a->seen_fs = read_fs28();
+    __atomic_add_fetch(&g_canary_done, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&g_canary_release, __ATOMIC_ACQUIRE)) {
+#if defined(__x86_64__) || defined(__i386__)
+        __asm__ __volatile__("pause");
+#endif
+    }
+    a->seen_after = __atomic_load_n(a->guard_slot, __ATOMIC_ACQUIRE);
+    shim::thread_fini();
+    // thread_fini restores the host value saved by thread_init() (our fake);
+    // restore the thread's real host canary before returning to the host.
+    write_fs28(host_old);
+    return nullptr;
+}
+
+static void test_process_wide_canary()
+{
+    const shim::Symbol *g = shim::find_symbol("__stack_chk_guard");
+    CHECK(g != nullptr && g->addr != nullptr);
+    if (!g || !g->addr) return;
+    uintptr_t *guard = (uintptr_t *)g->addr;
+    uint64_t host_main_old = read_fs28();
+    (void)host_main_old;
+
+    shim::thread_init();
+    uintptr_t first = __atomic_load_n(guard, __ATOMIC_ACQUIRE);
+    CHECK(first != 0);
+#if defined(__x86_64__)
+    CHECK(read_fs28() == (uint64_t)first);
+#endif
+
+    constexpr int kThreads = 8;
+    CanaryArg args[kThreads];
+    memset(args, 0, sizeof(args));
+    pthread_t th[kThreads];
+    g_canary_ready = g_canary_go = g_canary_done = g_canary_release = 0;
+    for (int i = 0; i < kThreads; ++i) {
+        args[i].id = i;
+        args[i].expected_guard = first;
+        args[i].guard_slot = guard;
+        CHECK(pthread_create(&th[i], nullptr, canary_thread, &args[i]) == 0);
+    }
+    while (__atomic_load_n(&g_canary_ready, __ATOMIC_ACQUIRE) < kThreads) {
+#if defined(__x86_64__) || defined(__i386__)
+        __asm__ __volatile__("pause");
+#endif
+    }
+    __atomic_store_n(&g_canary_go, 1, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&g_canary_done, __ATOMIC_ACQUIRE) < kThreads) {
+#if defined(__x86_64__) || defined(__i386__)
+        __asm__ __volatile__("pause");
+#endif
+    }
+    __atomic_store_n(&g_canary_release, 1, __ATOMIC_RELEASE);
+    for (int i = 0; i < kThreads; ++i) pthread_join(th[i], nullptr);
+
+    for (int i = 0; i < kThreads; ++i) {
+        CHECK(args[i].seen_guard == first);
+#if defined(__x86_64__)
+        CHECK(args[i].seen_fs == (uint64_t)first);
+#endif
+        CHECK(args[i].seen_after == first);
+    }
+    CHECK(__atomic_load_n(guard, __ATOMIC_ACQUIRE) == first);
+    // Calling thread_init again on the main thread is idempotent.
+    shim::thread_init();
+    CHECK(__atomic_load_n(guard, __ATOMIC_ACQUIRE) == first);
+#if defined(__x86_64__)
+    CHECK(read_fs28() == (uint64_t)first);
+#endif
+    shim::thread_fini();
+#if defined(__x86_64__)
+    CHECK(read_fs28() == host_main_old);
+#endif
+}
+
 static void test_pthread_null_attr()
 {
     auto create = sym<int (*)(uintptr_t *, const void *, void *(*)(void *), void *)>(
@@ -991,6 +1119,7 @@ int main()
     test_raw_stat_translation();
     test_file_mapping();
     test_pthread();
+    test_process_wide_canary();
     test_pthread_null_attr();
     test_cond();
     test_pthread_keys();
