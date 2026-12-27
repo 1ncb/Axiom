@@ -313,6 +313,24 @@ void stack_to_guest(const axiom_host_stack_t &in, bionic::Stack *out)
 // ======================================================================
 int clock_to_host(int guest)
 {
+#if defined(AXIOM_ORBIS)
+    // OpenOrbis <time.h> carries Linux/Android clock ids, but the Orbis
+    // libkernel clock ABI is FreeBSD's: 0 is realtime and 4 is wall-clock
+    // monotonic, while id 1 is process virtual/CPU time.  Passing the header
+    // constant through made "monotonic" stop while a thread slept (run 5).
+    switch (guest) {
+    case AX_CLOCK_REALTIME:
+    case AX_CLOCK_REALTIME_COARSE:
+        return 0;
+    case AX_CLOCK_MONOTONIC:
+    case AX_CLOCK_MONOTONIC_RAW:
+    case AX_CLOCK_MONOTONIC_COARSE:
+    case AX_CLOCK_BOOTTIME:
+        return 4;
+    default:
+        return -1;
+    }
+#else
 #ifdef CLOCK_REALTIME
     if (guest == AX_CLOCK_REALTIME) return CLOCK_REALTIME;
 #endif
@@ -338,6 +356,7 @@ int clock_to_host(int guest)
     if (guest == AX_CLOCK_BOOTTIME) return CLOCK_BOOTTIME;
 #endif
     return -1;
+#endif  // AXIOM_ORBIS
 }
 
 // ======================================================================
