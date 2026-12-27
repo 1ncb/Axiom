@@ -1,6 +1,6 @@
 # Phase 4 - fake JavaVM/JNIEnv bring-up
 
-Status 2026-12-27: **run 11 verified the asset-path fix (`setAssetFolder /data/axiom/assets/content`) and reached `GameActivity.initializeNativeCode` / `[android_main] Create a new NativeEngine:`; it then hit three `__stack_chk_fail - guest stack canary mismatch` lines interleaved with `vm->AttachCurrentThread -> env=0x4f1268 call#1`, `syscall(202) -> ENOSYS`, and the log ended at a truncated `SIGNAL: fault address=0x0` line. Fixes landed: process-wide guest canary + JNI-attach TLS init (`b52cec9`, `4a2b871`), thread-start and `__stack_chk_fail` caller module+offset logging + O_APPEND log (`a8580e1`), futex syscall 202 with timeouts/bitsets/wake counts (`b149f53`), and Orbis clock-id mapping (`a63b57b`). Flashable pkg for console run 12 is ready.**
+Status 2026-12-27: **run 12 verified the run-11 canary/TLS fixes (matching guard `0x361428b1273300` across two guest threads, `AttachCurrentThread`, no `__stack_chk_fail`, no futex ENOSYS) and reached `GameActivity.initializeNativeCode` / `[android_main] Create a new NativeEngine:`, then stopped silently after `GetFieldID ...State.selectionEndI -> slot 2` with no SIGNAL/RESULT/exit line. It exposed locale `getLocales`/`LocaleList.size` UNIMPLEMENTED stubs, zeroed GameTextInput `State` fields, and `InputConnection` method IDs with only unimplemented fallbacks. Task 1 (`e6d21fd`) added per-thread runtime altstacks, real stack-size logs, tid-prefixed JNI/shim lines, exit/abort/signal-handler traces, FreeBSD signal/SA/`stack_t` ABI fixes. Task 2 (`019e7bb`) implemented non-null locale defaults (en-US), GameTextInput `State` defaults/constructor, and safe `InputConnection` no-ops with host tests. CI run `52085169033` is green; flashable pkg for console run 13 is ready.**
 Sources: `src/android/fake_jni.{h,cpp}` (with the AOSP `jni.h`),
 `src/cpu_features.{h,cpp}`, `src/signal_guard.{h,cpp}`,
 `spikes/P4/spike_p4.cpp`.
@@ -51,8 +51,10 @@ AVX2 function executes (or a working emulation) can lift it.
   `InputStream`, `ByteBuffer`/`FloatBuffer`, `System`, `Thread`, `Looper`,
   `Handler`, `Process`, `SystemClock`, `Log`, `KeyEvent`/`MotionEvent` basics,
   Activity/Context getters, `DeviceParams`/`DeviceStaticParams`/
-  `PlatformParams` defaults, `NativeGLJavaInterface` callback defaults,
-  `Runnable`/listener no-ops.
+  `PlatformParams` defaults, `Configuration.getLocales`/`LocaleList`/
+  `Locale` defaults (non-null `en-US`), GameTextInput `State` fields/
+  constructor, `InputConnection` no-op methods, `NativeGLJavaInterface`
+  callback defaults, `Runnable`/listener no-ops.
 - **Unimplemented policy:** log the class, method name and signature, return
   0/null/false, and count it. `/data/axiom/jni_strict` turns the next unknown
   into `__builtin_trap()` (logged by the signal guard with library+offset).
@@ -912,3 +914,123 @@ CI/artifact for run 12:
     `356274a0c8114316317613dc5218d2fb0c4b2dc7242bee401f30df8ac489e49b`.
 - Console verification is pending run 12.  Do not reuse the run-11 pkg
   (`28aab18c06b5eb815b136af0c2e0f89c38b64c4c72cd0a059253a70093e6a1b6`).
+
+### Run 12 (console, 2026-12-27) - silent death after State field resolution; Task 1 visibility + Task 2 JNI defaults
+
+Provenance: supplied repo-root `P4.log` (208,336 bytes, 2,894 lines) and
+`P4.heartbeat` (1,869 bytes, 17 lines); no `last_step.txt` was present.
+
+Verified from the log:
+- Run-11 canary/TLS fixes worked: two guest threads logged
+  `thread start` with matching `fs28_new=0x361428b1273300` and
+  `guard=0x361428b1273300`; `JNI: vm->AttachCurrentThread -> env=0x4f1268 call#1`
+  appeared; there was no `FATAL: __stack_chk_fail` and no
+  `syscall(202) -> ENOSYS` in the log.
+- The engine reached `GameActivity: SDK version: 33`,
+  `[android_main] Create a new NativeEngine:`, and
+  `[FLog::NativeEngine] initializing.`.
+- The log ended at line 2894 with no `SIGNAL`, `RESULT`, exit line, or
+  heartbeat stop:
+  ```
+  2873 JNI: call android/content/res/Configuration.getLocales()Landroid/os/LocaleList; (hit 1)
+  2874 JNI: UNIMPLEMENTED Java method android/content/res/Configuration.getLocales()Landroid/os/LocaleList;
+  2875 JNI: call android/os/LocaleList.size()I (hit 1)
+  2876 JNI: UNIMPLEMENTED Java method android/os/LocaleList.size()I
+  2878 thread start: tid=... fs28_new=0x361428b1273300 guard=0x361428b1273300 ...
+  2879 JNI: FindClass(com/google/androidgamesdk/gametextinput/State)
+  2880 JNI: FindClass(com/google/androidgamesdk/gametextinput/InputConnection)
+  2887 JNI: vm->AttachCurrentThread -> env=0x4f1268 call#1
+  2892 JNI: GetFieldID com/google/androidgamesdk/gametextinput/State.textLjava/lang/String; -> slot 0
+  2893 JNI: GetFieldID com/google/androidgamesdk/gametextinput/State.selectionStartI -> slot 1
+  2894 JNI: GetFieldID com/google/androidgamesdk/gametextinput/State.selectionEndI -> slot 2
+  ```
+  Heartbeat ended at
+  `HB 17 s alive step=step 6: GameActivity.initializeNativeCode stuck=1s guard=5/5 samples=3`
+  with no `HB stopped`.  The cause of this run-12 silent termination is not
+  proven by the log; Task 1 adds the missing visibility rather than guessing.
+
+Evidence-proven fake-JNI behavior needed (disassembly of libroblox
+`0x2c7e030` + GameActivity/GameTextInput initialization):
+- `Configuration.getLocales()`, `LocaleList.size()/get(i)`, and
+  `Locale.getLanguage()/getScript()/getCountry()/getVariant()` were resolved
+  on the SDK 33 path.  When a locale list is non-empty, the native helper
+  calls each Locale getter, passes the result to `GetStringUTFChars`, and
+  unconditionally calls `strlen`; non-null strings are required.  Run 12's
+  NULL list/0 size made it skip the loop, so the stubs did not crash there.
+- `State` fields `text`, `selectionStart`, `selectionEnd`,
+  `composingRegionStart`, `composingRegionEnd` are read directly by native
+  code; `State.<init>(String;IIII)V` is invoked via `NewObjectV`.  Default
+  fields were NULL/0, so native `GetStringUTFLength/UTFChars` saw a NULL
+  `text` jstring (safe only because fake JNI maps NULL text to `""`, not
+  because the object was valid).
+- `InputConnection.setState(State)V`, `setSoftKeyboardActive(ZI)V`, and
+  `restartInput()V` were resolved; invoking them would have hit the
+  generic unimplemented fallback.
+
+Task 1 (`e6d21fd`) - visibility and per-thread signal safety:
+- Per-thread alternate signal stacks in `src/signal_guard.{h,cpp}`: runtime
+  `malloc(64 KiB + 16 KiB)` rounded manually to 16 KiB, pre-touched, tracked
+  by thread id in a heap-linked list guarded by an atomic spinlock, installed
+  by `signal_guard_install()` and `thread_init()`, and released by
+  `thread_fini()` only when it is the thread's active altstack.  The static
+  `alt_stack_storage` buffer was removed to avoid the run-4 `.bss` alignment
+  under-mapping.
+- `thread_init()` logs the real pthread stack via
+  `pthread_getattr_np`/`pthread_attr_getstack` plus
+  `altstack=ok sp=... alt_size=... alt_err=...`.
+- `shim log/logf` and fake-JNI `slog` prefix every line with `[tid=<id>] `;
+  JNI, signal, and exit-path lines carry the thread id.
+- `pthread_exit`, `exit`, `_exit`, `_Exit`, `abort`, `quick_exit` log their
+  tid/path; `at_quick_exit` exists; `raise`, `sigaction`, `signal`, and
+  `sigaltstack` shims log tid/path; guest handler replacement warns even when
+  resetting to `SIG_DFL`/`SIG_IGN`; `axiom_assert`,
+  `__android_log_assert`, and `__stack_chk_fail` log the explicit `-> abort()`
+  branch.
+- `signal_guard.cpp` logs a nested fault inside the guard handler and logs
+  `default re-raise returned; calling _exit(128+sig)` before `_exit`.
+- Orbis ABI corrections in `src/shims/bionic_abi.cpp`, `internal.h`,
+  `libc_shims.cpp`: FreeBSD signal numbers (SIGBUS=10, SIGUSR1=30, ...),
+  FreeBSD `SA_*` bits, and Orbis's 24-byte `stack_t` layout
+  (`sp@0,size@8,flags@16`).
+- Tests updated: `shims_host_test` links `signal_guard.cpp`;
+  `signal_guard_host_test` links `-pthread`; tests cover per-thread
+  altstack/exit/tid logging and Orbis ABI constants.  `spikes/P1/Makefile`
+  links `signal_guard.cpp`.
+
+Task 2 (`019e7bb`) - safe fake JNI defaults for the run-12 exposed methods:
+- `Configuration.getLocales()` returns a new non-null
+  `android/os/LocaleList` (K_LIST) containing one `java/util/Locale`;
+  `LocaleList.size()` returns 1 and `get(0)` returns that Locale.
+- `Locale.getLanguage()="en"`, `getScript()=""`, `getCountry()="US"`,
+  `getVariant()=""`; all are non-null new `java/lang/String` objects
+  (consistent with the shims' `ro.product.locale=en-US`).
+- `State` field defaults are `text=""` (non-null) and zero for all four int
+  fields; `State.<init>(String;IIII)V` stores its five arguments into the
+  fields (with a non-null empty-string fallback for a NULL text argument).
+- `InputConnection.setState`, `setSoftKeyboardActive`, and `restartInput`
+  return safely without calling the unimplemented fallback.
+- `tests/fake_jni_host_test.cpp` exercises the full locale chain, State
+  defaults and constructor, and InputConnection callbacks, and checks
+  `unimplemented_count()` does not increase.
+
+Host tests (`make -C tests run`, all five PASS locally and in CI x86_64):
+- `shims_host_test` `RESULT: PASS`; `fake_jni_host_test: PASS
+  (unimplemented=0)`; `loader_host_test: PASS`; `asset_layout_host_test:
+  PASS`; `signal_guard_host_test: RESULT: PASS`.
+- New assertions cover per-thread `stack=`/`altstack=ok` logs, matching
+  guards, tid prefixes on all JNI lines, and no unimplemented methods for
+  locale/State/InputConnection.
+
+CI/artifact for run 13:
+- CI run `52085169033` on `019e7bb` is green (`build`, `s1v-vulkan`,
+  `s3-tls`); build log confirms all five host test binaries PASS on x86_64.
+- Artifact `Axiom` id `17966785118`, 24,908,994 bytes, downloaded under
+  `/data/data/com.termux/files/usr/tmp/opencode/run13`:
+  - `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`, 6,619,136 bytes, sha256
+    `01b3008d1a3edfb9acf9eb92f6302a5380bbc94de21764476e1f8ea0ab72dc0b`.
+  - `build/eboot.bin`, 952,608 bytes, sha256
+    `d3ee5ca15edf31f35b99c5b6327beea169c6fac0e6e86adc959a2d0d75a3709f`.
+  - `spikes/P4/build/obj/spike_p4.elf`, 1,286,248 bytes, sha256
+    `6b7790304c2c0c32ac7c338c2a9b38e622fa67bf66a9a031291d5e7f6308da30`.
+- Console verification is pending run 13.  Do not reuse the run-12 pkg
+  (`ca59f29f7556be0a01f88d78d7968609eb256ee4e39cf7fd8a3f8b8ce74d91da`).

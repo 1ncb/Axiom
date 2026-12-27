@@ -1,210 +1,180 @@
 # HANDOFF
 
 ## Stage
-Phase 4: fake JavaVM/JNIEnv bring-up | status: **WAITING FOR CONSOLE RUN 12 (CI artifact ready)**
+Phase 4: fake JavaVM/JNIEnv bring-up | status: **WAITING FOR CONSOLE RUN 13 (CI artifact ready)**
 
 ## Summary
-P4 run 11 (supplied `~/P4.log` 198,252 bytes / 2,722 lines and
-`~/P4.heartbeat` 1,753 bytes, 16 lines) confirmed the run-10 fixes and
-exposed the next three guest-thread/runtime blockers.
+P4 run 12 (supplied repo-root `P4.log` 208,336 bytes / 2,894 lines and
+`P4.heartbeat` 1,869 bytes / 17 lines; no `last_step.txt`) verified the
+run-11 fixes and then died silently again.  There was no `SIGNAL`, `RESULT`,
+exit line, or `HB stopped`; the last log line (2894) was
+`JNI: GetFieldID com/google/androidgamesdk/gametextinput/State.selectionEndI -> slot 2`,
+and the heartbeat ended at
+`HB 17 s alive step=step 6: GameActivity.initializeNativeCode stuck=1s guard=5/5 samples=3`.
 
-Run 11 verified:
-- Asset paths: line 3 `P4 required asset folders: content and android
-  present`; line 2593
-  `setAssetFolder /data/axiom/assets/content` (and
-  `setExtraAssetFolder /data/axiom/assets/ExtraContent`).
-- Step 6 ran (`GameActivity.initializeNativeCode` at line 2596,
-  `initializeNativeCode` registered at line 2683), and the engine reached
-  `[android_main] Create a new NativeEngine:` at line 2714.
+Run 12 verified:
+- Process-wide canary/TLS: two guest threads logged
+  `thread start: tid=36523266752 self=0x880f4d2c0 ... fs28_new=0x361428b1273300 guard=0x361428b1273300`
+  and `thread start: tid=36523267904 ... fs28_new=0x361428b1273300 guard=0x361428b1273300`
+  (matching canary, no `__stack_chk_fail`).
+- JNI attach path: `JNI: vm->AttachCurrentThread -> env=0x4f1268 call#1`.
+- Progress to `[android_log] Roblox: ... [android_main] Create a new NativeEngine:`,
+  `[FLog::NativeEngine] initializing.`, and the GameTextInput JNI lookups.
+- No `syscall(202) -> ENOSYS` appeared in the run-12 log.
+- Run-12 exposed three concrete fake-JNI gaps:
+  - Locale (lines 2873-2877): SDK 33 selected
+    `Configuration.getLocales()` (UNIMPLEMENTED, returned NULL), then
+    `LocaleList.size()` (UNIMPLEMENTED, stub returned 0); native therefore
+    skipped the locale loop at this point, but a non-null list would call
+    `LocaleList.get(i)` and `Locale.getLanguage()/getScript()/getCountry()/
+    getVariant()`, passing each result straight to `GetStringUTFChars` +
+    `strlen` with no null check (verified by disassembling libroblox helper
+    `0x2c7e030`).  Locale getters must return non-null strings.
+  - GameTextInput State (lines 2879, 2892-2894): native resolved
+    `State.text`/`selectionStart`/`selectionEnd` fields (slots 0/1/2) and
+    later reads them via `GetStringUTFLength/GetStringUTFChars/GetIntField`;
+    the fake object had zeroed fields (NULL `text`) by default and its
+    `State.<init>(String;IIII)V` constructor did not copy arguments into
+    fields.
+  - InputConnection (lines 2882, 2884, 2888-2889): native resolved
+    `setState(State)V`, `setSoftKeyboardActive(ZI)V`, `restartInput()V`;
+    any invocation would have hit the unimplemented-method fallback.
 
-Run 11 then ended with:
-```
-2715 JNI: GetMethodID ...InputConnection.setState(...)V -> stub
-2716 FATAL: __stack_chk_fail - guest stack canary mismatch
-2717 FATAL: __stack_chk_fail - guest stack canary mismatch
-2718 JNI: vm->AttachCurrentThread -> env=0x4f1268 call#1
-2719 FATAL: __stack_chk_fail - guest stack canary mismatch
-2720 syscall(202) -> ENOSYS
-2721 tag=P4
-2722 SIGNAL: fault address=0x0
-```
-Line 2722 is partial/truncated (the log ends there).  The heartbeat ends at
-`HB 16 s alive step=entering JNI_OnLoad fn=0x2097fa853
-libroblox.so+0x204e853 stuck=1s guard=5/5 samples=3`.
+Task 1 fixes (commit `e6d21fd`, 16 files, +802/-74) make the next silent
+death visible rather than guessing at run 12's cause:
+- **Per-thread alternate signal stacks** (`src/signal_guard.{h,cpp}`,
+  `src/shims/runtime_shims.cpp`, `src/android/fake_jni.cpp`): each guest
+  thread gets its own 64 KiB + 16 KiB runtime-allocated, 16 KiB-aligned,
+  pre-touched altstack (also installed from `signal_guard_install()`),
+  tracked in a guarded heap list by thread id and freed in `thread_fini()`
+  only when it is the active altstack.  The static `alt_stack_storage`
+  `.bss` buffer was removed to avoid the P4 run-4 `.bss` alignment
+  under-mapping.  `thread_init()` now reports the real pthread stack base and
+  size (`pthread_getattr_np`/`pthread_attr_getstack`) plus
+  `altstack=... sp=... alt_size=... alt_err=...`.
+- **Thread-id logging**: shim `log`/`logf` and fake-JNI `slog` lines now
+  start with `[tid=<id>] `; JNI, signal, and exit-path lines carry the
+  thread id.
+- **Exit-path logging**: `pthread_exit`, `exit`, `_exit`, `_Exit`, `abort`,
+  `quick_exit`, and `at_quick_exit` log tid/path; `raise`, `sigaction`,
+  `signal`, `sigaltstack` shims log tid/path; guest signal-handler
+  replacement warns even for reset to `SIG_DFL`/`SIG_IGN`;
+  `axiom_assert`/`__android_log_assert`/`__stack_chk_fail` log explicit
+  `-> abort()` branches.
+- **Signal-handler safety**: the guard logs a nested fault inside the guard
+  handler and logs `default re-raise returned; calling _exit(128+sig)` when
+  re-raise returns, so the fallback path is visible.
+- **Orbis ABI fixes** (`src/shims/bionic_abi.cpp`, `internal.h`,
+  `libc_shims.cpp`): FreeBSD signal numbers (e.g. SIGBUS=10, SIGUSR1=30),
+  FreeBSD `SA_*` bits, and the 24-byte Orbis `stack_t` layout
+  (`sp@0, size@8, flags@16`).
+- Host tests now link `signal_guard.cpp` into `shims_host_test`, link
+  `signal_guard_host_test` with `-pthread`, and cover the new logging and
+  per-thread altstack/exit behavior.  All five host test binaries PASS.
 
-Root causes (verified from source and host tests, not guessed):
-- **Guest thread canary/TLS**: the old `thread_init()` reused the host
-  thread's existing `%fs:0x28` or generated a new per-thread value and
-  overwrote the global `g_stack_chk_guard` with whatever thread initialized
-  last.  Bionic has one process-wide stack canary shared by the
-  `__stack_chk_guard` symbol and every thread's `fs:0x28`.  Libroblox uses
-  both forms, so two guest threads (including the NativeEngine worker and
-  the JNI-attached thread in line 2718) could hold or compare different
-  canaries, producing `__stack_chk_fail` even without a buffer overflow.
-  JNI `AttachCurrentThread` also bypassed guest `thread_init()`, and the host
-  canary was never restored in `thread_fini()`.  The old log has no caller
-  or thread detail, so the exact failing function in run 11 is not
-  recoverable from it; the new logging will name the thread and caller on
-  any future hit.  No stack-overflow/SIGSEGV preceded the FATAL lines and the
-  old design bug explains the mismatches without assuming real stack
-  corruption; checks were left enabled and `__stack_chk_fail` still aborts.
-- **Log truncation**: `src/axiom_log.h` opened the log with `fopen(path,
-  "w")` while `signal_guard` writes the same path through its own `O_APPEND`
-  descriptor.  Their independent offsets could overwrite/truncate fatal
-  lines (line 2722 above).  Fixed by opening `O_WRONLY|O_CREAT|O_TRUNC|
-  O_APPEND` and `fdopen(..., "a")`.
-- **Futex syscall 202**: `axiom_syscall` had no futex implementation and
-  returned `ENOSYS` (`line 2720`), while libroblox uses futex-based
-  libc++/pthread locks and condition variables (and
-  `FUTEX_WAIT_BITSET_PRIVATE | FUTEX_CLOCK_REALTIME`).  Run 11 is direct
-  evidence the path was reached.
-- **Orbis clock ids**: OpenOrbis `<time.h>` exposes Linux/Android clock ids
-  (e.g. `CLOCK_MONOTONIC=1`) but the Orbis libkernel clock ABI is
-  FreeBSD-style (0 realtime, 4 wall-clock monotonic; 1 is process virtual).
-  `clock_to_host()` passed the header values through, so futex timeouts and
-  guest `clock_gettime` would have used the wrong clock on console.  This
-  was verified against orbis-ports/orbis-compat `orbis_clock.cpp` /
-  `orbis_cv_fix.cpp` (pinned commit
-  `6922a7b6f4291a28edd239f1a4db50ed7aa00359`).
-- **Host stack-protector interaction**: on x86_64 CI, `thread_init` and
-  `AttachCurrentThread` switch `%fs:0x28`; a normal `-fstack-protector-strong`
-  prologue saves the old canary and checks it after return against the new
-  one, so the switcher frames themselves need `no_stack_protector`.
-
-Fixes landed:
-- `b52cec9` - `src/shims/runtime_shims.cpp`, `src/android/fake_jni.cpp`,
-  tests: `ensure_stack_guard()` atomically initializes one process-wide
-  guest canary once; every guest thread gets that same value in `%fs:0x28`;
-  `ThreadCtx` saves the host canary and `thread_fini()` restores it;
-  `AttachCurrentThread`/`AttachCurrentThreadAsDaemon` call the weak bridge
-  `axiom_shim_thread_init_for_jni()`.  New `test_process_wide_canary()`
-  (8 threads, fake pre-existing `fs:0x28`, guard stability, idempotence,
-  restore) and fake-JNI attach test.
-- `a8580e1` - `src/loader.{h,cpp}`, `src/shims/runtime_shims.cpp`,
-  `src/axiom_log.h`, tests: added `module_resolve_address()` scanning loaded
-  modules under the registry lock for name + bias-relative offset; each
-  guest thread logs once
-  `thread start: tid=... self=... fs0=... fs28_old=... fs28_new=...
-  guard=... errno=...`; `__stack_chk_fail` now logs the same thread/TLS
-  fields plus `caller: module=... offset=... raw=...` and then aborts (with
-  `_exit(127)` fallback).  Log opened `O_APPEND` as above.  Tests cover
-  resolver base/offset/unloaded rejection, once-per-thread start log, and
-  fork-based SIGABRT/no-return caller logging.
-- `b149f53` - new `src/shims/futex_shims.cpp`, `src/shims/internal.h`,
-  `src/shims/libc_shims.cpp`, tests: syscall 202 implements Linux futex
-  semantics for `FUTEX_WAIT`, `FUTEX_WAKE`, `FUTEX_WAIT_BITSET`,
-  `FUTEX_WAKE_BITSET` with private/shared flags, `FUTEX_CLOCK_REALTIME` (only
-  with WAIT_BITSET), relative WAIT and absolute BITSET deadlines on
-  monotonic/realtime clocks, bitset filtering, wake counts, alignment/null
-  EINVAL/EFAULT, wrong-value EAGAIN, timeout ETIMEDOUT, and logged ENOSYS for
-  unsupported ops.  A global mutex plus stack-allocated per-waiter condition
-  variables prevents lost wakes.  Multi-threaded host tests cover all of
-  these (see `tests/shims_host_test.cpp`).
-- `a63b57b` - `src/shims/bionic_abi.cpp`: `clock_to_host()` under
-  `AXIOM_ORBIS` maps guest realtime/coarse-realtime to 0 and
-  monotonic/raw/coarse/boottime to 4, used by futex timeouts, condattrs and
-  guest `clock_gettime`.
-- `4a2b871` - `src/shims/runtime_shims.cpp`, `src/android/fake_jni.cpp`:
-  `thread_init`, `thread_fini`, the JNI init bridge and
-  `AttachCurrentThread(AsDaemon)` marked `no_stack_protector` so canary
-  switching is confined to frames that do not save the old canary.
+Task 2 fixes (commit `019e7bb`, 2 files, +136):
+- `src/android/fake_jni.cpp`: `Configuration.getLocales()` returns a
+  non-null `LocaleList` (one `java/util/Locale`); `LocaleList.size()`/`get`
+  work via the list model; Locale getters return non-null strings
+  `getLanguage()="en"`, `getScript()=""`, `getCountry()="US"`,
+  `getVariant()=""` (matches the shims' `ro.product.locale=en-US`).
+- GameTextInput `State` defaults: non-null empty `text` string and zero
+  `selectionStart`/`selectionEnd`/`composingRegionStart`/
+  `composingRegionEnd`; `State.<init>(String;IIII)V` copies its arguments
+  into the fields (falling back to empty/non-null text if needed).
+- `InputConnection.setState(State)V`, `setSoftKeyboardActive(ZI)V`, and
+  `restartInput()V` are safe no-op stubs (no unimplemented-method fallback).
+- `tests/fake_jni_host_test.cpp`: exercises the locale chain, State field
+  defaults and constructor, and InputConnection callbacks, and asserts that
+  none of these increments `unimplemented_count()`.
 
 ## Repo state
 - GitHub repo: `1ncb/Axiom`, branch `main`.
-- Code commits since run-11 source (`7b49256`): `b52cec9` (process-wide
-  canary), `a8580e1` (thread/caller logging + append log), `b149f53` (futex
-  202), `a63b57b` (Orbis clock mapping), `4a2b871` (`no_stack_protector`).
-  This handoff/docs update is a separate docs commit on top.
-- Local host tests (`make -C tests run`, Termux aarch64 after `4a2b871`):
-  all five binaries PASS locally (`shims_host_test`, `fake_jni_host_test`,
-  `loader_host_test`, `asset_layout_host_test`,
-  `signal_guard_host_test`).
-- Cross-compiled `bionic_abi.cpp`, `futex_shims.cpp`,
-  `runtime_shims.cpp` and `fake_jni.cpp` for `x86_64-pc-freebsd12-elf`
-  (OpenOrbis v0.5.4, `-DAXIOM_ORBIS=1`, `-Wall -Wextra`) with RC=0.
-- Earlier CI runs `52077866529` (`b149f53`) and `52078372148` (`a63b57b`)
-  failed the `Host shim tests` step on x86_64 because the canary-switching
-  frames themselves had stack-protector checks; `4a2b871` fixed that.
-- CI: **GREEN** - run `52078739955` on `4a2b871`; jobs `build`,
-  `s1v-vulkan`, `s3-tls` all succeeded.  Build job ran all five host tests
-  on x86_64 (log confirms `shims_host_test` `RESULT: PASS` with matching
-  `guard`/`fs28_new` across 8 threads plus the attach thread,
+- Code commits since run-12 source (`4a2b871`): `e6d21fd` (Task 1:
+  per-thread altstack, tid logging, exit-path traces, signal/ABI fixes) and
+  `019e7bb` (Task 2: locale, GameTextInput State, InputConnection defaults).
+  This archive/handoff/docs update is a separate docs commit on top.
+- Local host tests (`make -C tests run`, Termux aarch64 after `019e7bb`):
+  all five binaries PASS locally (`shims_host_test` `RESULT: PASS` with
+  per-thread `stack=`/`altstack=ok` lines and matching guards,
   `fake_jni_host_test: PASS (unimplemented=0)`, `loader_host_test: PASS`,
-  `asset_layout_host_test: PASS`, `signal_guard_host_test`
-  `RESULT: PASS`).
-- Artifact `Axiom` (build job), artifact id `17963128759`, 24,903,491
-  bytes, downloaded and inspected under
-  `/data/data/com.termux/files/usr/tmp/opencode/run12`:
+  `asset_layout_host_test: PASS`, `signal_guard_host_test: RESULT: PASS`).
+- No OpenOrbis compiler is installed on the Termux host; Task 1/2 changed
+  source was checked against the toolchain headers/symbols, and CI compiled
+  the Orbis targets successfully in run `52085169033`.
+- CI: **GREEN** - run `52085169033` on `019e7bb`; jobs `build`,
+  `s1v-vulkan`, `s3-tls` all succeeded.  Build log confirms all five host
+  test binaries PASS on x86_64.
+- Artifact `Axiom` (build job), artifact id `17966785118`, 24,908,994 bytes,
+  downloaded and inspected under
+  `/data/data/com.termux/files/usr/tmp/opencode/run13`:
   - `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`, 6,619,136 bytes, sha256
-    `ca59f29f7556be0a01f88d78d7968609eb256ee4e39cf7fd8a3f8b8ce74d91da`
-    (this is the run-12 console package).
-  - `build/eboot.bin`, 952,240 bytes, sha256
-    `809a8895c0896ac23d8322d4f79431aa3abb6a63c12713f04805d9d5140ed6d7`
+    `01b3008d1a3edfb9acf9eb92f6302a5380bbc94de21764476e1f8ea0ab72dc0b`
+    (this is the run-13 console package).
+  - `build/eboot.bin`, 952,608 bytes, sha256
+    `d3ee5ca15edf31f35b99c5b6327beea169c6fac0e6e86adc959a2d0d75a3709f`
     (main app eboot, not the P4 binary).
-  - `spikes/P4/build/obj/spike_p4.elf`, 1,284,944 bytes, sha256
-    `356274a0c8114316317613dc5218d2fb0c4b2dc7242bee401f30df8ac489e49b`
-    (run-12 P4 ELF for symbolization).
-  - Do not reuse the run-11 pkg sha256
-    `28aab18c06b5eb815b136af0c2e0f89c38b64c4c72cd0a059253a70093e6a1b6`
-    or the old run-11 artifact id `17941309507`.
+  - `spikes/P4/build/obj/spike_p4.elf`, 1,286,248 bytes, sha256
+    `6b7790304c2c0c32ac7c338c2a9b38e622fa67bf66a9a031291d5e7f6308da30`
+    (run-13 P4 ELF for symbolization).
+  - The artifact also contains `IV0000-AXIM00001_00-AXIOMPS400000000.pkg`,
+    `IV0000-AXIS00001_00-SPIKES1000000000.pkg`, and
+    `IV0000-AXIS00004_00-ROBLOXLOAD000000.pkg`; the P4 console package is
+    `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` above.
+  - Do not reuse the run-12 pkg sha256
+    `ca59f29f7556be0a01f88d78d7968609eb256ee4e39cf7fd8a3f8b8ce74d91da`
+    or the old run-12 artifact id `17963128759`.
 
 ## Files created or changed
-- 2026-12-27 - `src/shims/futex_shims.cpp` (new) - x86_64 futex syscall 202
-  wait/wake/WAIT_BITSET/WAKE_BITSET with timeouts and wake counts.
-- 2026-12-27 - `src/shims/internal.h` - futex bridge declarations and
-  waiter-count test hook.
-- 2026-12-27 - `src/shims/libc_shims.cpp` - syscall 202 dispatch to futex
-  shim; guest `clock_gettime` through mapped host clock.
-- 2026-12-27 - `src/shims/bionic_abi.cpp` - Orbis clock-id mapping under
-  `AXIOM_ORBIS`.
-- 2026-12-27 - `src/shims/runtime_shims.cpp` - process-wide canary, host
-  canary save/restore, JNI attach init bridge, once-per-thread start log,
-  detailed `__stack_chk_fail` thread + caller module/offset log, abort,
-  `no_stack_protector` on switching frames.
-- 2026-12-27 - `src/android/fake_jni.cpp` - `AttachCurrentThread` calls
-  guest thread-init bridge; no-stack-protector annotations.
-- 2026-12-27 - `src/loader.h`, `src/loader.cpp` - `module_resolve_address()`
-  loader module+offset lookup.
-- 2026-12-27 - `src/axiom_log.h` - log opened with `O_APPEND`/`fdopen
-  ("a")` so signal-handler writes are not clobbered.
+- 2026-12-27 - `src/signal_guard.h`, `src/signal_guard.cpp` - per-thread
+  runtime altstack list, guard-handler nested-fault/re-raise logs, Orbis
+  stack layout, shim/link updates.
+- 2026-12-27 - `src/shims/internal.h`, `src/shims/runtime_shims.cpp`,
+  `src/shims/libc_shims.cpp`, `src/shims/bionic_abi.cpp`,
+  `src/shims/pthread_shims.cpp`, `src/shims/shim_registry.cpp`,
+  `src/shims/android_shims.cpp` - thread-id log prefix, real stack/altstack
+  status, exit/abort/signal paths, FreeBSD signal/SA/stack_t ABI.
+- 2026-12-27 - `src/android/fake_jni.cpp` - JNI `slog` tid prefix,
+  per-thread altstack/JNI-attach interaction, locale defaults,
+  GameTextInput State defaults/constructor, InputConnection no-op stubs.
+- 2026-12-27 - `spikes/P4/spike_p4.cpp`, `spikes/P1/Makefile` - altstack /
+  signal-guard link update.
 - 2026-12-27 - `tests/shims_host_test.cpp`,
-  `tests/fake_jni_host_test.cpp`, `tests/loader_host_test.cpp` - tests for
-  canary, TLS/start log, stack_chk_fail caller logging, module resolver,
-  futex semantics, wake counts, bitsets and timeouts; fake-JNI attach
-  initialization.
-- 2026-12-27 - `docs/handoff/26-phase4-run10-status.md` - archived previous
-  (run-10) handoff.
-- 2026-12-27 - `docs/PHASE4-JNI.md` - run-11 record, fixes, verification
-  and run-12 artifact details.
-- 2026-12-27 - `README.md` - status updated for run 11 / run 12 pending.
+  `tests/signal_guard_host_test.cpp`, `tests/fake_jni_host_test.cpp`,
+  `tests/Makefile` - per-thread altstack/exit/tid/ABI tests and locale/
+  State/InputConnection fake-JNI tests.
+- 2026-12-27 - `docs/handoff/27-phase4-run11-status.md` - archived previous
+  (run-11) handoff.
+- 2026-12-27 - `docs/PHASE4-JNI.md` - run-12 record, Task 1/2 fixes,
+  verification and run-13 artifact details.
+- 2026-12-27 - `README.md` - status updated for run 12 / run 13 pending.
 - 2026-12-27 - `HANDOFF.md` - this rewrite.
 
 ## Verified vs unverified
 | Item | Status | Evidence or how to verify |
 | --- | --- | --- |
-| Run-11 asset-path and step-6 progress (`setAssetFolder /data/axiom/assets/content`, `initializeNativeCode` registered, `Create a new NativeEngine:`) | **VERIFIED** | `~/P4.log` lines 3, 2593, 2596, 2683, 2714. |
-| Run-11 `__stack_chk_fail` across guest threads from per-thread canary/global guard divergence + JNI attach TLS bypass | **VERIFIED (static + host reproduction)** | Old `thread_init()` code, log lines 2716-2719 around `AttachCurrentThread`; `test_process_wide_canary` and fake-JNI test fail before fix/pass after. Exact run-11 caller not recoverable (old log had no caller); console behavior **UNVERIFIED until run 12**. |
-| Process-wide guest canary and host canary restore | **VERIFIED locally + CI x86_64 host tests** | `test_process_wide_canary` PASS (8 threads, fake fs canary, guard stable, idempotent, restore); console **UNVERIFIED until run 12**. |
-| Guest thread-start TLS logging and `__stack_chk_fail` caller module+offset logging, then abort | **VERIFIED locally + CI x86_64 host tests** | `test_thread_start_log` and fork-based `test_stack_chk_fail_log` PASS; abort/no-return and caller module/offset checked; console **UNVERIFIED until run 12**. |
-| O_APPEND log preserves fatal-signal lines (run-11 partial `SIGNAL:` line fixed) | **VERIFIED (code/static)** | `src/axiom_log.h` now `open(O_APPEND)` + `fdopen("a")`; console **UNVERIFIED until run 12**. |
-| Futex syscall 202 (`WAIT`/`WAKE`/bitsets, timeouts, bitset masks, wake counts, errors) | **VERIFIED locally + CI x86_64 host tests** | Multi-threaded `test_futex_basic`, `test_futex_wake_counts`, `test_futex_bitsets_and_realtime` PASS; run 11 line 2720 confirmed guest reached `syscall(202)`; console **UNVERIFIED until run 12**. |
-| Orbis clock-id mapping for futex/condvar/guest `clock_gettime` | **VERIFIED (cross-compile + reference)** | `clock_to_host()` maps under `AXIOM_ORBIS`; matches orbis-compat `orbis_clock.cpp`/`orbis_cv_fix.cpp`; x86_64-Orbis objects compile RC=0; console **UNVERIFIED until run 12**. |
-| Host stack-protector safety of canary-switching frames | **VERIFIED in CI x86_64** | `4a2b871` made `no_stack_protector`; failing CI runs `52077866529`/`52078372148` now pass `Host shim tests` in run `52078739955`. |
-| Real stack overwrite / too-small stack caused run-11 FATAL | **NO EVIDENCE** | No SIGSEGV/overflow preceded FATAL; old per-thread canary design accounts for mismatch. Keep stack full checks enabled and use new logging if it reappears. |
+| Run-12 canary/TLS and JNI attach (`fs28_new`/`guard` match, `AttachCurrentThread`, no `__stack_chk_fail`) | **VERIFIED** | `P4.log` lines 2878, 2883, 2887; matching guard `0x361428b1273300`. |
+| Run-12 progress to `Create a new NativeEngine:` and GameTextInput/locale JNI lookups | **VERIFIED** | `P4.log` lines 2873-2894; heartbeat `HB 17 ... step 6`. |
+| Run-12 silent death cause | **NOT YET IDENTIFIED** | No `SIGNAL`/exit/result line; last line 2894; Task 1 adds tid/altstack/exit/signal visibility for run 13. Do not assume a specific crash. |
+| Per-thread altstack (allocation, alignment, install, tracking, free) and real stack-size logging | **VERIFIED locally + CI x86_64 host tests** | Host `thread start` lines show `stack=... size=... altstack=ok sp=... alt_size=65536 alt_err=0`; tests exercise multi-thread setup/teardown; console **UNVERIFIED until run 13**. |
+| Thread-id prefixes on JNI/shim logs and exit/signal path traces | **VERIFIED locally + CI x86_64 host tests** | `fake_jni_host_test` checks every line has `[tid=`; signal guard/shims tests PASS; console **UNVERIFIED until run 13**. |
+| Orbis FreeBSD signal numbers/SA bits/24-byte `stack_t` ABI | **VERIFIED by source/toolchain reference + CI cross-build** | `bionic_abi.cpp`/`internal.h`/`libc_shims.cpp`; CI run 52085169033 built S1v/S3/Orbis targets green; console **UNVERIFIED until run 13**. |
+| Locale defaults (`getLocales` non-null list, size 1/get Locale, non-null en/""/US/"") | **VERIFIED locally + CI x86_64 host tests** | New `fake_jni_host_test` assertions PASS, `unimplemented=0`; console **UNVERIFIED until run 13**. |
+| GameTextInput State defaults/constructor and InputConnection no-op callbacks | **VERIFIED locally + CI x86_64 host tests** | New `fake_jni_host_test` assertions PASS, `unimplemented=0`; console **UNVERIFIED until run 13**. |
 | AVX2 dispatch safe | **UNVERIFIED - gate open** | `docs/S4-avx2-dispatch-20261223.md`; gate remains open. |
-| `PlatformParams.assetFolderPath` value | **OPEN** | Still `<assets>` root (`g_asset_dir`); no run-11 evidence it blocked before the stack-chk failure. |
+| `PlatformParams.assetFolderPath` value | **OPEN** | Still `<assets>` root (`g_asset_dir`); no run-12 evidence it blocked before the silent death. |
 | Host-side fake_jni `stat` layout | **OPEN RISK** | `src/android/fake_jni.cpp` calls OpenOrbis libc `stat` directly; unchanged (see `docs/STUB-AUDIT.md`). |
 
 ## What the user must do next
-1. Download the `Axiom` artifact from green CI run `52078739955` (artifact
-   id `17963128759`) and install
+1. Download the `Axiom` artifact from green CI run `52085169033` (artifact
+   id `17966785118`) and install
    `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg` (6,619,136 bytes; sha256
-   `ca59f29f7556be0a01f88d78d7968609eb256ee4e39cf7fd8a3f8b8ce74d91da`)
-   from `/data/pkg` as before.  Do not reuse the run-11 pkg.
+   `01b3008d1a3edfb9acf9eb92f6302a5380bbc94de21764476e1f8ea0ab72dc0b`)
+   from `/data/pkg` as before.  Do not reuse the run-12 pkg.
 2. Keep `/data/axiom/lib/` and `/data/axiom/assets/` unchanged
    (`assets/content` and `assets/android` already present); `/data/axiom/files`
    and `/data/axiom/cache` already exist.
-3. Install and run P4 (run 12); wait ~30 s if it looks stuck, then send back
+3. Install and run P4 (run 13); wait ~30 s if it looks stuck, then send back
    `/data/axiom/logs/P4.log`, `/data/axiom/logs/P4.heartbeat`, and
    `/data/axiom/logs/last_step.txt` (include any retry files, naming which
    run produced which file).  Also report whether the console closed
@@ -212,40 +182,44 @@ Fixes landed:
    convenient.
 4. In the new log, check:
    - `thread start: tid=... self=... fs0=... fs28_old=... fs28_new=...
-     guard=... errno=...` for each guest thread (including the JNI-attached
-     thread if `AttachCurrentThread` runs); the `guard` and `fs28_new` values
-     should match across threads.
-   - No `FATAL: __stack_chk_fail`; if it still appears, it now includes
-     `thread:` (tid, self, fs0, fs28, guard, errno) and `caller:
-     module=... offset=... raw=...` lines and stops (SIGABRT); send those.
-   - No `syscall(202) -> ENOSYS`; confirm the engine proceeds past
-     `Create a new NativeEngine:` / lifecycle natives.
-   - If a crash occurs, send the full `SIGNAL:` block; it should no longer
-     be truncated and should name the module and offset.
+     guard=... errno=... stack=... size=... stack_rc=... altstack=ok
+     sp=... alt_size=... alt_err=...` for each guest thread; the `guard` and
+     `fs28_new` values should match across threads and `altstack=ok`.
+   - Every JNI/shim line starts with `[tid=...]`; the failing thread can be
+     correlated with the thread-start and signal/exit lines.
+   - If a crash/signal occurs, send the full `SIGNAL:` block (module +
+     offset, fault/NULL fields, nested-fault or re-raise fallback lines);
+     symbolize against the run-13 `spike_p4.elf` sha256
+     `6b779030...` or the libroblox offset.
+   - If the process exits/aborts, send the `exit`/`abort`/`pthread_exit`
+     tid/path lines and whether a guest signal-handler replacement warning
+     appeared.
+   - Confirm whether the locale `UNIMPLEMENTED` lines and State/
+     InputConnection lookups now proceed without UNIMPLEMENTED method calls
+     and reach lifecycle calls beyond `Create a new NativeEngine:`.
 
 ## Open questions
-- Does the process-wide canary + JNI attach init remove all
-  `__stack_chk_fail` hits and let `NativeEngine`/`JNI_OnLoad` complete?
-- Does the futex shim unblock libc++/pthread waits, and does the Orbis
-  clock mapping make relative/absolute timeouts work on console?
-- What is the next blocker after `Create a new NativeEngine:`: lifecycle
-  callbacks (`onStartNative` etc.), `nativeInitClientSettings`, dictionary
-  warning, or a new shim?
+- Run 12 ended after `GetFieldID ...State.selectionEndI -> slot 2` with no
+  signal/result/heartbeat stop.  Run 13's per-thread altstack + tid/exit/
+  signal traces should identify the exact fault or exit path; do not guess
+  the cause before reading its logs.
+- Does the engine proceed past `NativeEngine initializing` into lifecycle
+  callbacks (`onStartNative`, etc.) and `nativeInitClientSettings` now that
+  locale/State/InputConnection stubs return valid data?
 - Does `PlatformParams.assetFolderPath` need `<assets>/content` rather than
-  `<assets>` root? Still no run evidence.
+  `<assets>` root? Still no run-12 evidence.
+- AVX2 dispatch remains unproven; gate open.
 - Do `getProcessTimestamp` and `Class.getClassLoader` return values ever
   matter?
-- AVX2 dispatch remains unproven; gate open.
 
 ## Next stage plan
-1. Read run-12 `P4.log`/`P4.heartbeat`/`last_step.txt`; verify thread
-   start/guard lines, absence of `__stack_chk_fail`, and futex progress.
-2. If `__stack_chk_fail` recurs, symbolize the new `caller: module=...
-   offset=...` against the uploaded run-12 `spike_p4.elf`
-   (`sha 356274a0...`) or libroblox offset; do not disable checks.
-3. If a futex or clock error appears, use the logged op/errno and live
-   console test; otherwise fix the next concrete blocker from the run-12
-   log.
+1. Read run-13 `P4.log`/`P4.heartbeat`/`last_step.txt`; verify per-thread
+   altstack/stack lines, tid prefixes, and absence of silent termination.
+2. If a `SIGNAL`/exit/abort line appears, symbolize the reported module +
+   offset against the run-13 `spike_p4.elf` (`sha 6b779030...`) or libroblox
+   offset; do not disable stack checks or guard handlers.
+3. If locale/State/InputConnection paths now run, fix only the next concrete
+   blocker shown by run-13 logs/host tests.
 4. Keep the AVX2 gate open until console evidence or emulation justifies
    lifting it.
 
