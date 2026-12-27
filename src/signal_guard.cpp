@@ -18,9 +18,8 @@
 #if defined(__x86_64__)
 #include <sys/ucontext.h>
 #endif
-#if defined(AXIOM_ORBIS)
 #include <pthread.h>
-#elif defined(SYS_gettid) || defined(__linux__)
+#if defined(SYS_gettid) || defined(__linux__)
 #include <sys/syscall.h>
 #endif
 
@@ -236,6 +235,282 @@ void resolve(uintptr_t addr, const char **name, uintptr_t *offset)
     }
 }
 
+// ---- per-thread stack windows for bounded frame-pointer walks -----------
+//
+// A fatal SIGSEGV is often a stack overflow, so the handler runs on the
+// thread's alternate signal stack and must never touch memory below the real
+// stack mapping (the guard page is exactly what just faulted) or above it.
+// Each guest thread registers the readable stack window while it is starting.
+// The fixed slot table is atomic and lock-free so the signal handler can look
+// up the current thread without allocating or taking a mutex. Slots are keyed
+// by thread_key() and cleared when the thread releases its altstack.
+constexpr int kMaxStackWindows = 256;
+constexpr int kMaxWalkFrames = 32;
+constexpr uintptr_t kStackSlotBusy = ~(uintptr_t)0;
+
+struct StackWindowSlot {
+    uintptr_t key;
+    uintptr_t base;
+    uintptr_t end;
+};
+
+StackWindowSlot g_stack_windows[kMaxStackWindows];
+
+uintptr_t thread_key();
+
+bool stack_window_set(uintptr_t base, uintptr_t end)
+{
+    uintptr_t key = thread_key();
+    if (!key || key == kStackSlotBusy || !base || end <= base) return false;
+    for (int i = 0; i < kMaxStackWindows; ++i) {
+        uintptr_t k = __atomic_load_n(&g_stack_windows[i].key, __ATOMIC_ACQUIRE);
+        if (k != 0 && k != key) continue;
+        uintptr_t expected = k;
+        if (!__atomic_compare_exchange_n(&g_stack_windows[i].key, &expected,
+                                         kStackSlotBusy, false,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            --i;  // slot changed under us; retry from this index
+            continue;
+        }
+        __atomic_store_n(&g_stack_windows[i].base, base, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_stack_windows[i].end, end, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_stack_windows[i].key, key, __ATOMIC_RELEASE);
+        return true;
+    }
+    return false;
+}
+
+void stack_window_clear()
+{
+    uintptr_t key = thread_key();
+    if (!key || key == kStackSlotBusy) return;
+    for (int i = 0; i < kMaxStackWindows; ++i) {
+        if (__atomic_load_n(&g_stack_windows[i].key, __ATOMIC_ACQUIRE) != key)
+            continue;
+        uintptr_t expected = key;
+        if (!__atomic_compare_exchange_n(&g_stack_windows[i].key, &expected,
+                                         kStackSlotBusy, false,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            --i;
+            continue;
+        }
+        __atomic_store_n(&g_stack_windows[i].base, (uintptr_t)0, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_stack_windows[i].end, (uintptr_t)0, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_stack_windows[i].key, (uintptr_t)0, __ATOMIC_RELEASE);
+        return;
+    }
+}
+
+bool stack_window_for_current(uintptr_t *base, uintptr_t *end)
+{
+    uintptr_t key = thread_key();
+    if (!key || key == kStackSlotBusy) return false;
+    for (int i = 0; i < kMaxStackWindows; ++i) {
+        if (__atomic_load_n(&g_stack_windows[i].key, __ATOMIC_ACQUIRE) != key)
+            continue;
+        uintptr_t b = __atomic_load_n(&g_stack_windows[i].base, __ATOMIC_RELAXED);
+        uintptr_t e = __atomic_load_n(&g_stack_windows[i].end, __ATOMIC_RELAXED);
+        if (b && e > b) {
+            *base = b;
+            *end = e;
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+#if !defined(AXIOM_ORBIS)
+// On Linux/Bionic pthread_attr_getstack() may return the guard page as the
+// low end of the stack mapping. Reading /proc/self/maps while registering
+// gives the actually readable mapping containing this thread's stack pointer
+// and keeps the signal handler away from the guard page.
+int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool parse_maps_line(const char *line, uintptr_t here, uintptr_t *base,
+                     uintptr_t *end)
+{
+    uintptr_t lo = 0, hi = 0;
+    const char *p = line;
+    int d = hex_digit(*p);
+    if (d < 0) return false;
+    while (d >= 0) {
+        lo = (lo << 4) | (uintptr_t)d;
+        ++p;
+        d = hex_digit(*p);
+    }
+    if (*p != '-') return false;
+    ++p;
+    d = hex_digit(*p);
+    if (d < 0) return false;
+    while (d >= 0) {
+        hi = (hi << 4) | (uintptr_t)d;
+        ++p;
+        d = hex_digit(*p);
+    }
+    if (*p != ' ' || p[1] != 'r' || p[2] != 'w') return false;
+    if (here < lo || here >= hi) return false;
+    *base = lo;
+    *end = hi;
+    return true;
+}
+
+bool query_proc_stack_window(uintptr_t *base, uintptr_t *end)
+{
+    char marker;
+    uintptr_t here = (uintptr_t)&marker;
+    int fd = open("/proc/self/maps", O_RDONLY);
+    if (fd < 0) return false;
+    char buf[4096];
+    size_t used = 0;
+    bool found = false;
+    for (;;) {
+        ssize_t n = read(fd, buf + used, sizeof(buf) - 1 - used);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        used += (size_t)n;
+        buf[used] = 0;
+        char *line = buf;
+        while (line < buf + used) {
+            char *nl = strchr(line, '\n');
+            if (!nl && n != 0) break;
+            if (nl) *nl = 0;
+            if (parse_maps_line(line, here, base, end)) {
+                found = true;
+                break;
+            }
+            if (!nl) break;
+            line = nl + 1;
+        }
+        if (found || n == 0) break;
+        size_t keep = (size_t)((buf + used) - line);
+        if (keep >= sizeof(buf) - 1) keep = 0;  // absurdly long line
+        if (keep) memmove(buf, line, keep);
+        used = keep;
+    }
+    close(fd);
+    return found;
+}
+#endif
+
+bool query_pthread_stack_window(uintptr_t *base, uintptr_t *end)
+{
+    pthread_attr_t attr;
+    memset(&attr, 0, sizeof(attr));
+#if defined(AXIOM_ORBIS)
+    if (pthread_attr_init(&attr) != 0) return false;
+#endif
+    int rc = pthread_getattr_np(pthread_self(), &attr);
+    if (rc != 0) {
+#if defined(AXIOM_ORBIS)
+        pthread_attr_destroy(&attr);
+#endif
+        return false;
+    }
+    void *sa = nullptr;
+    size_t sz = 0;
+    bool ok = pthread_attr_getstack(&attr, &sa, &sz) == 0 && sa && sz;
+#if !defined(AXIOM_ORBIS)
+    if (ok) {
+        size_t guard = 0;
+        if (pthread_attr_getguardsize(&attr, &guard) == 0 && guard < sz) {
+            sa = (void *)((uintptr_t)sa + guard);
+            sz -= guard;
+        }
+    }
+#endif
+    pthread_attr_destroy(&attr);
+    if (!ok) return false;
+    uintptr_t b = (uintptr_t)sa;
+    if (b > UINTPTR_MAX - sz) return false;
+    *base = b;
+    *end = b + sz;
+    return true;
+}
+
+bool query_current_stack_window(uintptr_t *base, uintptr_t *end)
+{
+#if !defined(AXIOM_ORBIS)
+    if (query_proc_stack_window(base, end)) return true;
+#endif
+    return query_pthread_stack_window(base, end);
+}
+
+void emit_frame_line(const char *tag, uint64_t index, uintptr_t addr)
+{
+    const char *mod = "unknown";
+    uintptr_t off = 0;
+    resolve(addr, &mod, &off);
+    char buf[256];
+    char *p = buf;
+    char *end = buf + sizeof(buf) - 4;
+    p = put_str(p, end, tag);
+    p = put_str(p, end, ": frame 0x");
+    p = put_hex(p, end, index);
+    p = put_str(p, end, ": ");
+    p = put_str(p, end, mod);
+    p = put_str(p, end, "+0x");
+    p = put_hex(p, end, off);
+    *p++ = '\n';
+    write_all(buf, (size_t)(p - buf));
+}
+
+// Bounded rbp walk shared by the fatal and sampler handlers. Every candidate
+// slot is validated against the thread's registered readable stack window and
+// the chain must climb strictly; no read can cross a guard page and an
+// exhausted stack still reports the frames that remain readable.
+void walk_rbp_frames(const char *tag, uintptr_t rsp, uintptr_t rbp)
+{
+    char lead[96];
+    char *p = put_str(lead, lead + sizeof(lead) - 1, tag);
+    p = put_str(p, lead + sizeof(lead) - 1, ": frames (rbp walk, innermost first):");
+    *p = 0;
+    emit(lead);
+    uintptr_t base = 0, end = 0;
+    if (!stack_window_for_current(&base, &end)) {
+        char msg[128];
+        char *q = put_str(msg, msg + sizeof(msg) - 1, tag);
+        q = put_str(q, msg + sizeof(msg) - 1,
+                    ": frames skipped: no stack window for this thread");
+        *q = 0;
+        emit(msg);
+        return;
+    }
+    uintptr_t floor = base;
+    if (rsp >= base && rsp < end) floor = rsp;
+    uintptr_t frame = rbp;
+    if (frame < floor || frame > end || end - frame < 16 || (frame & 7)) {
+        char msg[128];
+        char *q = put_str(msg, msg + sizeof(msg) - 1, tag);
+        q = put_str(q, msg + sizeof(msg) - 1,
+                    ": frames skipped: rbp outside stack window");
+        *q = 0;
+        emit(msg);
+        return;
+    }
+    for (int i = 0; i < kMaxWalkFrames; ++i) {
+        if (frame < floor || frame > end || end - frame < 16 || (frame & 7))
+            break;
+        uint64_t next = 0, ret = 0;
+        memcpy(&next, (const void *)frame, sizeof(next));
+        memcpy(&ret, (const void *)(frame + 8), sizeof(ret));
+        if (!ret) break;
+        emit_frame_line(tag, (uint64_t)i, (uintptr_t)ret);
+        if (next <= frame || next > end || end - (uintptr_t)next < 16 ||
+            ((uintptr_t)next & 7))
+            break;
+        frame = (uintptr_t)next;
+    }
+}
+
 bool regs_from(ucontext_t *uc, uintptr_t *rip, uintptr_t *rsp, uintptr_t *rbp,
                uintptr_t *rax, uintptr_t *rdi, uintptr_t *rsi)
 {
@@ -257,6 +532,16 @@ bool regs_from(ucontext_t *uc, uintptr_t *rip, uintptr_t *rsp, uintptr_t *rbp,
     *rax = (uintptr_t)g[REG_RAX];
     *rdi = (uintptr_t)g[REG_RDI];
     *rsi = (uintptr_t)g[REG_RSI];
+    return true;
+#elif defined(__aarch64__)
+    // Host tests on arm64 (Termux) use the Linux/Android sigcontext layout.
+    // x0..x30 are the general registers, x29 is the frame pointer.
+    *rip = (uintptr_t)uc->uc_mcontext.pc;
+    *rsp = (uintptr_t)uc->uc_mcontext.sp;
+    *rbp = (uintptr_t)uc->uc_mcontext.regs[29];
+    *rax = (uintptr_t)uc->uc_mcontext.regs[0];
+    *rdi = (uintptr_t)uc->uc_mcontext.regs[0];
+    *rsi = (uintptr_t)uc->uc_mcontext.regs[1];
     return true;
 #else
     (void)rip;
@@ -316,6 +601,7 @@ void handler(int sig, siginfo_t *info, void *uctx)
             emit_hex2("SIGNAL: rsp=", nullptr, nullptr, rsp, " rbp=", rbp);
             emit_hex2("SIGNAL: rax=", nullptr, nullptr, rax, " rdi=", rdi);
             emit_hex("SIGNAL: rsi=", nullptr, nullptr, rsi);
+            walk_rbp_frames("SIGNAL", rsp, rbp);
         }
     }
 
@@ -359,40 +645,10 @@ void sample_handler(int sig, siginfo_t *info, void *uctx)
             emit_hex2("SAMPLE: rax=", nullptr, nullptr, rax, " rdi=", rdi);
             emit_hex("SAMPLE: rsi=", nullptr, nullptr, rsi);
 
-            // Frame-pointer walk: [rbp] is the caller's rbp, [rbp + 8] its
-            // return address (Roblox keeps frame pointers). The run-5 samples
-            // named only the spin loop itself; the frames above it are what
-            // name the exact call inside the constructor's init helpers
-            // (malloc_init_hard's helpers at libroblox.so+0x2c8c7e0/0x2c8cae0/
-            // 0x2c8cce0) and, when a shim is in the chain, its return address
-            // in the Axiom binary. Every step is bounds-checked: a chain that
-            // stops climbing, doubles back or climbs out of the sampled
-            // thread's stack window ends the walk instead of faulting inside
-            // the handler.
-            emit("SAMPLE: frames (rbp walk, innermost first):");
-            uintptr_t frame = rbp;
-            const uintptr_t floor = rsp;
-            const uintptr_t ceiling = rsp + (8u << 20);
-            for (int i = 0; i < 10; ++i) {
-                if (frame < floor || frame + 16 > ceiling || (frame & 7)) break;
-                uint64_t next = 0, ret = 0;
-                memcpy(&next, (const void *)frame, sizeof(next));
-                memcpy(&ret, (const void *)(frame + 8), sizeof(ret));
-                if (!ret) break;
-                const char *fm = "unknown";
-                uintptr_t fo = 0;
-                resolve((uintptr_t)ret, &fm, &fo);
-                emit_hex("SAMPLE: frame ", nullptr, nullptr, (uint64_t)i, ": ");
-                write_str(fm);
-                write_str("+0x");
-                char tmp[32];
-                char *p = put_hex(tmp, tmp + sizeof(tmp) - 1, fo);
-                write_all(tmp, (size_t)(p - tmp));
-                write_str("\n");
-                // The chain must climb strictly inside the window.
-                if (next <= frame || next >= ceiling) break;
-                frame = (uintptr_t)next;
-            }
+            // Bounded frame-pointer walk over the thread's registered stack
+            // window. The previous rsp+8 MiB ceiling could walk past a small
+            // mapping into an unmapped/guard page while sampling.
+            walk_rbp_frames("SAMPLE", rsp, rbp);
         }
     }
 
@@ -406,6 +662,24 @@ void sample_handler(int sig, siginfo_t *info, void *uctx)
 }
 
 }  // namespace
+
+bool signal_guard_set_thread_stack(const void *base, size_t size)
+{
+    uintptr_t b = (uintptr_t)base;
+    if (!b || !size || b > UINTPTR_MAX - size) return false;
+    return stack_window_set(b, b + size);
+}
+
+void signal_guard_clear_thread_stack()
+{
+    stack_window_clear();
+}
+
+bool signal_guard_get_thread_stack(uintptr_t *base, uintptr_t *end)
+{
+    if (!base || !end) return false;
+    return stack_window_for_current(base, end);
+}
 
 static bool handler_is_ours(int sig)
 {
@@ -520,6 +794,14 @@ bool signal_guard_ensure_thread_altstack(ThreadAltStackStatus *status)
     if (status) memset(status, 0, sizeof(*status));
     uintptr_t key = thread_key();
 
+    // Register the readable stack window once per thread. Fatal SIGSEGV often
+    // arrives after an overflow, so this must happen before the guest runs.
+    uintptr_t stack_base = 0, stack_end = 0;
+    if (!stack_window_for_current(&stack_base, &stack_end) &&
+        query_current_stack_window(&stack_base, &stack_end)) {
+        stack_window_set(stack_base, stack_end);
+    }
+
     alt_lock();
     AltStackSlot *slot = find_slot_locked(key);
     void *sp = nullptr;
@@ -629,7 +911,10 @@ void signal_guard_release_thread_altstack()
         pp = &(*pp)->next;
     }
     alt_unlock();
-    if (!slot) return;
+    if (!slot) {
+        stack_window_clear();
+        return;
+    }
 
     void *cur_sp = nullptr;
     size_t cur_size = 0;
@@ -655,6 +940,7 @@ void signal_guard_release_thread_altstack()
     // Only free when the kernel no longer references this memory.
     if (disabled) free(slot->base);
     free(slot);
+    stack_window_clear();
 }
 
 bool signal_guard_install(const char *log_path, const char *tag,

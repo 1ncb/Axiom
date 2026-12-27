@@ -52,6 +52,15 @@ struct ThreadAltStackStatus {
 bool signal_guard_ensure_thread_altstack(ThreadAltStackStatus *status = nullptr);
 void signal_guard_release_thread_altstack();
 
+// Stack window used by the bounded rbp backtrace in the fatal-signal and
+// sampler handlers. ensure_thread_altstack() registers the current thread's
+// readable stack automatically; these explicit entry points let a thread
+// replace or clear that window (the host tests use them for synthetic stacks).
+// The window must be readable memory only (no guard page).
+bool signal_guard_set_thread_stack(const void *base, size_t size);
+void signal_guard_clear_thread_stack();
+bool signal_guard_get_thread_stack(uintptr_t *base, uintptr_t *end);
+
 // True when `sig` is still handled by the guard (the guest may replace it).
 bool signal_guard_owns(int sig);
 

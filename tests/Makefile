@@ -24,7 +24,7 @@ asset_layout_host_test: asset_layout_host_test.cpp ../src/asset_layout.h
 	$(CXX) $(CXXFLAGS) $(INC) -o $@ asset_layout_host_test.cpp
 
 signal_guard_host_test: ../src/signal_guard.cpp ../src/signal_guard.h signal_guard_host_test.cpp
-	$(CXX) $(CXXFLAGS) $(INC) -o $@ ../src/signal_guard.cpp signal_guard_host_test.cpp -pthread
+	$(CXX) $(CXXFLAGS) -fno-omit-frame-pointer $(INC) -o $@ ../src/signal_guard.cpp signal_guard_host_test.cpp -pthread
 
 run: all
 	./shims_host_test

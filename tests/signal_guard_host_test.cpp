@@ -29,6 +29,18 @@ static bool contains(const char *hay, const char *needle)
     return hay && needle && strstr(hay, needle) != nullptr;
 }
 
+static size_t count_substr(const char *hay, const char *needle)
+{
+    if (!hay || !needle || !*needle) return 0;
+    size_t n = 0, len = strlen(needle);
+    const char *p = hay;
+    while ((p = strstr(p, needle)) != nullptr) {
+        ++n;
+        p += len;
+    }
+    return n;
+}
+
 static char *read_file(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -46,6 +58,30 @@ static char *read_file(const char *path)
     }
     fclose(f);
     return buf;
+}
+
+// Register the executable mapping containing `fn` so backtrace frames resolve
+// as hosttest+offset in the host test (mirrors the guest's add_module call).
+static bool register_host_text_module(const void *fn, const char *name)
+{
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f) return false;
+    char line[512];
+    uintptr_t addr = (uintptr_t)fn;
+    bool ok = false;
+    while (fgets(line, sizeof(line), f)) {
+        unsigned long lo = 0, hi = 0;
+        char perms[8] = {};
+        if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) != 3) continue;
+        if (!strchr(perms, 'x')) continue;
+        if (addr >= (uintptr_t)lo && addr < (uintptr_t)hi) {
+            axiom::signal_guard_add_module((uintptr_t)lo, (uintptr_t)hi, name);
+            ok = true;
+            break;
+        }
+    }
+    fclose(f);
+    return ok;
 }
 
 __attribute__((noinline)) static void fault_null(void)
@@ -76,6 +112,93 @@ __attribute__((noinline)) static void fault_in_registered_module(void)
     (void)c;
 }
 
+#if defined(__x86_64__)
+extern "C" void fault_with_rbp(uintptr_t rbp_value);
+__asm__(
+    ".text\n"
+    ".p2align 4\n"
+    ".type fault_with_rbp,@function\n"
+    "fault_with_rbp:\n"
+    "    movq %rdi, %rbp\n"
+    "    xorl %eax, %eax\n"
+    "    movq (%rax), %rax\n"
+    ".size fault_with_rbp, .-fault_with_rbp\n");
+#elif defined(__aarch64__)
+extern "C" void fault_with_rbp(uintptr_t rbp_value);
+__asm__(
+    ".text\n"
+    ".p2align 2\n"
+    ".type fault_with_rbp,%function\n"
+    "fault_with_rbp:\n"
+    "    mov x29, x0\n"
+    "    mov x0, #0\n"
+    "    ldr x0, [x0]\n"
+    ".size fault_with_rbp, .-fault_with_rbp\n");
+#endif
+
+#if defined(__x86_64__) || defined(__aarch64__)
+// rbp is deliberately outside every valid stack window: the handler must not
+// dereference it.
+static void fault_bad_rbp(void)
+{
+    fault_with_rbp((uintptr_t)0x10);
+}
+
+// rbp itself points at the guard page below the stack mapping: the handler
+// must reject the starting frame without touching that address.
+static void fault_guard_rbp(void)
+{
+    uintptr_t base = 0, end = 0;
+    if (!axiom::signal_guard_get_thread_stack(&base, &end) || base < 16) {
+        fault_null();
+        return;
+    }
+    fault_with_rbp(base - 8);
+}
+
+// rbp points at two valid fake frames; the second frame's saved caller rbp
+// points above the registered stack mapping. The walk must print both safe
+// return addresses and then stop without dereferencing the out-of-window
+// address (which would fault and log "nested fault").
+static void fault_fake_chain(void)
+{
+    uintptr_t base = 0, end = 0;
+    if (!axiom::signal_guard_get_thread_stack(&base, &end)) {
+        fault_null();
+        return;
+    }
+    uintptr_t fake[4];
+    fake[0] = (uintptr_t)&fake[2];
+    fake[1] = (uintptr_t)&fault_null;
+    fake[2] = end + 8;  // beyond the readable stack mapping
+    fake[3] = (uintptr_t)&fault_null;
+    fault_with_rbp((uintptr_t)&fake[0]);
+}
+#endif
+
+static volatile int g_overflow_stop;
+__attribute__((noinline)) static int overflow_recurse(int depth)
+{
+    if (g_overflow_stop) return depth;
+    volatile unsigned char pad[64];
+    pad[0] = (unsigned char)depth;
+    pad[63] = (unsigned char)(depth * 3);
+    int r = overflow_recurse(depth + 1);
+    // Keep the call live (no tail call) and use the buffer after the call.
+    if (pad[0] == 0xff && pad[63] == 0xaa) return r + 1;
+    return r;
+}
+
+static void *overflow_worker(void *p)
+{
+    (void)p;
+    axiom::ThreadAltStackStatus st;
+    memset(&st, 0, sizeof(st));
+    if (!axiom::signal_guard_ensure_thread_altstack(&st)) return (void *)1;
+    overflow_recurse(0);
+    return nullptr;
+}
+
 static int run_fault_child(const char *log_path, void (*fault_fn)(void),
                            void (*before)(void))
 {
@@ -99,6 +222,35 @@ static bool died_from_sigsegv(int status)
     // The handler resets SIGSEGV to SIG_DFL, kills itself and calls _exit;
     // while the handled signal is blocked, _exit wins with 128 + signo.
     return WIFEXITED(status) && WEXITSTATUS(status) == 128 + SIGSEGV;
+}
+
+static void test_stack_window_registry()
+{
+    axiom::ThreadAltStackStatus alt;
+    memset(&alt, 0, sizeof(alt));
+    CHECK(axiom::signal_guard_ensure_thread_altstack(&alt));
+    uintptr_t base = 0, end = 0;
+    CHECK(axiom::signal_guard_get_thread_stack(&base, &end));
+    int marker = 0;
+    CHECK(base != 0 && end > base);
+    CHECK((uintptr_t)&marker >= base && (uintptr_t)&marker < end);
+    uintptr_t saved_base = base, saved_end = end;
+
+    axiom::signal_guard_clear_thread_stack();
+    base = end = 0;
+    CHECK(!axiom::signal_guard_get_thread_stack(&base, &end));
+    CHECK(!axiom::signal_guard_get_thread_stack(nullptr, nullptr));
+    CHECK(!axiom::signal_guard_set_thread_stack(nullptr, 4096));
+    CHECK(!axiom::signal_guard_set_thread_stack((const void *)0x1000, 0));
+    CHECK(axiom::signal_guard_set_thread_stack((const void *)saved_base,
+                                               (size_t)(saved_end - saved_base)));
+    CHECK(axiom::signal_guard_get_thread_stack(&base, &end));
+    CHECK(base == saved_base && end == saved_end);
+    axiom::signal_guard_clear_thread_stack();
+    // Re-register through the normal ensure path for subsequent tests.
+    CHECK(axiom::signal_guard_ensure_thread_altstack(&alt));
+    CHECK(axiom::signal_guard_get_thread_stack(&base, &end));
+    CHECK(base != 0 && end > base);
 }
 
 struct AltStackCheck {
@@ -180,6 +332,9 @@ static void setup_registered_fault_page()
 
 int main()
 {
+    CHECK(register_host_text_module((const void *)&fault_null, "hosttest"));
+    test_stack_window_registry();
+
     char tmpl1[] = "./signal_guard_test_null_XXXXXX";
     int fd1 = mkstemp(tmpl1);
     CHECK(fd1 >= 0);
@@ -199,10 +354,14 @@ int main()
         CHECK(!contains(log1, "fault address=\n"));
         CHECK(!contains(log1, "offset=\n"));
         CHECK(!contains(log1, "rip=\n"));
+        CHECK(contains(log1, "SIGNAL: frames (rbp walk, innermost first):\n"));
 #if defined(__x86_64__)
         CHECK(contains(log1, "SIGNAL: rip=0x"));
         CHECK(contains(log1, "SIGNAL: rax=0x0 rdi=0x0\n"));
         CHECK(contains(log1, "SIGNAL: rsi=0x0\n"));
+        CHECK(contains(log1, "SIGNAL: frame 0x0: hosttest+0x"));
+        CHECK(contains(log1, "SIGNAL: frame 0x1: hosttest+0x"));
+        CHECK(count_substr(log1, "SIGNAL: frame ") <= 32);
 #endif
         free(log1);
     }
@@ -261,6 +420,132 @@ int main()
         free(log3);
     }
     unlink(tmpl3);
+
+#if defined(__x86_64__) || defined(__aarch64__)
+    // Invalid rbp: skip the walk without dereferencing it.
+    char tmpl4[] = "./signal_guard_test_badrbp_XXXXXX";
+    int fd4 = mkstemp(tmpl4);
+    CHECK(fd4 >= 0);
+    if (fd4 >= 0) close(fd4);
+    if (fd4 < 0) return 1;
+    int st4 = run_fault_child(tmpl4, fault_bad_rbp, nullptr);
+    CHECK(st4 >= 0);
+    CHECK(died_from_sigsegv(st4));
+    char *log4 = read_file(tmpl4);
+    CHECK(log4 != nullptr);
+    if (log4) {
+        CHECK(contains(log4, "SIGNAL: frames (rbp walk, innermost first):\n"));
+        CHECK(contains(log4, "SIGNAL: frames skipped: rbp outside stack window\n"));
+        CHECK(!contains(log4, "SIGNAL: frame 0x0:"));
+        CHECK(!contains(log4, "nested fault"));
+        free(log4);
+    }
+    unlink(tmpl4);
+
+    // Starting rbp inside the guard page: reject before touching it.
+    char tmpl5[] = "./signal_guard_test_guardrbp_XXXXXX";
+    int fd5 = mkstemp(tmpl5);
+    CHECK(fd5 >= 0);
+    if (fd5 >= 0) close(fd5);
+    if (fd5 < 0) return 1;
+    int st5 = run_fault_child(tmpl5, fault_guard_rbp, nullptr);
+    CHECK(st5 >= 0);
+    CHECK(died_from_sigsegv(st5));
+    char *log5 = read_file(tmpl5);
+    CHECK(log5 != nullptr);
+    if (log5) {
+        CHECK(contains(log5, "SIGNAL: frames (rbp walk, innermost first):\n"));
+        CHECK(contains(log5, "SIGNAL: frames skipped: rbp outside stack window\n"));
+        CHECK(!contains(log5, "SIGNAL: frame 0x0:"));
+        CHECK(!contains(log5, "nested fault"));
+        free(log5);
+    }
+    unlink(tmpl5);
+
+    // Valid nested fake frames whose next saved rbp points above the stack
+    // window: both safe frames print, the out-of-window address is not read.
+    char tmpl5b[] = "./signal_guard_test_chain_XXXXXX";
+    int fd5b = mkstemp(tmpl5b);
+    CHECK(fd5b >= 0);
+    if (fd5b >= 0) close(fd5b);
+    if (fd5b < 0) return 1;
+    int st5b = run_fault_child(tmpl5b, fault_fake_chain, nullptr);
+    CHECK(st5b >= 0);
+    CHECK(died_from_sigsegv(st5b));
+    char *log5b = read_file(tmpl5b);
+    CHECK(log5b != nullptr);
+    if (log5b) {
+        CHECK(contains(log5b, "SIGNAL: frames (rbp walk, innermost first):\n"));
+        CHECK(contains(log5b, "SIGNAL: frame 0x0: hosttest+0x"));
+        CHECK(contains(log5b, "SIGNAL: frame 0x1: hosttest+0x"));
+        CHECK(!contains(log5b, "SIGNAL: frame 0x2:"));
+        CHECK(count_substr(log5b, "SIGNAL: frame ") == 2);
+        CHECK(!contains(log5b, "nested fault"));
+        free(log5b);
+    }
+    unlink(tmpl5b);
+#endif
+
+    // Real stack exhaustion on a 64 KiB worker stack: the handler runs on
+    // the thread's alternate stack and the bounded walk reads only within the
+    // registered readable mapping, then the default action terminates.
+    char tmpl6[] = "./signal_guard_test_overflow_XXXXXX";
+    int fd6 = mkstemp(tmpl6);
+    CHECK(fd6 >= 0);
+    if (fd6 >= 0) close(fd6);
+    if (fd6 < 0) return 1;
+    pid_t pid6 = fork();
+    if (pid6 == 0) {
+        axiom::GuardStatus st;
+        if (!axiom::signal_guard_install(tmpl6, "overflowtest", &st)) _exit(101);
+        pthread_attr_t ha;
+        if (pthread_attr_init(&ha) != 0) _exit(102);
+        if (pthread_attr_setstacksize(&ha, 64 * 1024) != 0) _exit(103);
+        pthread_t w;
+        if (pthread_create(&w, &ha, overflow_worker, nullptr) != 0) _exit(104);
+        pthread_attr_destroy(&ha);
+        pthread_join(w, nullptr);
+        _exit(105);
+    }
+    int status6 = 0;
+    CHECK(pid6 > 0 && waitpid(pid6, &status6, 0) == pid6);
+    CHECK(died_from_sigsegv(status6));
+    char *log6 = read_file(tmpl6);
+    CHECK(log6 != nullptr);
+    if (log6) {
+        CHECK(contains(log6, "SIGNAL: caught SIGSEGV tag=overflowtest\n"));
+        CHECK(contains(log6, "SIGNAL: frames (rbp walk, innermost first):\n"));
+        CHECK(!contains(log6, "nested fault"));
+        CHECK(contains(log6, "SIGNAL: frame 0x0: hosttest+0x"));
+        CHECK(count_substr(log6, "SIGNAL: frame ") >= 2);
+        CHECK(count_substr(log6, "SIGNAL: frame ") <= 32);
+        free(log6);
+    }
+    unlink(tmpl6);
+
+    // Sampler walk uses the same registered stack window instead of the old
+    // rsp+8 MiB ceiling, and returns normally.
+    char tmpl7[] = "./signal_guard_test_sample_XXXXXX";
+    int fd7 = mkstemp(tmpl7);
+    CHECK(fd7 >= 0);
+    if (fd7 >= 0) close(fd7);
+    if (fd7 < 0) return 1;
+    axiom::GuardStatus st7;
+    CHECK(axiom::signal_guard_install(tmpl7, "sampletest", &st7));
+    CHECK(axiom::signal_guard_install_sampler());
+    CHECK(axiom::signal_guard_sampler_owns());
+    int before_samples = axiom::signal_guard_sample_count();
+    raise(SIGUSR1);
+    CHECK(axiom::signal_guard_sample_count() == before_samples + 1);
+    char *log7 = read_file(tmpl7);
+    CHECK(log7 != nullptr);
+    if (log7) {
+        CHECK(contains(log7, "SAMPLE: watchdog signal delivered\n"));
+        CHECK(contains(log7, "SAMPLE: frames (rbp walk, innermost first):\n"));
+        CHECK(count_substr(log7, "SAMPLE: frame ") <= 32);
+        free(log7);
+    }
+    unlink(tmpl7);
 
     if (g_fail) {
         printf("RESULT: FAIL (%d checks)\n", g_fail);
