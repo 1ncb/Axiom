@@ -13,7 +13,7 @@ VERSION     := 0.01
 TITLE_ID    := AXIS00005
 CONTENT_ID  := IV0000-AXIS00005_00-JNIBRINGUP000000
 
-LIBS        := -lc -lkernel -lc++
+LIBS        := -lc -lkernel -lc++ -lSceNet -lSceSysmodule
 
 TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 SCESYS_SRC  := $(TOOLCHAIN)/samples/hello_world

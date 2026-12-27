@@ -9,15 +9,24 @@
 #include "internal.h"
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
+
+#ifdef AXIOM_ORBIS
+#include <orbis/Net.h>
+#include <orbis/Sysmodule.h>
+#endif
 
 namespace axiom {
 namespace shim {
@@ -438,31 +447,348 @@ int axiom_recvmmsg(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags,
 }
 
 // ----------------------------------------------------------------------
-// getaddrinfo family
+// DNS / getaddrinfo / gethostbyname
 //
 // The Orbis libc resolver pulls in sceNetGetDnsInfo, which the OpenOrbis
-// stubs do not provide.  Until Phase 5 brings up the real network stack, the
-// shims resolve numeric hosts (and the common service names) themselves and
-// report EAI_NONAME for DNS.  No host resolver code is linked.
+// stubs do not provide.  Hostnames are resolved through libSceNet's
+// resolver after loading the internal Net module and creating a net pool
+// (the same sequence as ps4-kit and OrbisWeb).  Results are synthesised in
+// the guest's Bionic addrinfo/sockaddr layout.  Host tests inject a resolver
+// backend so they stay deterministic and offline.
 // ----------------------------------------------------------------------
-uint16_t service_port(const char *service)
+#ifdef AXIOM_ORBIS
+constexpr uint32_t kDnsSysmoduleNet = 0x8000001C;  // ORBIS_SYSMODULE_INTERNAL_NET
+#endif
+constexpr uint64_t kDnsFoundMs = 60 * 1000;
+constexpr uint64_t kDnsMissingMs = 5 * 1000;
+constexpr size_t kDnsCacheSize = 32;
+
+struct DnsCacheEntry {
+    char name[256];
+    uint32_t address;
+    int error;
+    uint64_t expires_ms;
+    bool used;
+};
+
+DnsCacheEntry g_dns_cache[kDnsCacheSize];
+size_t g_dns_next_cache = 0;
+pthread_mutex_t g_dns_lock = PTHREAD_MUTEX_INITIALIZER;
+detail::DnsResolverFn g_dns_backend = nullptr;
+thread_local char g_dns_stage[96];
+thread_local uint32_t g_dns_native_error = 0;
+
+uint64_t monotonic_ms()
 {
-    if (!service) return 0;
-    char *end = nullptr;
-    long v = strtol(service, &end, 10);
-    if (end && *end == 0 && v >= 0 && v <= 65535) return htons((uint16_t)v);
+    struct timespec ts;
+    memset(&ts, 0, sizeof(ts));
+    if (::clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+bool make_dns_key(const char *name, char *key, size_t cap)
+{
+    if (!name || !*name) return false;
+    size_t n = strlen(name);
+    if (n >= cap) return false;
+    for (size_t i = 0; i < n; ++i)
+        key[i] = (char)tolower((unsigned char)name[i]);
+    while (n > 0 && key[n - 1] == '.') --n;
+    if (n == 0) return false;
+    key[n] = '\0';
+    return true;
+}
+
+const char *eai_name(int e)
+{
+    switch (e) {
+    case AX_EAI_ADDRFAMILY: return "ADDRFAMILY";
+    case AX_EAI_AGAIN: return "AGAIN";
+    case AX_EAI_BADFLAGS: return "BADFLAGS";
+    case AX_EAI_BADHINTS: return "BADHINTS";
+    case AX_EAI_FAIL: return "FAIL";
+    case AX_EAI_FAMILY: return "FAMILY";
+    case AX_EAI_MEMORY: return "MEMORY";
+    case AX_EAI_NODATA: return "NODATA";
+    case AX_EAI_NONAME: return "NONAME";
+    case AX_EAI_OVERFLOW: return "OVERFLOW";
+    case AX_EAI_PROTOCOL: return "PROTOCOL";
+    case AX_EAI_SERVICE: return "SERVICE";
+    case AX_EAI_SOCKTYPE: return "SOCKTYPE";
+    case AX_EAI_SYSTEM: return "SYSTEM";
+    default: return "UNKNOWN";
+    }
+}
+
+#ifndef AXIOM_ORBIS
+int host_eai_to_guest(int e)
+{
+#ifdef EAI_ADDRFAMILY
+    if (e == EAI_ADDRFAMILY) return AX_EAI_ADDRFAMILY;
+#endif
+#ifdef EAI_AGAIN
+    if (e == EAI_AGAIN) return AX_EAI_AGAIN;
+#endif
+#ifdef EAI_BADFLAGS
+    if (e == EAI_BADFLAGS) return AX_EAI_BADFLAGS;
+#endif
+#ifdef EAI_BADHINTS
+    if (e == EAI_BADHINTS) return AX_EAI_BADHINTS;
+#endif
+#ifdef EAI_FAIL
+    if (e == EAI_FAIL) return AX_EAI_FAIL;
+#endif
+#ifdef EAI_FAMILY
+    if (e == EAI_FAMILY) return AX_EAI_FAMILY;
+#endif
+#ifdef EAI_MEMORY
+    if (e == EAI_MEMORY) return AX_EAI_MEMORY;
+#endif
+#ifdef EAI_NODATA
+    if (e == EAI_NODATA) return AX_EAI_NODATA;
+#endif
+#ifdef EAI_NONAME
+    if (e == EAI_NONAME) return AX_EAI_NONAME;
+#endif
+#ifdef EAI_OVERFLOW
+    if (e == EAI_OVERFLOW) return AX_EAI_OVERFLOW;
+#endif
+#ifdef EAI_PROTOCOL
+    if (e == EAI_PROTOCOL) return AX_EAI_PROTOCOL;
+#endif
+#ifdef EAI_SERVICE
+    if (e == EAI_SERVICE) return AX_EAI_SERVICE;
+#endif
+#ifdef EAI_SOCKTYPE
+    if (e == EAI_SOCKTYPE) return AX_EAI_SOCKTYPE;
+#endif
+#ifdef EAI_SYSTEM
+    if (e == EAI_SYSTEM) return AX_EAI_SYSTEM;
+#endif
+    return AX_EAI_FAIL;
+}
+
+int host_resolve_ipv4(const char *name, uint32_t *address)
+{
+    snprintf(g_dns_stage, sizeof(g_dns_stage), "host-getaddrinfo");
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = nullptr;
+    int rc = ::getaddrinfo(name, nullptr, &hints, &res);
+    if (rc != 0) {
+        g_dns_native_error = (uint32_t)rc;
+        return host_eai_to_guest(rc);
+    }
+    int out = AX_EAI_NONAME;
+    for (struct addrinfo *p = res; p; p = p->ai_next) {
+        if (p->ai_family == AF_INET && p->ai_addr &&
+            p->ai_addrlen >= sizeof(struct sockaddr_in)) {
+            const struct sockaddr_in *in = (const struct sockaddr_in *)p->ai_addr;
+            *address = in->sin_addr.s_addr;
+            out = 0;
+            break;
+        }
+    }
+    if (res) ::freeaddrinfo(res);
+    return out;
+}
+#endif
+
+#ifdef AXIOM_ORBIS
+pthread_mutex_t g_net_init_lock = PTHREAD_MUTEX_INITIALIZER;
+bool g_net_init_tried = false;
+int32_t g_net_pool = -1;
+char g_net_init_failure[96];
+
+int orbis_resolve_ipv4(const char *name, uint32_t *address)
+{
+    pthread_mutex_lock(&g_net_init_lock);
+    if (!g_net_init_tried) {
+        g_net_init_tried = true;
+        int32_t load = (int32_t)sceSysmoduleLoadModuleInternal(
+            (OrbisSysModuleInternal)kDnsSysmoduleNet);
+        int32_t init = sceNetInit();
+        int32_t pool = sceNetPoolCreate("AxiomDns", 64 * 1024, 0);
+        if (pool >= 0) {
+            g_net_pool = pool;
+        } else {
+            snprintf(g_net_init_failure, sizeof(g_net_init_failure),
+                     "net-init(load=0x%x,init=0x%x,pool=0x%x)",
+                     (unsigned)load, (unsigned)init, (unsigned)pool);
+        }
+    }
+    int32_t pool = g_net_pool;
+    if (pool < 0)
+        snprintf(g_dns_stage, sizeof(g_dns_stage), "%s",
+                 g_net_init_failure[0] ? g_net_init_failure : "net-init");
+    pthread_mutex_unlock(&g_net_init_lock);
+    if (pool < 0) return AX_EAI_FAIL;
+
+    int32_t rid = sceNetResolverCreate("AxiomDns", pool, 0);
+    if (rid < 0) {
+        snprintf(g_dns_stage, sizeof(g_dns_stage), "resolver-create");
+        g_dns_native_error = (uint32_t)rid;
+        return AX_EAI_FAIL;
+    }
+    OrbisNetInAddr in;
+    memset(&in, 0, sizeof(in));
+    int32_t rc = sceNetResolverStartNtoa(rid, name, &in,
+                                         5 * 1000 * 1000, 2, 0);
+    sceNetResolverDestroy(rid);
+    if (rc < 0) {
+        snprintf(g_dns_stage, sizeof(g_dns_stage), "resolver-ntoa");
+        g_dns_native_error = (uint32_t)rc;
+        return AX_EAI_NONAME;
+    }
+    if (in.s_addr == 0) {
+        snprintf(g_dns_stage, sizeof(g_dns_stage), "resolver-empty");
+        return AX_EAI_NONAME;
+    }
+    snprintf(g_dns_stage, sizeof(g_dns_stage), "sce-resolver");
+    *address = in.s_addr;
+    return 0;
+}
+#endif
+
+int resolve_ipv4(const char *name, uint32_t *address)
+{
+    char key[256];
+    bool cacheable = make_dns_key(name, key, sizeof(key));
+    uint64_t now = monotonic_ms();
+    if (cacheable) {
+        pthread_mutex_lock(&g_dns_lock);
+        for (size_t i = 0; i < kDnsCacheSize; ++i) {
+            const DnsCacheEntry &e = g_dns_cache[i];
+            if (e.used && e.expires_ms > now && strcmp(e.name, key) == 0) {
+                int err = e.error;
+                uint32_t addr = e.address;
+                pthread_mutex_unlock(&g_dns_lock);
+                if (err == 0 && address) *address = addr;
+                return err;
+            }
+        }
+        pthread_mutex_unlock(&g_dns_lock);
+    }
+
+    g_dns_stage[0] = '\0';
+    g_dns_native_error = 0;
+    pthread_mutex_lock(&g_dns_lock);
+    detail::DnsResolverFn backend = g_dns_backend;
+    pthread_mutex_unlock(&g_dns_lock);
+
+    uint32_t addr = 0;
+    int err;
+    if (backend) {
+        err = backend(name, &addr);
+    } else {
+#ifdef AXIOM_ORBIS
+        err = orbis_resolve_ipv4(name, &addr);
+#else
+        err = host_resolve_ipv4(name, &addr);
+#endif
+    }
+    if (err == 0 && addr == 0) err = AX_EAI_NONAME;
+
+    const char *stage = g_dns_stage[0] ? g_dns_stage : "resolve";
+    if (err == 0) {
+        detail::logf("dns: %.255s stage=%s address=%u.%u.%u.%u",
+                     name, stage, addr & 0xff, (addr >> 8) & 0xff,
+                     (addr >> 16) & 0xff, (addr >> 24) & 0xff);
+    } else {
+        char native[40];
+        native[0] = '\0';
+        if (g_dns_native_error)
+            snprintf(native, sizeof(native), " native=0x%08x",
+                     g_dns_native_error);
+        detail::logf("dns: %.255s stage=%s error=%s(%d)%s",
+                     name, stage, eai_name(err), err, native);
+    }
+
+    if (err == 0 && address) *address = addr;
+    if (cacheable) {
+        uint64_t expires = now + (err == 0 ? kDnsFoundMs : kDnsMissingMs);
+        pthread_mutex_lock(&g_dns_lock);
+        DnsCacheEntry *slot = nullptr;
+        for (size_t i = 0; i < kDnsCacheSize; ++i) {
+            if (g_dns_cache[i].used && strcmp(g_dns_cache[i].name, key) == 0) {
+                slot = &g_dns_cache[i];
+                break;
+            }
+        }
+        if (!slot) {
+            slot = &g_dns_cache[g_dns_next_cache];
+            g_dns_next_cache = (g_dns_next_cache + 1) % kDnsCacheSize;
+        }
+        snprintf(slot->name, sizeof(slot->name), "%s", key);
+        slot->address = err == 0 ? addr : 0;
+        slot->error = err;
+        slot->expires_ms = expires;
+        slot->used = true;
+        pthread_mutex_unlock(&g_dns_lock);
+    }
+    return err;
+}
+
+void dns_set_backend(detail::DnsResolverFn fn)
+{
+    pthread_mutex_lock(&g_dns_lock);
+    g_dns_backend = fn;
+    pthread_mutex_unlock(&g_dns_lock);
+}
+
+void dns_clear_cache()
+{
+    pthread_mutex_lock(&g_dns_lock);
+    memset(g_dns_cache, 0, sizeof(g_dns_cache));
+    g_dns_next_cache = 0;
+    pthread_mutex_unlock(&g_dns_lock);
+}
+
+bool parse_numeric_port(const char *service, uint16_t *port)
+{
+    if (!service || !*service) return false;
+    unsigned long v = 0;
+    for (const char *p = service; *p; ++p) {
+        if (*p < '0' || *p > '9') return false;
+        v = v * 10 + (unsigned long)(*p - '0');
+        if (v > 65535) return false;
+    }
+    *port = htons((uint16_t)v);
+    return true;
+}
+
+bool lookup_service(const char *service, uint16_t *port)
+{
     struct Service {
         const char *name;
         uint16_t port;
     };
     static const Service kServices[] = {
-        {"http", 80}, {"https", 443}, {"ftp", 21}, {"ssh", 22},
-        {"domain", 53}, {"ntp", 123}, {"ws", 80}, {"wss", 443},
+        {"ftp-data", 20}, {"ftp", 21}, {"ssh", 22}, {"telnet", 23},
+        {"smtp", 25}, {"domain", 53}, {"bootps", 67}, {"bootpc", 68},
+        {"tftp", 69}, {"gopher", 70}, {"finger", 79}, {"http", 80},
+        {"kerberos", 88}, {"pop3", 110}, {"sunrpc", 111}, {"auth", 113},
+        {"nntp", 119}, {"ntp", 123}, {"imap2", 143}, {"snmp", 161},
+        {"snmptrap", 162}, {"bgp", 179}, {"irc", 194}, {"ldap", 389},
+        {"https", 443}, {"ws", 80}, {"wss", 443}, {"microsoft-ds", 445},
+        {"kpasswd", 464}, {"isakmp", 500}, {"syslog", 514}, {"ldaps", 636},
+        {"domain-s", 853}, {"ftps-data", 989}, {"ftps", 990},
+        {"telnets", 992}, {"imaps", 993}, {"pop3s", 995}, {"socks", 1080},
+        {"openvpn", 1194}, {"ms-sql-s", 1433}, {"pptp", 1723},
+        {"radius", 1812}, {"radius-acct", 1813}, {"nfs", 2049},
+        {"mysql", 3306}, {"ms-wbt-server", 3389}, {"sip", 5060},
+        {"sips", 5061}, {"postgresql", 5432}, {"redis", 6379},
+        {"http-alt", 8080},
     };
-    for (size_t i = 0; i < sizeof(kServices) / sizeof(kServices[0]); ++i)
-        if (strcmp(service, kServices[i].name) == 0)
-            return htons(kServices[i].port);
-    return 0;
+    for (size_t i = 0; i < sizeof(kServices) / sizeof(kServices[0]); ++i) {
+        if (strcasecmp(service, kServices[i].name) == 0) {
+            *port = htons(kServices[i].port);
+            return true;
+        }
+    }
+    return false;
 }
 
 bionic::AddrInfo *new_guest_ai(int family, int socktype, int protocol,
@@ -475,25 +801,37 @@ bionic::AddrInfo *new_guest_ai(int family, int socktype, int protocol,
     n->ai_protocol = protocol;
     if (family == AX_AF_INET) {
         GuestIn *g = (GuestIn *)calloc(1, sizeof(GuestIn));
-        if (g) {
-            g->family = AX_AF_INET;
-            g->port = port;
-            memcpy(&g->addr, addr, 4);
-            n->ai_addr = (struct sockaddr *)g;
-            n->ai_addrlen = sizeof(GuestIn);
+        if (!g) {
+            free(n);
+            return nullptr;
         }
+        g->family = AX_AF_INET;
+        g->port = port;
+        memcpy(&g->addr, addr, 4);
+        n->ai_addr = (struct sockaddr *)g;
+        n->ai_addrlen = sizeof(GuestIn);
     } else if (family == AX_AF_INET6) {
         GuestIn6 *g = (GuestIn6 *)calloc(1, sizeof(GuestIn6));
-        if (g) {
-            g->family = AX_AF_INET6;
-            g->port = port;
-            memcpy(g->addr, addr, 16);
-            n->ai_addr = (struct sockaddr *)g;
-            n->ai_addrlen = sizeof(GuestIn6);
+        if (!g) {
+            free(n);
+            return nullptr;
         }
+        g->family = AX_AF_INET6;
+        g->port = port;
+        memcpy(g->addr, addr, 16);
+        n->ai_addr = (struct sockaddr *)g;
+        n->ai_addrlen = sizeof(GuestIn6);
+    } else {
+        free(n);
+        return nullptr;
     }
     if (canon) {
         n->ai_canonname = strdup(canon);
+        if (!n->ai_canonname) {
+            free(n->ai_addr);
+            free(n);
+            return nullptr;
+        }
     }
     return n;
 }
@@ -503,54 +841,167 @@ int axiom_getaddrinfo(const char *node, const char *service,
 {
     if (!res) return AX_EAI_FAIL;
     *res = nullptr;
-    int family = ghints ? ghints->ai_family : 0;
+    int family = ghints ? ghints->ai_family : AX_AF_UNSPEC;
     int socktype = ghints ? ghints->ai_socktype : 0;
     int protocol = ghints ? ghints->ai_protocol : 0;
     int flags = ghints ? ghints->ai_flags : 0;
-    if (!socktype) socktype = AX_SOCK_STREAM;
-    uint16_t port = service_port(service);
 
-    struct sockaddr_storage ss;
-    const void *addr = nullptr;
-    int out_family = 0;
-    memset(&ss, 0, sizeof(ss));
-    if (!node) {
-        if (family == 0 || family == AX_AF_INET) {
-            out_family = AX_AF_INET;
-            addr = &((struct sockaddr_in *)&ss)->sin_addr;
-            if (!(flags & AX_AI_PASSIVE))
-                ((struct sockaddr_in *)&ss)->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const int allowed_flags = AX_AI_PASSIVE | AX_AI_CANONNAME |
+                              AX_AI_NUMERICHOST | AX_AI_NUMERICSERV |
+                              AX_AI_ADDRCONFIG | AX_AI_V4MAPPED |
+                              AX_AI_V4MAPPED_CFG | AX_AI_ALL;
+    if (flags & ~allowed_flags) return AX_EAI_BADFLAGS;
+    if (family != AX_AF_UNSPEC && family != AX_AF_INET &&
+        family != AX_AF_INET6)
+        return AX_EAI_FAMILY;
+    if (socktype != 0 && socktype != AX_SOCK_STREAM &&
+        socktype != AX_SOCK_DGRAM && socktype != AX_SOCK_RAW)
+        return AX_EAI_SOCKTYPE;
+
+    int combos_type[2] = {0, 0};
+    int combos_proto[2] = {0, 0};
+    int ncombos = 0;
+    if (socktype == 0) {
+        if (protocol == 0) {
+            combos_type[0] = AX_SOCK_STREAM;
+            combos_proto[0] = AX_IPPROTO_TCP;
+            combos_type[1] = AX_SOCK_DGRAM;
+            combos_proto[1] = AX_IPPROTO_UDP;
+            ncombos = 2;
+        } else if (protocol == AX_IPPROTO_TCP) {
+            combos_type[0] = AX_SOCK_STREAM;
+            combos_proto[0] = AX_IPPROTO_TCP;
+            ncombos = 1;
+        } else if (protocol == AX_IPPROTO_UDP) {
+            combos_type[0] = AX_SOCK_DGRAM;
+            combos_proto[0] = AX_IPPROTO_UDP;
+            ncombos = 1;
         } else {
-            out_family = AX_AF_INET6;
-            addr = &((struct sockaddr_in6 *)&ss)->sin6_addr;
-            if (!(flags & AX_AI_PASSIVE))
-                ((struct sockaddr_in6 *)&ss)->sin6_addr = in6addr_loopback;
+            return AX_EAI_SOCKTYPE;
         }
-    } else {
-        struct in_addr a4;
-        struct in6_addr a6;
-        if ((family == 0 || family == AX_AF_INET) &&
-            inet_pton(AF_INET, node, &a4) == 1) {
-            out_family = AX_AF_INET;
-            addr = &a4;
-        } else if ((family == 0 || family == AX_AF_INET6) &&
-                   inet_pton(AF_INET6, node, &a6) == 1) {
-            out_family = AX_AF_INET6;
-            addr = &a6;
-        } else {
-            char key[160];
-            snprintf(key, sizeof(key), "getaddrinfo:%s", node ? node : "");
-            if (detail::log_once(key))
-                detail::logf("getaddrinfo(%s): DNS resolution deferred to Phase 5",
-                             node);
-            return AX_EAI_NONAME;
+    } else if (socktype == AX_SOCK_STREAM) {
+        if (protocol != 0 && protocol != AX_IPPROTO_TCP) return AX_EAI_BADHINTS;
+        combos_type[0] = AX_SOCK_STREAM;
+        combos_proto[0] = AX_IPPROTO_TCP;
+        ncombos = 1;
+    } else if (socktype == AX_SOCK_DGRAM) {
+        if (protocol != 0 && protocol != AX_IPPROTO_UDP) return AX_EAI_BADHINTS;
+        combos_type[0] = AX_SOCK_DGRAM;
+        combos_proto[0] = AX_IPPROTO_UDP;
+        ncombos = 1;
+    } else {  // SOCK_RAW
+        combos_type[0] = AX_SOCK_RAW;
+        combos_proto[0] = protocol;
+        ncombos = 1;
+    }
+
+    uint16_t port = 0;
+    if (service) {
+        if (!parse_numeric_port(service, &port)) {
+            if (flags & AX_AI_NUMERICSERV) return AX_EAI_NONAME;
+            if (!lookup_service(service, &port)) return AX_EAI_SERVICE;
         }
     }
 
-    bionic::AddrInfo *head =
-        new_guest_ai(out_family, socktype, protocol, addr, port,
-                     (flags & AX_AI_CANONNAME) && node ? node : nullptr);
-    if (!head) return AX_EAI_MEMORY;
+    if (node && !*node) return AX_EAI_NONAME;  // empty hostname is invalid
+
+    struct in_addr a4;
+    struct in6_addr a6;
+    bool is_v4 = false;
+    bool is_v6 = false;
+    uint32_t v4 = 0;
+    uint8_t v6[16];
+    memset(v6, 0, sizeof(v6));
+    memset(&a4, 0, sizeof(a4));
+    memset(&a6, 0, sizeof(a6));
+    const char *canon_source = node;
+
+    if (!node) {
+        // Wildcard/listen address or loopback when no host is supplied.
+        if (family == AX_AF_INET6) {
+            is_v6 = true;
+            if (flags & AX_AI_PASSIVE) {
+                memcpy(v6, &in6addr_any, sizeof(v6));
+            } else {
+                memcpy(v6, &in6addr_loopback, sizeof(v6));
+            }
+        } else {
+            is_v4 = true;
+            v4 = (flags & AX_AI_PASSIVE) ? htonl(INADDR_ANY)
+                                         : htonl(INADDR_LOOPBACK);
+        }
+        canon_source = nullptr;
+    } else if (inet_pton(AF_INET, node, &a4) == 1) {
+        is_v4 = true;
+        v4 = a4.s_addr;
+    } else if (inet_pton(AF_INET6, node, &a6) == 1) {
+        is_v6 = true;
+        memcpy(v6, &a6, sizeof(v6));
+    } else if (flags & AX_AI_NUMERICHOST) {
+        return AX_EAI_NONAME;
+    } else if (strcasecmp(node, "localhost") == 0 ||
+               strcasecmp(node, "localhost.") == 0) {
+        if (family == AX_AF_INET6) {
+            is_v6 = true;
+            memcpy(v6, &in6addr_loopback, sizeof(v6));
+        } else {
+            is_v4 = true;
+            v4 = htonl(INADDR_LOOPBACK);
+        }
+    } else {
+        uint32_t addr = 0;
+        int err = resolve_ipv4(node, &addr);
+        if (err != 0) return err;
+        is_v4 = true;
+        v4 = addr;
+    }
+
+    int out_family = 0;
+    const uint8_t *out_bytes = nullptr;
+    uint8_t mapped_v6[16];
+    memset(mapped_v6, 0, sizeof(mapped_v6));
+
+    if (is_v4) {
+        if (family == AX_AF_INET || family == AX_AF_UNSPEC) {
+            out_family = AX_AF_INET;
+            out_bytes = (const uint8_t *)&v4;
+        } else {  // AF_INET6 with an IPv4-only answer
+            if (flags & AX_AI_V4MAPPED) {
+                mapped_v6[10] = 0xff;
+                mapped_v6[11] = 0xff;
+                memcpy(mapped_v6 + 12, &v4, 4);
+                out_family = AX_AF_INET6;
+                out_bytes = mapped_v6;
+            } else {
+                return AX_EAI_NODATA;
+            }
+        }
+    } else if (is_v6) {
+        if (family == AX_AF_INET) return AX_EAI_NODATA;
+        out_family = AX_AF_INET6;
+        out_bytes = v6;
+    } else {
+        return AX_EAI_NONAME;
+    }
+
+    bionic::AddrInfo *head = nullptr;
+    bionic::AddrInfo **tail = &head;
+    bool first = true;
+    for (int i = 0; i < ncombos; ++i) {
+        const char *canon = nullptr;
+        if (first && (flags & AX_AI_CANONNAME) && canon_source)
+            canon = canon_source;
+        bionic::AddrInfo *n = new_guest_ai(out_family, combos_type[i],
+                                           combos_proto[i], out_bytes, port,
+                                           canon);
+        if (!n) {
+            detail::free_guest_addrinfo(head);
+            return AX_EAI_MEMORY;
+        }
+        *tail = n;
+        tail = &n->ai_next;
+        first = false;
+    }
     *res = head;
     return 0;
 }
@@ -560,6 +1011,7 @@ void axiom_freeaddrinfo(bionic::AddrInfo *p) { detail::free_guest_addrinfo(p); }
 const char *axiom_gai_strerror(int e)
 {
     switch (e) {
+    case AX_EAI_ADDRFAMILY: return "Address family for hostname not supported";
     case AX_EAI_BADFLAGS: return "Invalid value for ai_flags";
     case AX_EAI_NONAME: return "Name or service not known";
     case AX_EAI_AGAIN: return "Temporary failure in name resolution";
@@ -569,7 +1021,10 @@ const char *axiom_gai_strerror(int e)
     case AX_EAI_SERVICE: return "Servname not supported for ai_socktype";
     case AX_EAI_MEMORY: return "Memory allocation failure";
     case AX_EAI_SYSTEM: return "System error";
+    case AX_EAI_NODATA: return "No address associated with hostname";
+    case AX_EAI_BADHINTS: return "Invalid value for hints";
     case AX_EAI_OVERFLOW: return "Argument buffer overflow";
+    case AX_EAI_PROTOCOL: return "Resolved protocol is unknown";
     default: return "Unknown error";
     }
 }
@@ -601,10 +1056,36 @@ int axiom_getnameinfo(const struct sockaddr *addr, socklen_t len, char *host,
 
 struct hostent *axiom_gethostbyname(const char *name)
 {
-    if (detail::log_once("gethostbyname"))
-        detail::logf("gethostbyname(%s): DNS resolution deferred to Phase 5",
-                     name ? name : "(null)");
-    return nullptr;
+    static char s_name[256];
+    static uint32_t s_address;
+    static char *s_addresses[2];
+    static char *s_aliases[1];
+    static struct hostent s_host;
+    if (!name || !*name) return nullptr;
+
+    struct in_addr a4;
+    uint32_t address = 0;
+    if (inet_pton(AF_INET, name, &a4) == 1) {
+        address = a4.s_addr;
+    } else if (strcasecmp(name, "localhost") == 0 ||
+               strcasecmp(name, "localhost.") == 0) {
+        address = htonl(INADDR_LOOPBACK);
+    } else if (resolve_ipv4(name, &address) != 0) {
+        return nullptr;
+    }
+    if (!address) return nullptr;
+
+    snprintf(s_name, sizeof(s_name), "%s", name);
+    s_address = address;
+    s_addresses[0] = (char *)&s_address;
+    s_addresses[1] = nullptr;
+    s_aliases[0] = nullptr;
+    s_host.h_name = s_name;
+    s_host.h_aliases = s_aliases;
+    s_host.h_addrtype = AX_AF_INET;
+    s_host.h_length = sizeof(s_address);
+    s_host.h_addr_list = s_addresses;
+    return &s_host;
 }
 
 const Symbol kNetSymbols[] = {
@@ -634,6 +1115,11 @@ const Symbol kNetSymbols[] = {
 };
 
 }  // namespace
+
+namespace detail {
+void set_dns_resolver_backend(DnsResolverFn fn) { dns_set_backend(fn); }
+void dns_cache_clear_for_tests() { dns_clear_cache(); }
+}  // namespace detail
 
 const Symbol *net_symbols() { return kNetSymbols; }
 size_t net_symbol_count()

@@ -15,7 +15,7 @@ TITLE_ID    := AXIM00001
 CONTENT_ID  := IV0000-AXIM00001_00-AXIOMPS400000000
 
 # Libraries linked into the ELF (same set as the hello_world sample).
-LIBS        := -lc -lkernel -lc++
+LIBS        := -lc -lkernel -lc++ -lSceNet -lSceSysmodule
 
 # Additional compile flags.
 #EXTRAFLAGS  :=

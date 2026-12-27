@@ -108,6 +108,15 @@ int socket_type_to_host(int guest_type);
 int socket_level_to_host(int guest_level);
 int socket_optname_to_host(int guest_level, int guest_opt);
 
+// ---- DNS resolver backend (net_shims.cpp) ------------------------------
+// Resolve a hostname to an IPv4 address in network byte order. Returns 0 on
+// success or a guest AX_EAI_* error.  Host tests replace the default backend
+// (host getaddrinfo on host builds, libSceNet's resolver on Orbis) to stay
+// deterministic and offline; clearing the cache isolates negative-cache tests.
+using DnsResolverFn = int (*)(const char *name, uint32_t *addr_net);
+void set_dns_resolver_backend(DnsResolverFn fn);
+void dns_cache_clear_for_tests();
+
 // Fill the guest addrinfo list.  Returns the guest head (allocated with the
 // shim allocator so freeaddrinfo_guest can release it).
 struct HostAddrInfo;

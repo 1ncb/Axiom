@@ -5,6 +5,7 @@
 // will see it: no internal function is called by name.  It checks that the
 // registry is well formed, that the batch-1 symbols resolve, and that the
 // translation helpers work against the host's Bionic or musl headers.
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -130,6 +131,320 @@ static void test_errno()
     CHECK(shim::detail::errno_to_host(AX_EAGAIN) == EAGAIN);
     CHECK(shim::detail::errno_to_guest(ENOENT) == AX_ENOENT);
     CHECK(shim::detail::errno_to_guest(EINVAL) == AX_EINVAL);
+}
+
+struct TestGuestSockaddrIn {
+    uint16_t family;
+    uint16_t port;
+    uint32_t addr;
+    uint8_t zero[8];
+};
+struct TestGuestSockaddrIn6 {
+    uint16_t family;
+    uint16_t port;
+    uint32_t flowinfo;
+    uint8_t addr[16];
+    uint32_t scope_id;
+};
+static_assert(sizeof(TestGuestSockaddrIn) == 16, "guest sockaddr_in");
+static_assert(sizeof(TestGuestSockaddrIn6) == 28, "guest sockaddr_in6");
+
+struct DnsMockState {
+    int calls;
+    int result;
+    uint32_t address;
+    char last[128];
+};
+static DnsMockState g_dns_mock;
+
+static int dns_mock_backend(const char *name, uint32_t *addr)
+{
+    ++g_dns_mock.calls;
+    snprintf(g_dns_mock.last, sizeof(g_dns_mock.last), "%s", name ? name : "");
+    if (g_dns_mock.result != 0) return g_dns_mock.result;
+    *addr = g_dns_mock.address;
+    return 0;
+}
+
+static void dns_mock_reset(int result, const char *address_text)
+{
+    g_dns_mock.calls = 0;
+    g_dns_mock.result = result;
+    g_dns_mock.last[0] = '\0';
+    g_dns_mock.address = 0;
+    if (address_text) {
+        struct in_addr a;
+        memset(&a, 0, sizeof(a));
+        if (inet_pton(AF_INET, address_text, &a) == 1) g_dns_mock.address = a.s_addr;
+    }
+    shim::detail::dns_cache_clear_for_tests();
+}
+
+static uint32_t guest_v4_addr(const bionic::AddrInfo *ai)
+{
+    const TestGuestSockaddrIn *in = (const TestGuestSockaddrIn *)ai->ai_addr;
+    return in->addr;
+}
+
+static void test_dns()
+{
+    using GetAddrFn = int (*)(const char *, const char *, const bionic::AddrInfo *,
+                              bionic::AddrInfo **);
+    auto getaddr = sym<GetAddrFn>("getaddrinfo");
+    auto freeaddr = sym<void (*)(bionic::AddrInfo *)>("freeaddrinfo");
+    auto gai_strerror = sym<const char *(*)(int)>("gai_strerror");
+    auto gethost = sym<struct hostent *(*)(const char *)>("gethostbyname");
+    CHECK(getaddr && freeaddr && gai_strerror && gethost);
+    if (!getaddr || !freeaddr || !gai_strerror || !gethost) return;
+
+    struct in_addr expected_v4;
+    CHECK(inet_pton(AF_INET, "203.0.113.7", &expected_v4) == 1);
+    struct in_addr loopback_v4;
+    CHECK(inet_pton(AF_INET, "127.0.0.1", &loopback_v4) == 1);
+    struct in_addr mapped_v4;
+    CHECK(inet_pton(AF_INET, "198.51.100.9", &mapped_v4) == 1);
+
+    shim::detail::set_dns_resolver_backend(dns_mock_backend);
+
+    // A real hostname goes through the injected resolver and produces two
+    // Bionic-layout entries (TCP stream first, UDP datagram second).
+    dns_mock_reset(0, "203.0.113.7");
+    bionic::AddrInfo *res = nullptr;
+    CHECK(getaddr("clientsettingscdn.roblox.com", "https", nullptr, &res) == 0);
+    CHECK(g_dns_mock.calls == 1);
+    CHECK(g_dns_mock.result == 0);
+    CHECK(strcmp(g_dns_mock.last, "clientsettingscdn.roblox.com") == 0);
+    CHECK(res != nullptr);
+    if (res) {
+        bionic::AddrInfo *e2 = res->ai_next;
+        CHECK(res->ai_family == AX_AF_INET);
+        CHECK(res->ai_socktype == AX_SOCK_STREAM);
+        CHECK(res->ai_protocol == AX_IPPROTO_TCP);
+        CHECK(res->ai_addrlen == sizeof(TestGuestSockaddrIn));
+        CHECK(res->ai_canonname == nullptr);
+        const TestGuestSockaddrIn *g1 =
+            (const TestGuestSockaddrIn *)res->ai_addr;
+        CHECK(g1 && g1->family == AX_AF_INET && ntohs(g1->port) == 443);
+        CHECK(g1 && g1->addr == expected_v4.s_addr);
+        CHECK(e2 != nullptr);
+        if (e2) {
+            CHECK(e2->ai_family == AX_AF_INET);
+            CHECK(e2->ai_socktype == AX_SOCK_DGRAM);
+            CHECK(e2->ai_protocol == AX_IPPROTO_UDP);
+            CHECK(e2->ai_next == nullptr);
+            CHECK(guest_v4_addr(e2) == expected_v4.s_addr);
+        }
+        freeaddr(res);
+    }
+
+    // Success is cached across services and case differences.
+    dns_mock_reset(0, "203.0.113.7");
+    res = nullptr;
+    CHECK(getaddr("clientsettingscdn.roblox.com", "443", nullptr, &res) == 0);
+    CHECK(g_dns_mock.calls == 1);
+    if (res) freeaddr(res);
+    res = nullptr;
+    CHECK(getaddr("CLIENTSETTINGSCDN.ROBLOX.COM.", "80", nullptr, &res) == 0);
+    CHECK(g_dns_mock.calls == 1);
+    if (res) freeaddr(res);
+
+    // AI_CANONNAME only names the first entry; hints select one protocol.
+    bionic::AddrInfo hint;
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_family = AX_AF_INET;
+    hint.ai_socktype = AX_SOCK_STREAM;
+    hint.ai_protocol = AX_IPPROTO_TCP;
+    hint.ai_flags = AX_AI_CANONNAME;
+    res = nullptr;
+    CHECK(getaddr("clientsettingscdn.roblox.com", "8443", &hint, &res) == 0);
+    CHECK(g_dns_mock.calls == 1);
+    CHECK(res != nullptr);
+    if (res) {
+        CHECK(res->ai_next == nullptr);
+        CHECK(res->ai_socktype == AX_SOCK_STREAM);
+        CHECK(res->ai_canonname != nullptr &&
+              strcmp(res->ai_canonname, "clientsettingscdn.roblox.com") == 0);
+        const TestGuestSockaddrIn *g1 =
+            (const TestGuestSockaddrIn *)res->ai_addr;
+        CHECK(g1 && ntohs(g1->port) == 8443);
+        freeaddr(res);
+    }
+
+    // AI_ADDRCONFIG must not trigger unsupported host socket probes.
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_flags = AX_AI_ADDRCONFIG;
+    res = nullptr;
+    CHECK(getaddr("clientsettingscdn.roblox.com", "443", &hint, &res) == 0);
+    CHECK(res != nullptr);
+    if (res) freeaddr(res);
+
+    // Service validation and numeric services.
+    res = nullptr;
+    CHECK(getaddr("127.0.0.1", "not-a-service", nullptr, &res) == AX_EAI_SERVICE);
+    CHECK(res == nullptr);
+    CHECK(getaddr("127.0.0.1", "65536", nullptr, &res) == AX_EAI_SERVICE);
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_flags = AX_AI_NUMERICSERV;
+    CHECK(getaddr("127.0.0.1", "https", &hint, &res) == AX_EAI_NONAME);
+
+    // Numeric IPv4 avoids the resolver and handles family/socktype validation.
+    dns_mock_reset(0, "203.0.113.7");
+    res = nullptr;
+    CHECK(getaddr("127.0.0.1", "80", nullptr, &res) == 0);
+    CHECK(g_dns_mock.calls == 0);
+    CHECK(res != nullptr && res->ai_next != nullptr);
+    if (res) {
+        CHECK(guest_v4_addr(res) == loopback_v4.s_addr);
+        CHECK(guest_v4_addr(res->ai_next) == loopback_v4.s_addr);
+        freeaddr(res);
+    }
+    res = nullptr;
+    CHECK(getaddr("127.0.0.1", nullptr, nullptr, &res) == 0 && res != nullptr);
+    if (res) {
+        const TestGuestSockaddrIn *g1 = (const TestGuestSockaddrIn *)res->ai_addr;
+        CHECK(g1 && ntohs(g1->port) == 0);
+        freeaddr(res);
+    }
+
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_flags = AX_AI_NUMERICHOST;
+    res = nullptr;
+    CHECK(getaddr("should-not-resolve.example", "80", &hint, &res) == AX_EAI_NONAME);
+    CHECK(g_dns_mock.calls == 0);
+
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_family = 99;
+    CHECK(getaddr("127.0.0.1", "80", &hint, &res) == AX_EAI_FAMILY);
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_socktype = 99;
+    CHECK(getaddr("127.0.0.1", "80", &hint, &res) == AX_EAI_SOCKTYPE);
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_socktype = AX_SOCK_STREAM;
+    hint.ai_protocol = AX_IPPROTO_UDP;
+    CHECK(getaddr("127.0.0.1", "80", &hint, &res) == AX_EAI_BADHINTS);
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_flags = 0x40000000;
+    CHECK(getaddr("127.0.0.1", "80", &hint, &res) == AX_EAI_BADFLAGS);
+
+    // NULL node: wildcard with AI_PASSIVE, loopback otherwise.
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_family = AX_AF_INET;
+    hint.ai_flags = AX_AI_PASSIVE;
+    res = nullptr;
+    CHECK(getaddr(nullptr, "8080", &hint, &res) == 0 && res != nullptr);
+    if (res) {
+        CHECK(guest_v4_addr(res) == 0);
+        const TestGuestSockaddrIn *g1 = (const TestGuestSockaddrIn *)res->ai_addr;
+        CHECK(g1 && ntohs(g1->port) == 8080);
+        freeaddr(res);
+    }
+    res = nullptr;
+    memset(&hint, 0, sizeof(hint));
+    CHECK(getaddr(nullptr, "8080", &hint, &res) == 0 && res != nullptr);
+    if (res) {
+        CHECK(guest_v4_addr(res) == loopback_v4.s_addr);
+        freeaddr(res);
+    }
+
+    // localhost is answered locally without calling the backend.
+    dns_mock_reset(0, "203.0.113.7");
+    res = nullptr;
+    CHECK(getaddr("localhost", "443", nullptr, &res) == 0);
+    CHECK(g_dns_mock.calls == 0);
+    CHECK(res != nullptr && guest_v4_addr(res) == loopback_v4.s_addr);
+    if (res) freeaddr(res);
+
+    // IPv6 literals and V4-mapped answers use the 28-byte Bionic layout.
+    res = nullptr;
+    CHECK(getaddr("::1", "443", nullptr, &res) == 0 && res != nullptr);
+    if (res) {
+        CHECK(res->ai_family == AX_AF_INET6);
+        CHECK(res->ai_addrlen == sizeof(TestGuestSockaddrIn6));
+        const TestGuestSockaddrIn6 *g6 =
+            (const TestGuestSockaddrIn6 *)res->ai_addr;
+        struct in6_addr expected_v6;
+        CHECK(inet_pton(AF_INET6, "::1", &expected_v6) == 1);
+        CHECK(g6 && g6->family == AX_AF_INET6 && ntohs(g6->port) == 443);
+        CHECK(g6 && memcmp(g6->addr, &expected_v6, 16) == 0);
+        freeaddr(res);
+    }
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_family = AX_AF_INET;
+    CHECK(getaddr("::1", "443", &hint, &res) == AX_EAI_NODATA);
+
+    dns_mock_reset(0, "198.51.100.9");
+    memset(&hint, 0, sizeof(hint));
+    hint.ai_family = AX_AF_INET6;
+    CHECK(getaddr("v4mapped.example", "443", &hint, &res) == AX_EAI_NODATA);
+    hint.ai_flags = AX_AI_V4MAPPED;
+    res = nullptr;
+    CHECK(getaddr("v4mapped.example", "443", &hint, &res) == 0 && res != nullptr);
+    if (res) {
+        CHECK(res->ai_family == AX_AF_INET6);
+        const TestGuestSockaddrIn6 *g6 =
+            (const TestGuestSockaddrIn6 *)res->ai_addr;
+        CHECK(g6 && g6->family == AX_AF_INET6 && ntohs(g6->port) == 443);
+        CHECK(g6 && g6->addr[10] == 0xff && g6->addr[11] == 0xff);
+        CHECK(g6 && memcmp(g6->addr + 12, &mapped_v4.s_addr, 4) == 0);
+        freeaddr(res);
+    }
+
+    // Resolver errors propagate and failures are cached briefly.
+    dns_mock_reset(AX_EAI_AGAIN, nullptr);
+    res = (bionic::AddrInfo *)0x1;
+    CHECK(getaddr("later.invalid", "80", nullptr, &res) == AX_EAI_AGAIN);
+    CHECK(res == nullptr);
+    CHECK(g_dns_mock.calls == 1);
+    res = (bionic::AddrInfo *)0x1;
+    CHECK(getaddr("later.invalid", "443", nullptr, &res) == AX_EAI_AGAIN);
+    CHECK(res == nullptr);
+    CHECK(g_dns_mock.calls == 1);
+
+    dns_mock_reset(0, "0.0.0.0");
+    res = nullptr;
+    CHECK(getaddr("zero.invalid", "80", nullptr, &res) == AX_EAI_NONAME);
+    CHECK(res == nullptr);
+
+    // Legacy gethostbyname shares the resolver/cache and returns static data.
+    dns_mock_reset(0, "198.51.100.9");
+    struct hostent *h = gethost("v4host.example");
+    CHECK(g_dns_mock.calls == 1);
+    CHECK(h != nullptr);
+    if (h) {
+        CHECK(h->h_addrtype == AX_AF_INET);
+        CHECK(h->h_length == 4);
+        CHECK(h->h_name && strcmp(h->h_name, "v4host.example") == 0);
+        CHECK(h->h_addr_list && h->h_addr_list[0] && !h->h_addr_list[1]);
+        uint32_t host_addr = 0;
+        if (h->h_addr_list && h->h_addr_list[0])
+            memcpy(&host_addr, h->h_addr_list[0], 4);
+        CHECK(host_addr == mapped_v4.s_addr);
+    }
+    CHECK(gethost("v4host.example") == h);
+    CHECK(g_dns_mock.calls == 1);
+
+    g_dns_mock.calls = 0;
+    h = gethost("127.0.0.1");
+    CHECK(h != nullptr && g_dns_mock.calls == 0);
+    if (h && h->h_addr_list && h->h_addr_list[0]) {
+        uint32_t host_addr = 0;
+        memcpy(&host_addr, h->h_addr_list[0], 4);
+        CHECK(host_addr == loopback_v4.s_addr);
+    }
+    h = gethost("localhost");
+    CHECK(h != nullptr && g_dns_mock.calls == 0);
+
+    dns_mock_reset(AX_EAI_NONAME, nullptr);
+    CHECK(gethost("missing.invalid") == nullptr);
+    CHECK(g_dns_mock.calls == 1);
+
+    CHECK(gai_strerror(AX_EAI_AGAIN) != nullptr);
+    CHECK(gai_strerror(AX_EAI_NODATA) != nullptr);
+    CHECK(gai_strerror(AX_EAI_BADHINTS) != nullptr);
+    freeaddr(nullptr);
+
+    shim::detail::set_dns_resolver_backend(nullptr);
+    shim::detail::dns_cache_clear_for_tests();
 }
 
 static void test_stat()
@@ -1763,6 +2078,7 @@ int main()
 {
     test_duplicates();
     test_errno();
+    test_dns();
     test_previously_resolved();
     test_stat();
     test_raw_stat_translation();

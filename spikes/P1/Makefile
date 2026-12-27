@@ -19,7 +19,7 @@ TITLE_ID    := AXIS00004
 CONTENT_ID  := IV0000-AXIS00004_00-ROBLOXLOAD000000
 
 # No graphics: same non-GPU library set as the main app.
-LIBS        := -lc -lkernel -lc++
+LIBS        := -lc -lkernel -lc++ -lSceNet -lSceSysmodule
 
 # ---------------------------------------------------------------------------
 # Toolchain root and host tools
