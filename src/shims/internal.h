@@ -105,6 +105,15 @@ bool eventfd_read(int fd, void *buf, size_t n, ssize_t *out);
 bool eventfd_write(int fd, const void *buf, size_t n, ssize_t *out);
 void eventfd_close(int fd);
 
+// ---- futex syscall (futex_shims.cpp) -----------------------------------
+// syscall(202): uaddr, op, val, timeout, uaddr2, val3.  Six raw syscall
+// arguments are read as longs by libc_shims.cpp.  Returns the Linux syscall
+// result (>=0 success, -1 with guest errno set).
+long futex_syscall(long uaddr, long op, long val, long timeout, long uaddr2,
+                   long val3);
+// Number of waiters currently queued (not yet marked woken) on uaddr.
+size_t futex_waiter_count(uintptr_t uaddr);
+
 }  // namespace detail
 }  // namespace shim
 }  // namespace axiom

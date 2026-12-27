@@ -20,6 +20,7 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <utime.h>
 
@@ -557,6 +558,261 @@ static void test_stack_chk_fail_log()
     CHECK(file_contains(buf, "guard=0x"));
     CHECK(file_contains(buf, "errno="));
     CHECK(file_contains(buf, "FATAL: __stack_chk_fail caller: module=unknown offset=0x0 raw=0x"));
+}
+
+using FutexSyscallFn = long (*)(long, ...);
+static FutexSyscallFn g_futex_syscall = nullptr;
+
+static long futex_syscall(uintptr_t uaddr, int op, uint32_t val,
+                          const struct timespec *timeout, uint32_t val3)
+{
+    if (!g_futex_syscall) return -999;
+    return g_futex_syscall(202L, (long)uaddr, (long)op, (long)val,
+                           (long)(uintptr_t)timeout, 0L, (long)val3);
+}
+
+static int64_t clock_ns(clockid_t clk)
+{
+    struct timespec ts;
+    if (clock_gettime(clk, &ts) != 0) return -1;
+    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+static bool wait_futex_waiters(uint32_t *word, size_t want)
+{
+    int64_t deadline = clock_ns(CLOCK_MONOTONIC) + 3000000000LL;
+    while (shim::detail::futex_waiter_count((uintptr_t)word) != want) {
+        if (clock_ns(CLOCK_MONOTONIC) >= deadline) return false;
+        struct timespec nap = { 0, 1000000L };
+        nanosleep(&nap, nullptr);
+    }
+    return true;
+}
+
+static void test_futex_basic()
+{
+    g_futex_syscall = sym<FutexSyscallFn>("syscall");
+    CHECK(g_futex_syscall != nullptr);
+    if (!g_futex_syscall) return;
+
+    int *gerrno = shim::detail::guest_errno();
+    uint32_t word = 7;
+
+    // Wrong expected value returns EAGAIN immediately.
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x80, 6, nullptr, 0) == -1);
+    CHECK(*gerrno == AX_EAGAIN);
+
+    // No waiters: wake returns 0, including bitset form.
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x81, 1, nullptr, 0) == 0);
+    CHECK(futex_syscall((uintptr_t)&word, 0x8a, 1, nullptr, 0x1) == 0);
+
+    // Alignment / null / bitset validation.
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word + 1, 0x80, 7, nullptr, 0) == -1);
+    CHECK(*gerrno == AX_EINVAL);
+    // Null address must be EFAULT for both wait and wake.
+    *gerrno = 0;
+    CHECK(futex_syscall(0, 0x81, 1, nullptr, 0) == -1);
+    CHECK(*gerrno == AX_EFAULT);
+    *gerrno = 0;
+    CHECK(futex_syscall(0, 0x80, 7, nullptr, 0) == -1);
+    CHECK(*gerrno == AX_EFAULT);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x89, 7, nullptr, 0) == -1);
+    CHECK(*gerrno == AX_EINVAL);  // zero bitset
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x8a, 1, nullptr, 0) == -1);
+    CHECK(*gerrno == AX_EINVAL);
+
+    // Invalid timespecs and unsupported op/flag combinations.
+    struct timespec bad1 = { -1, 0 };
+    struct timespec bad2 = { 0, 1000000000L };
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x89, 7, &bad1, 0xffffffff) == -1);
+    CHECK(*gerrno == AX_EINVAL);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x89, 7, &bad2, 0xffffffff) == -1);
+    CHECK(*gerrno == AX_EINVAL);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x82, 0, nullptr, 0) == -1);
+    CHECK(*gerrno == AX_ENOSYS);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x180, 7, nullptr, 0) == -1);
+    CHECK(*gerrno == AX_ENOSYS);  // CLOCK_REALTIME is only valid with WAIT_BITSET
+
+    // FUTEX_WAIT relative timeout.
+    struct timespec rel = { 0, 40000000L };  // 40 ms
+    int64_t t0 = clock_ns(CLOCK_MONOTONIC);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x80, 7, &rel, 0) == -1);
+    int64_t dt = clock_ns(CLOCK_MONOTONIC) - t0;
+    CHECK(*gerrno == AX_ETIMEDOUT);
+    CHECK(dt >= 20000000LL && dt < 3000000000LL);
+
+    // FUTEX_WAIT_BITSET absolute CLOCK_MONOTONIC timeout.
+    struct timespec mono = { 0, 0 };
+    clock_gettime(CLOCK_MONOTONIC, &mono);
+    mono.tv_nsec += 40000000L;
+    if (mono.tv_nsec >= 1000000000L) {
+        mono.tv_nsec -= 1000000000L;
+        ++mono.tv_sec;
+    }
+    t0 = clock_ns(CLOCK_MONOTONIC);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x89, 7, &mono, 0xffffffff) == -1);
+    dt = clock_ns(CLOCK_MONOTONIC) - t0;
+    CHECK(*gerrno == AX_ETIMEDOUT);
+    CHECK(dt >= 20000000LL && dt < 3000000000LL);
+
+    // FUTEX_WAIT_BITSET | FUTEX_CLOCK_REALTIME absolute CLOCK_REALTIME timeout.
+    struct timespec rt = { 0, 0 };
+    clock_gettime(CLOCK_REALTIME, &rt);
+    rt.tv_nsec += 40000000L;
+    if (rt.tv_nsec >= 1000000000L) {
+        rt.tv_nsec -= 1000000000L;
+        ++rt.tv_sec;
+    }
+    t0 = clock_ns(CLOCK_MONOTONIC);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x189, 7, &rt, 0xffffffff) == -1);
+    dt = clock_ns(CLOCK_MONOTONIC) - t0;
+    CHECK(*gerrno == AX_ETIMEDOUT);
+    CHECK(dt >= 20000000LL && dt < 3000000000LL);
+}
+
+struct FutexWaitArg {
+    uint32_t *word;
+    int op;
+    uint32_t val;
+    uint32_t val3;
+    int fail;
+};
+
+static void *futex_wait_worker(void *p)
+{
+    FutexWaitArg *a = (FutexWaitArg *)p;
+    struct timespec ts = { 0, 0 };
+    bool relative = (a->op & ~0x180) == 0x0;
+    if (a->op & 0x100) {
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += 3;
+    } else if (relative) {
+        ts.tv_sec = 3;
+    } else {
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        ts.tv_sec += 3;
+    }
+    int *ge = shim::detail::guest_errno();
+    *ge = 0;
+    long r = futex_syscall((uintptr_t)a->word, a->op, a->val, &ts, a->val3);
+    if (r != 0 || *ge != 0) {
+        __atomic_add_fetch(&a->fail, 1, __ATOMIC_RELAXED);
+    }
+    return nullptr;
+}
+
+static void test_futex_wake_counts()
+{
+    CHECK(g_futex_syscall != nullptr);
+    if (!g_futex_syscall) return;
+
+    uint32_t word = 1;
+    FutexWaitArg args[3];
+    memset(args, 0, sizeof(args));
+    pthread_t th[3];
+    for (int i = 0; i < 3; ++i) {
+        args[i].word = &word;
+        args[i].op = 0x80;
+        args[i].val = 1;
+        CHECK(pthread_create(&th[i], nullptr, futex_wait_worker, &args[i]) == 0);
+    }
+    CHECK(wait_futex_waiters(&word, 3));
+    int *gerrno = shim::detail::guest_errno();
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x81, 1, nullptr, 0) == 1);
+    CHECK(shim::detail::futex_waiter_count((uintptr_t)&word) == 2);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x81, 1, nullptr, 0) == 1);
+    CHECK(shim::detail::futex_waiter_count((uintptr_t)&word) == 1);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x81, 2, nullptr, 0) == 1);
+    CHECK(shim::detail::futex_waiter_count((uintptr_t)&word) == 0);
+    for (int i = 0; i < 3; ++i) pthread_join(th[i], nullptr);
+    for (int i = 0; i < 3; ++i) CHECK(args[i].fail == 0);
+}
+
+static void test_futex_bitsets_and_realtime()
+{
+    CHECK(g_futex_syscall != nullptr);
+    if (!g_futex_syscall) return;
+
+    int *gerrno = shim::detail::guest_errno();
+    uint32_t word = 5;
+    FutexWaitArg args[3];
+    memset(args, 0, sizeof(args));
+    pthread_t th[3];
+    for (int i = 0; i < 3; ++i) {
+        args[i].word = &word;
+        args[i].op = 0x89;
+        args[i].val = 5;
+        args[i].val3 = (uint32_t)(1u << i);
+        CHECK(pthread_create(&th[i], nullptr, futex_wait_worker, &args[i]) == 0);
+    }
+    CHECK(wait_futex_waiters(&word, 3));
+
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x8a, 2, nullptr, 0x3) == 2);
+    CHECK(shim::detail::futex_waiter_count((uintptr_t)&word) == 1);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x8a, 1, nullptr, 0x8) == 0);
+    CHECK(shim::detail::futex_waiter_count((uintptr_t)&word) == 1);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x8a, 1, nullptr, 0x4) == 1);
+    CHECK(shim::detail::futex_waiter_count((uintptr_t)&word) == 0);
+    for (int i = 0; i < 3; ++i) pthread_join(th[i], nullptr);
+    for (int i = 0; i < 3; ++i) CHECK(args[i].fail == 0);
+
+    // A plain waiter has the match-any bitset; a bitset waiter only wakes on
+    // an intersecting bitset.
+    FutexWaitArg more[2];
+    memset(more, 0, sizeof(more));
+    pthread_t th2[2];
+    more[0].word = &word;
+    more[0].op = 0x80;
+    more[0].val = 5;
+    more[1].word = &word;
+    more[1].op = 0x89;
+    more[1].val = 5;
+    more[1].val3 = 0x10;
+    CHECK(pthread_create(&th2[0], nullptr, futex_wait_worker, &more[0]) == 0);
+    CHECK(pthread_create(&th2[1], nullptr, futex_wait_worker, &more[1]) == 0);
+    CHECK(wait_futex_waiters(&word, 2));
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x8a, 1, nullptr, 0x80000000u) == 1);
+    CHECK(shim::detail::futex_waiter_count((uintptr_t)&word) == 1);
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x81, 1, nullptr, 0) == 1);
+    CHECK(shim::detail::futex_waiter_count((uintptr_t)&word) == 0);
+    for (int i = 0; i < 2; ++i) pthread_join(th2[i], nullptr);
+    for (int i = 0; i < 2; ++i) CHECK(more[i].fail == 0);
+
+    // Realtime absolute wait wakes normally through the bitset path.
+    FutexWaitArg rt;
+    memset(&rt, 0, sizeof(rt));
+    rt.word = &word;
+    rt.op = 0x189;
+    rt.val = 5;
+    rt.val3 = 0x20;
+    pthread_t th3;
+    CHECK(pthread_create(&th3, nullptr, futex_wait_worker, &rt) == 0);
+    CHECK(wait_futex_waiters(&word, 1));
+    *gerrno = 0;
+    CHECK(futex_syscall((uintptr_t)&word, 0x8a, 1, nullptr, 0x20) == 1);
+    CHECK(shim::detail::futex_waiter_count((uintptr_t)&word) == 0);
+    pthread_join(th3, nullptr);
+    CHECK(rt.fail == 0);
 }
 
 static void test_pthread_null_attr()
@@ -1243,6 +1499,9 @@ int main()
     test_process_wide_canary();
     test_thread_start_log();
     test_stack_chk_fail_log();
+    test_futex_basic();
+    test_futex_wake_counts();
+    test_futex_bitsets_and_realtime();
     test_pthread_null_attr();
     test_cond();
     test_pthread_keys();

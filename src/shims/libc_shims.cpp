@@ -1901,6 +1901,18 @@ long axiom_syscall(long n, ...)
     case 110: return (long)getppid();
     case 102: return (long)getuid();
     case 107: return (long)geteuid();
+    case 202: {
+        va_list ap;
+        va_start(ap, n);
+        long uaddr = va_arg(ap, long);
+        long op = va_arg(ap, long);
+        long val = va_arg(ap, long);
+        long timeout = va_arg(ap, long);
+        long uaddr2 = va_arg(ap, long);
+        long val3 = va_arg(ap, long);
+        va_end(ap);
+        return detail::futex_syscall(uaddr, op, val, timeout, uaddr2, val3);
+    }
     default: {
         char key[64];
         snprintf(key, sizeof(key), "syscall:%ld", n);
