@@ -3,6 +3,7 @@
 // Exercises the populated JNI table, strings, methods, RegisterNatives,
 // arrays, fields and exceptions. No Roblox library is involved.
 
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -35,6 +36,85 @@ static void logger(const char *line)
     ++g_log_lines;
     if (strncmp(line, "[tid=", 5) != 0) ++g_log_bad_prefix;
     printf("jni: %s\n", line);
+}
+
+// Roblox's JNI_OnLoad installs its own JavaVM function table and wraps each
+// thread's JNIEnv function table. For JNIEnv it saves the previous table in a
+// per-thread slot, allocates a per-thread wrapper table, and sets
+// env->functions to it. The ExceptionCheck wrapper (slot 0x720) delegates
+// through the calling thread's saved table. If every thread shares one
+// JNIEnv, the second thread saves the first thread's wrapper table and
+// recursion is unbounded.
+struct WrapState {
+    const JNINativeInterface *old_table;
+    JNIEnv *saved_env;
+    JNINativeInterface wrapped;
+};
+
+static thread_local WrapState *g_current_wrap = nullptr;
+static thread_local int g_wrap_depth = 0;
+static thread_local bool g_wrap_recursion = false;
+
+static jboolean robux_style_exception_check(JNIEnv *)
+{
+    WrapState *st = g_current_wrap;
+    if (!st) return JNI_FALSE;
+    if (++g_wrap_depth > 8) {
+        g_wrap_recursion = true;
+        --g_wrap_depth;
+        return JNI_FALSE;
+    }
+    jboolean r = st->old_table->ExceptionCheck(st->saved_env);
+    --g_wrap_depth;
+    return r;
+}
+
+static void install_robux_style_wrapped_table(JNIEnv *env, WrapState *st)
+{
+    g_current_wrap = st;
+    g_wrap_depth = 0;
+    g_wrap_recursion = false;
+    if (env->functions == &st->wrapped) return;
+    st->old_table = env->functions;
+    st->saved_env = env;
+    st->wrapped = *st->old_table;
+    st->wrapped.ExceptionCheck = robux_style_exception_check;
+    env->functions = &st->wrapped;
+}
+
+struct ThreadJniResult {
+    JNIEnv *env = nullptr;
+    JNIEnv *attached = nullptr;
+    JNIEnv *got = nullptr;
+    const JNINativeInterface *old_table = nullptr;
+    bool wrapped_recursion = false;
+    jboolean pending = JNI_FALSE;
+    jboolean after_clear = JNI_TRUE;
+};
+
+static void *thread_jni_probe(void *arg)
+{
+    ThreadJniResult *out = (ThreadJniResult *)arg;
+    JNIEnv *e = axiom::jni::env();
+    out->env = e;
+    JavaVM *vm = axiom::jni::vm();
+    JNIEnv *attached = nullptr;
+    if (vm->AttachCurrentThread(&attached, nullptr) == 0) out->attached = attached;
+    void *got = nullptr;
+    if (vm->GetEnv(&got, JNI_VERSION_1_6) == 0) out->got = (JNIEnv *)got;
+
+    WrapState st = {};
+    install_robux_style_wrapped_table(e, &st);
+    out->old_table = st.old_table;
+    jclass cls = e->FindClass("java/lang/IllegalStateException");
+    if (!cls) cls = axiom::jni::find_class("java/lang/IllegalStateException");
+    e->ThrowNew(cls, "worker");
+    out->pending = e->ExceptionCheck();
+    out->wrapped_recursion = g_wrap_recursion;
+    e->ExceptionClear();
+    out->after_clear = e->ExceptionCheck();
+    out->wrapped_recursion = out->wrapped_recursion || g_wrap_recursion;
+    return nullptr;
 }
 
 int main()
@@ -208,6 +288,31 @@ int main()
     // Every JNI log line carries the current thread id.
     CHECK(g_log_lines > 0);
     CHECK(g_log_bad_prefix == 0);
+
+    // Each Android thread has its own JNIEnv whose functions table Roblox can
+    // replace independently. Reusing one global JNIEnv across threads makes
+    // Roblox save one thread's wrapper table as another thread's "original"
+    // table and recurse without bound in the ExceptionCheck wrapper.
+    const JNINativeInterface *orig_table = env->functions;
+    WrapState main_wrap = {};
+    install_robux_style_wrapped_table(env, &main_wrap);
+
+    ThreadJniResult wr = {};
+    pthread_t th;
+    CHECK(pthread_create(&th, nullptr, thread_jni_probe, &wr) == 0);
+    CHECK(pthread_join(th, nullptr) == 0);
+    CHECK(wr.env != nullptr);
+    CHECK(wr.env != env);
+    CHECK(wr.attached == wr.env);
+    CHECK(wr.got == wr.env);
+    CHECK(wr.old_table == orig_table);
+    CHECK(wr.old_table != &main_wrap.wrapped);
+    CHECK(!wr.wrapped_recursion);
+    CHECK(wr.pending == JNI_TRUE);
+    CHECK(wr.after_clear == JNI_FALSE);
+    CHECK(env->functions == &main_wrap.wrapped);
+    env->functions = orig_table;
+    CHECK(env->ExceptionCheck() == JNI_FALSE);
 
     printf("fake_jni_host_test: %s (unimplemented=%zu)\n",
            g_fail ? "FAIL" : "PASS", unimplemented_count());
