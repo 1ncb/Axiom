@@ -1073,31 +1073,36 @@ static void test_pthread_attr_sizes()
     }
 
     // Explicit stacksize and guardsize reach pthread_create's host attr.
-    CHECK(setstack(attr, 256 * 1024) == 0);
+    // Use sizes larger than the 1 MiB default and distinct from each other:
+    // glibc caches exited thread stacks and may hand a 1 MiB cached block to a
+    // small request, so unique larger sizes prove setstacksize was applied.
+    CHECK(setstack(attr, 2 * 1024 * 1024) == 0);
     CHECK(setguard(attr, 64 * 1024) == 0);
-    CHECK(getstack(attr, &ss) == 0 && ss == 256 * 1024);
+    CHECK(getstack(attr, &ss) == 0 && ss == 2 * 1024 * 1024);
     CHECK(getguard(attr, &gs) == 0 && gs == 64 * 1024);
     memset(&p, 0, sizeof(p));
     t = 0;
     CHECK(create(&t, attr, stack_probe_worker, &p) == 0);
     if (t) {
         CHECK(join(t, nullptr) == 0);
-        CHECK(p.stacksize >= 256 * 1024 - 16 * 1024);
-        CHECK(p.stacksize <= 256 * 1024 + 64 * 1024 + 16 * 1024);
-        CHECK(p.stacksize < default_observed);
+        CHECK(p.stacksize >= 2 * 1024 * 1024 - 16 * 1024);
+        CHECK(p.stacksize <= 2 * 1024 * 1024 + 64 * 1024 + 16 * 1024);
+        CHECK(p.stacksize > default_observed);
         CHECK(p.guardsize == 64 * 1024);
     }
 
     // An explicit guest guardsize of 0 (no guard page) is propagated too.
+    CHECK(setstack(attr, 3 * 1024 * 1024) == 0);
     CHECK(setguard(attr, 0) == 0);
+    CHECK(getstack(attr, &ss) == 0 && ss == 3 * 1024 * 1024);
     CHECK(getguard(attr, &gs) == 0 && gs == 0);
     memset(&p, 0, sizeof(p));
     t = 0;
     CHECK(create(&t, attr, stack_probe_worker, &p) == 0);
     if (t) {
         CHECK(join(t, nullptr) == 0);
-        CHECK(p.stacksize >= 256 * 1024 - 16 * 1024);
-        CHECK(p.stacksize <= 256 * 1024 + 16 * 1024);
+        CHECK(p.stacksize >= 3 * 1024 * 1024 - 16 * 1024);
+        CHECK(p.stacksize <= 3 * 1024 * 1024 + 16 * 1024);
         CHECK(p.guardsize == 0);
     }
 
