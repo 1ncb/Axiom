@@ -16,6 +16,16 @@
 extern "C" int __cxa_atexit(void (*)(void *), void *, void *);
 extern "C" void __cxa_finalize(void *);
 
+// Switching %fs:0x28 between the host and guest canaries must not have a
+// compiler stack-protector prologue in the function doing the switch: the
+// prologue saves the old canary and the epilogue would compare it against the
+// new one.  Host test builds default to -fstack-protector-strong.
+#if defined(__clang__) || defined(__GNUC__)
+#define AXIOM_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
+#else
+#define AXIOM_NO_STACK_PROTECTOR
+#endif
+
 namespace axiom {
 namespace shim {
 
@@ -143,7 +153,7 @@ uintptr_t ensure_stack_guard()
 
 }  // namespace
 
-void thread_init()
+AXIOM_NO_STACK_PROTECTOR void thread_init()
 {
     ThreadCtx *c = ctx_get();
     uintptr_t guard = ensure_stack_guard();
@@ -165,7 +175,7 @@ void thread_init()
     }
 }
 
-void thread_fini()
+AXIOM_NO_STACK_PROTECTOR void thread_fini()
 {
     // Guest-facing pthread-key destructors first: guest thread_local objects
     // may hold the last references the destructors below release.
@@ -184,7 +194,10 @@ void thread_fini()
 
 // AttachCurrentThread can be called by a thread that was not created through
 // the guest pthread shim.  Eagerly initialize its guest TLS state/canary.
-extern "C" void axiom_shim_thread_init_for_jni() { thread_init(); }
+extern "C" AXIOM_NO_STACK_PROTECTOR void axiom_shim_thread_init_for_jni()
+{
+    thread_init();
+}
 
 // ======================================================================
 // Symbols

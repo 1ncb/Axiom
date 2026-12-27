@@ -23,6 +23,15 @@
 
 extern "C" void axiom_shim_thread_init_for_jni(void) __attribute__((weak));
 
+// AttachCurrentThread can switch the thread's stack canary to the guest canary
+// (see runtime_shims.cpp); keep its own prologue/epilogue free of a host
+// stack-protector check for the same reason.
+#if defined(__clang__) || defined(__GNUC__)
+#define AXIOM_JNI_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
+#else
+#define AXIOM_JNI_NO_STACK_PROTECTOR
+#endif
+
 namespace axiom {
 namespace jni {
 
@@ -1832,7 +1841,7 @@ jobjectRefType GetObjectRefType(JNIEnv *, jobject) { return JNILocalRefType; }
 // tables
 // ---------------------------------------------------------------------------
 jint DestroyJavaVM(JavaVM *) { return 0; }
-jint AttachCurrentThread(JavaVM *, JNIEnv **penv, void *) {
+AXIOM_JNI_NO_STACK_PROTECTOR jint AttachCurrentThread(JavaVM *, JNIEnv **penv, void *) {
     static int calls = 0;
     ++calls;
     // A JNI-attached thread may not have come through the guest pthread
@@ -1857,7 +1866,7 @@ jint GetEnv(JavaVM *, void **penv, jint version) {
         slog("JNI: vm->GetEnv further calls not logged");
     return 0;
 }
-jint AttachCurrentThreadAsDaemon(JavaVM *vm, JNIEnv **penv, void *args) { return AttachCurrentThread(vm, penv, args); }
+AXIOM_JNI_NO_STACK_PROTECTOR jint AttachCurrentThreadAsDaemon(JavaVM *vm, JNIEnv **penv, void *args) { return AttachCurrentThread(vm, penv, args); }
 
 void init_tables()
 {
