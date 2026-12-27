@@ -86,6 +86,11 @@ static bool register_host_text_module(const void *fn, const char *name)
 
 __attribute__((noinline)) static void fault_null(void)
 {
+    // A volatile local forces a real stack frame so GCC still emits the rbp
+    // chain for this leaf function under -fno-omit-frame-pointer; otherwise
+    // the second walk frame would be the libc caller of main, not hosttest.
+    volatile unsigned char stack_marker[8];
+    stack_marker[0] = 1;
 #if defined(__x86_64__)
     uint64_t v;
     // Make rax/rdi/rsi zero so the log proves zero registers are still printed.
@@ -102,6 +107,7 @@ __attribute__((noinline)) static void fault_null(void)
     volatile int *volatile p = nullptr;
     (void)*p;
 #endif
+    if (stack_marker[0] == 0x7f) _exit(99);
 }
 
 static void *g_fault_page = nullptr;
