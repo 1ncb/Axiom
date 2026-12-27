@@ -618,6 +618,8 @@ bool class_is_sub(const ClassInfo *sub, const ClassInfo *base)
     return false;
 }
 
+void set_named(Object *o, const char *name, jvalue v);
+
 jvalue invoke_builtin(JNIEnv *e, jobject self, MethodInfo *m, const jvalue *a, int n)
 {
     const char *cls = m->cls ? m->cls->name : "";
@@ -1108,6 +1110,47 @@ jvalue invoke_builtin(JNIEnv *e, jobject self, MethodInfo *m, const jvalue *a, i
         }
     }
 
+    // ---- Android locales -------------------------------------------------
+    // GameActivity's locale cache (SDK >= 24) calls
+    // Configuration.getLocales(), then LocaleList.size()/get(i), then
+    // Locale.getLanguage()/getScript()/getCountry()/getVariant() and passes
+    // each result straight to GetStringUTFChars + strlen without null checks.
+    // Provide the same default locale the Android shims report (en-US).
+    if (o && o->cls && !strcmp(o->cls->name, "android/content/res/Configuration") &&
+        !strcmp(name, "getLocales")) {
+        Object *list = object_new(class_get("android/os/LocaleList"), K_LIST);
+        if (!list) return val_l(nullptr);
+        Object *locale = object_new(class_get("java/util/Locale"), K_OBJECT);
+        list_add(list, (jobject)locale);
+        return val_l((jobject)list);
+    }
+    if (o && o->cls && !strcmp(o->cls->name, "java/util/Locale")) {
+        if (!strcmp(name, "getLanguage")) return val_l(new_string_impl("en"));
+        if (!strcmp(name, "getScript")) return val_l(new_string_impl(""));
+        if (!strcmp(name, "getCountry")) return val_l(new_string_impl("US"));
+        if (!strcmp(name, "getVariant")) return val_l(new_string_impl(""));
+    }
+
+    // ---- GameTextInput State / InputConnection ---------------------------
+    // Native State creation resolves State.<init>(String;IIII)V and calls
+    // it via NewObject; the Java fields are then read back with Get*Field.
+    if (o && o->cls && !strcmp(o->cls->name, "com/google/androidgamesdk/gametextinput/State")) {
+        if (!strcmp(name, "<init>")) {
+            jobject text = (n > 0 && a[0].l) ? a[0].l : new_string_impl("");
+            set_named(o, "text", val_l(text));
+            set_named(o, "selectionStart", val_i(n > 1 ? a[1].i : 0));
+            set_named(o, "selectionEnd", val_i(n > 2 ? a[2].i : 0));
+            set_named(o, "composingRegionStart", val_i(n > 3 ? a[3].i : 0));
+            set_named(o, "composingRegionEnd", val_i(n > 4 ? a[4].i : 0));
+            return r;
+        }
+    }
+    if (o && o->cls && !strcmp(o->cls->name, "com/google/androidgamesdk/gametextinput/InputConnection")) {
+        if (!strcmp(name, "setState") || !strcmp(name, "setSoftKeyboardActive") ||
+            !strcmp(name, "restartInput"))
+            return r;
+    }
+
     // ---- Android context/activity ---------------------------------------
     if (o && o->cls && (!strncmp(o->cls->name, "android/", 8) ||
                         !strncmp(o->cls->name, "com/google/androidgamesdk/", 26) ||
@@ -1311,6 +1354,14 @@ void populate_defaults(Object *o)
         set_named(o, "touchscreen", val_i(1));
         set_named(o, "mcc", val_i(0));
         set_named(o, "mnc", val_i(0));
+    } else if (!strcmp(c, "com/google/androidgamesdk/gametextinput/State")) {
+        // Field defaults must be safe for the native GameTextInput getters,
+        // which pass State.text directly to GetStringUTFLength/UTFChars.
+        set_named(o, "text", val_l(new_string_impl("")));
+        set_named(o, "selectionStart", val_i(0));
+        set_named(o, "selectionEnd", val_i(0));
+        set_named(o, "composingRegionStart", val_i(0));
+        set_named(o, "composingRegionEnd", val_i(0));
     } else if (!strcmp(c, "com/roblox/engine/jni/model/DeviceParams")) {
         set_named(o, "appBuildVariant", val_l(new_string_impl("GoogleAndroidApp")));
         set_named(o, "appVersion", val_l(new_string_impl("2.750.2046")));
