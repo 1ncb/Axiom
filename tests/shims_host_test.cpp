@@ -477,12 +477,26 @@ static size_t count_substr(const char *hay, const char *needle)
     return n;
 }
 
+static bool g_alt_installed_on_worker;
+static bool g_alt_released_on_worker;
+
 static void *thread_start_log_worker(void *)
 {
     shim::thread_init();
     // Repeated initialization on the same thread must not duplicate the line.
     shim::thread_init();
+    stack_t ss;
+    memset(&ss, 0, sizeof(ss));
+    if (sigaltstack(nullptr, &ss) == 0) {
+        g_alt_installed_on_worker =
+            !(ss.ss_flags & SS_DISABLE) && ss.ss_sp != nullptr &&
+            ss.ss_size == 64 * 1024;
+    }
     shim::thread_fini();
+    memset(&ss, 0, sizeof(ss));
+    if (sigaltstack(nullptr, &ss) == 0) {
+        g_alt_released_on_worker = (ss.ss_flags & SS_DISABLE) != 0;
+    }
     return nullptr;
 }
 
@@ -508,6 +522,146 @@ static void test_thread_start_log()
     CHECK(strstr(log, " fs28_new=0x") != nullptr);
     CHECK(strstr(log, " guard=0x") != nullptr);
     CHECK(strstr(log, " errno=") != nullptr);
+    // Every shim log line carries a tid prefix, and thread start reports the
+    // real stack size plus the per-thread alternate signal stack.
+    CHECK(strstr(log, "[tid=") != nullptr);
+    CHECK(strstr(log, " stack=0x") != nullptr);
+    CHECK(strstr(log, " size=") != nullptr);
+    CHECK(strstr(log, " stack_rc=0") != nullptr);
+    CHECK(strstr(log, " altstack=ok") != nullptr);
+    CHECK(strstr(log, " alt_size=65536") != nullptr);
+    CHECK(count_substr(log, "thread exit: tid=") == 1);
+    CHECK(g_alt_installed_on_worker);
+    CHECK(g_alt_released_on_worker);
+}
+
+static bool read_temp_file(const char *path, char *buf, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    size_t n = fread(buf, 1, cap - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    return true;
+}
+
+static void run_logged_child(const char *tag, void (*action)(),
+                             int expect_kind, const char *needle1,
+                             const char *needle2)
+{
+    char path[] = "./shim_exit_log_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd < 0) return;
+    fflush(nullptr);
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (dup2(fd, STDERR_FILENO) < 0) _exit(110);
+        close(fd);
+        shim::set_logger(nullptr);
+        action();
+        _exit(111);
+    }
+    close(fd);
+    int status = 0;
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid);
+    char buf[8192];
+    bool got = read_temp_file(path, buf, sizeof(buf));
+    unlink(path);
+    CHECK(got);
+    if (!got) return;
+    CHECK(strstr(buf, needle1) != nullptr);
+    CHECK(strstr(buf, "[tid=") != nullptr);
+    if (needle2) CHECK(strstr(buf, needle2) != nullptr);
+    (void)tag;
+    if (expect_kind == 0)
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 7);
+    else if (expect_kind == 1)
+        CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+    else
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void exit_action()
+{
+    auto fn = sym<void (*)(int)>("exit");
+    if (fn) fn(7);
+}
+static void under_exit_action()
+{
+    auto fn = sym<void (*)(int)>("_exit");
+    if (fn) fn(7);
+}
+static void cap_exit_action()
+{
+    auto fn = sym<void (*)(int)>("_Exit");
+    if (fn) fn(7);
+}
+static void abort_action()
+{
+    auto fn = sym<void (*)()>("abort");
+    if (fn) fn();
+}
+static void pthread_exit_action()
+{
+    auto fn = sym<void (*)(void *)>("pthread_exit");
+    if (fn) fn((void *)0x1234);
+}
+static void quick_exit_action()
+{
+    auto fn = sym<void (*)(int)>("quick_exit");
+    if (fn) fn(7);
+}
+
+static void test_exit_logging()
+{
+    run_logged_child("exit", exit_action, 0,
+                     "exit(7): guest is ending the process",
+                     "(tid=");
+    run_logged_child("_exit", under_exit_action, 0,
+                     "_exit(7): guest is ending the process",
+                     "(tid=");
+    run_logged_child("_Exit", cap_exit_action, 0,
+                     "_Exit(7): guest is ending the process",
+                     "(tid=");
+    run_logged_child("abort", abort_action, 1,
+                     "abort(): guest is aborting",
+                     "(tid=");
+    run_logged_child("pthread_exit", pthread_exit_action, 2,
+                     "pthread_exit(",
+                     "(tid=");
+    run_logged_child("quick_exit", quick_exit_action, 0,
+                     "quick_exit(7): guest is ending the process",
+                     "(tid=");
+}
+
+static void guest_signal_handler(int) {}
+
+static void signal_shim_action()
+{
+    auto sigaction_fn =
+        sym<int (*)(int, const void *, void *)>("sigaction");
+    auto signal_fn =
+        sym<void (*(*)(int, void (*)(int)))(int)>("signal");
+    auto sigaltstack_fn =
+        sym<int (*)(const void *, void *)>("sigaltstack");
+    if (sigaction_fn) {
+        bionic::SigAction act;
+        memset(&act, 0, sizeof(act));
+        act.sa_handler_fn = guest_signal_handler;
+        sigaction_fn(AX_SIGSEGV, &act, nullptr);
+    }
+    if (signal_fn) signal_fn(AX_SIGSEGV, SIG_DFL);
+    if (sigaltstack_fn) sigaltstack_fn(nullptr, nullptr);
+    _exit(0);
+}
+
+static void test_signal_shim_logging()
+{
+    run_logged_child("signal", signal_shim_action, 3,
+                     "WARNING: guest installs its own SIGSEGV handler",
+                     "sigaction(11 -> host 11)");
+    CHECK(true);
 }
 
 static void (*g_stack_fail_fn)() = nullptr;
@@ -1498,6 +1652,8 @@ int main()
     test_pthread();
     test_process_wide_canary();
     test_thread_start_log();
+    test_exit_logging();
+    test_signal_shim_logging();
     test_stack_chk_fail_log();
     test_futex_basic();
     test_futex_wake_counts();

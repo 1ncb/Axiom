@@ -62,6 +62,7 @@ void axiom_android_log_assert(const char *cond, const char *tag, const char *fmt
     va_end(ap);
     detail::logf("FATAL: __android_log_assert(%s) %s: %s", cond ? cond : "?",
                  tag ? tag : "?", buf);
+    detail::logf("FATAL: __android_log_assert -> abort() (SIGABRT follows)");
     abort();
 }
 

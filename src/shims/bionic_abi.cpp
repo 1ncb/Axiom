@@ -45,9 +45,11 @@ struct SigMap {
     int guest;
 };
 
+#if !defined(AXIOM_ORBIS)
 const SigMap kSigMap[] = {
 #include "signal_map.inc"
 };
+#endif
 
 }  // namespace
 
@@ -73,16 +75,53 @@ int errno_to_host(int guest_errno)
 
 static int signal_to_host_impl(int guest)
 {
+#if defined(AXIOM_ORBIS)
+    // Guest is Bionic/Linux numbering; host is Orbis's FreeBSD-derived
+    // numbering (run 5: SIGBUS=10, SIGUSR1=30 on the console, not 7/10).
+    switch (guest) {
+    case AX_SIGBUS:   return 10;
+    case AX_SIGUSR1:  return 30;
+    case AX_SIGUSR2:  return 31;
+    case AX_SIGCHLD:  return 20;
+    case AX_SIGCONT:  return 19;
+    case AX_SIGSTOP:  return 17;
+    case AX_SIGTSTP:  return 18;
+    case AX_SIGURG:   return 16;
+    case AX_SIGIO:    return 23;
+    case AX_SIGPWR:   return 29;
+    case AX_SIGSYS:   return 12;
+    case AX_SIGTRAP:  return 5;
+    default:          return guest;
+    }
+#else
     for (size_t i = 0; i < sizeof(kSigMap) / sizeof(kSigMap[0]); ++i)
         if (kSigMap[i].guest == guest) return kSigMap[i].host;
     return guest;
+#endif
 }
 
 static int signal_to_guest_impl(int host)
 {
+#if defined(AXIOM_ORBIS)
+    switch (host) {
+    case 10: return AX_SIGBUS;
+    case 30: return AX_SIGUSR1;
+    case 31: return AX_SIGUSR2;
+    case 20: return AX_SIGCHLD;
+    case 19: return AX_SIGCONT;
+    case 17: return AX_SIGSTOP;
+    case 18: return AX_SIGTSTP;
+    case 16: return AX_SIGURG;
+    case 23: return AX_SIGIO;
+    case 29: return AX_SIGPWR;
+    case 12: return AX_SIGSYS;
+    default: return host;
+    }
+#else
     for (size_t i = 0; i < sizeof(kSigMap) / sizeof(kSigMap[0]); ++i)
         if (kSigMap[i].host == host) return kSigMap[i].guest;
     return host;
+#endif
 }
 
 // ======================================================================
@@ -205,6 +244,18 @@ namespace {
 
 int sa_flags_to_host(int g)
 {
+#if defined(AXIOM_ORBIS)
+    // Orbis signal flags are FreeBSD's, not OpenOrbis's Linux-style macros.
+    int h = 0;
+    if (g & AX_SA_ONSTACK)  h |= 0x0001;
+    if (g & AX_SA_RESTART)  h |= 0x0002;
+    if (g & AX_SA_RESETHAND) h |= 0x0004;
+    if (g & AX_SA_NOCLDSTOP) h |= 0x0008;
+    if (g & AX_SA_NODEFER)   h |= 0x0010;
+    if (g & AX_SA_NOCLDWAIT) h |= 0x0020;
+    if (g & AX_SA_SIGINFO)   h |= 0x0040;
+    return h;
+#else
     int h = 0;
 #define AX_SA_FLAG(bit) \
     if (g & AX_SA_##bit) { \
@@ -222,10 +273,22 @@ int sa_flags_to_host(int g)
     AX_SA_FLAG(RESETHAND)
 #undef AX_SA_FLAG
     return h;
+#endif
 }
 
 int sa_flags_to_guest(int h)
 {
+#if defined(AXIOM_ORBIS)
+    int g = 0;
+    if (h & 0x0001) g |= AX_SA_ONSTACK;
+    if (h & 0x0002) g |= AX_SA_RESTART;
+    if (h & 0x0004) g |= AX_SA_RESETHAND;
+    if (h & 0x0008) g |= AX_SA_NOCLDSTOP;
+    if (h & 0x0010) g |= AX_SA_NODEFER;
+    if (h & 0x0020) g |= AX_SA_NOCLDWAIT;
+    if (h & 0x0040) g |= AX_SA_SIGINFO;
+    return g;
+#else
     int g = 0;
 #define AX_SA_FLAG(bit) if (h & SA_##bit) g |= AX_SA_##bit;
     AX_SA_FLAG(NOCLDSTOP)
@@ -237,6 +300,7 @@ int sa_flags_to_guest(int h)
     AX_SA_FLAG(RESETHAND)
 #undef AX_SA_FLAG
     return g;
+#endif
 }
 
 }  // namespace
@@ -292,11 +356,19 @@ void sigaction_to_guest(const axiom_host_sigaction &in, bionic::SigAction *out)
 
 void stack_to_host(const bionic::Stack *in, axiom_host_stack_t *out)
 {
+#if defined(AXIOM_ORBIS)
+    static_assert(sizeof(axiom_host_stack_t) == 24, "Orbis stack_t size");
+    static_assert(offsetof(axiom_host_stack_t, ss_size) == 8, "Orbis ss_size offset");
+    static_assert(offsetof(axiom_host_stack_t, ss_flags) == 16, "Orbis ss_flags offset");
+#endif
     memset(out, 0, sizeof(*out));
     if (!in) return;
     out->ss_sp = in->ss_sp;
-    out->ss_flags = in->ss_flags;
     out->ss_size = in->ss_size;
+    out->ss_flags = in->ss_flags;
+#if defined(AXIOM_ORBIS)
+    out->ss_align = 0;
+#endif
 }
 
 void stack_to_guest(const axiom_host_stack_t &in, bionic::Stack *out)

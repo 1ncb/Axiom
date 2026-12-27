@@ -6,6 +6,7 @@
 // with the default action after logging.
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -100,6 +101,70 @@ static bool died_from_sigsegv(int status)
     return WIFEXITED(status) && WEXITSTATUS(status) == 128 + SIGSEGV;
 }
 
+struct AltStackCheck {
+    bool ok;
+    bool installed_now;
+    bool idempotent;
+    bool query_matches;
+    bool released_disabled;
+    void *sp;
+    size_t size;
+};
+
+static void *altstack_worker(void *p)
+{
+    AltStackCheck *c = (AltStackCheck *)p;
+    axiom::ThreadAltStackStatus st;
+    memset(&st, 0, sizeof(st));
+    c->ok = axiom::signal_guard_ensure_thread_altstack(&st);
+    c->installed_now = st.installed_now;
+    c->sp = st.sp;
+    c->size = st.size;
+
+    axiom::ThreadAltStackStatus st2;
+    memset(&st2, 0, sizeof(st2));
+    bool ok2 = axiom::signal_guard_ensure_thread_altstack(&st2);
+    c->idempotent = ok2 && !st2.installed_now && st2.sp == st.sp &&
+                    st2.size == st.size;
+
+    stack_t cur;
+    memset(&cur, 0, sizeof(cur));
+    if (sigaltstack(nullptr, &cur) == 0) {
+        c->query_matches = !(cur.ss_flags & SS_DISABLE) &&
+                           cur.ss_sp == st.sp && cur.ss_size == st.size;
+    }
+    axiom::signal_guard_release_thread_altstack();
+    memset(&cur, 0, sizeof(cur));
+    if (sigaltstack(nullptr, &cur) == 0) {
+        c->released_disabled = (cur.ss_flags & SS_DISABLE) != 0;
+    }
+    return nullptr;
+}
+
+static void *fault_worker(void *p)
+{
+    (void)p;
+    axiom::ThreadAltStackStatus st;
+    axiom::signal_guard_ensure_thread_altstack(&st);
+    fault_null();
+    return nullptr;
+}
+
+static void test_worker_altstack()
+{
+    AltStackCheck c;
+    memset(&c, 0, sizeof(c));
+    pthread_t th;
+    CHECK(pthread_create(&th, nullptr, altstack_worker, &c) == 0);
+    pthread_join(th, nullptr);
+    CHECK(c.ok);
+    CHECK(c.installed_now);
+    CHECK(c.idempotent);
+    CHECK(c.query_matches);
+    CHECK(c.released_disabled);
+    CHECK(c.sp != nullptr && c.size == 64 * 1024);
+}
+
 static void setup_registered_fault_page()
 {
     g_fault_page = mmap(nullptr, 4096, PROT_NONE,
@@ -169,6 +234,34 @@ int main()
     unlink(tmpl2);
 
     if (g_fault_page) munmap(g_fault_page, 4096);
+
+    test_worker_altstack();
+
+    char tmpl3[] = "./signal_guard_test_worker_XXXXXX";
+    int fd3 = mkstemp(tmpl3);
+    CHECK(fd3 >= 0);
+    if (fd3 >= 0) close(fd3);
+    if (fd3 < 0) return 1;
+    pid_t pid3 = fork();
+    if (pid3 == 0) {
+        axiom::GuardStatus st;
+        if (!axiom::signal_guard_install(tmpl3, "guardworker", &st)) _exit(101);
+        pthread_t w;
+        if (pthread_create(&w, nullptr, fault_worker, nullptr) != 0) _exit(103);
+        pthread_join(w, nullptr);
+        _exit(104);
+    }
+    int status3 = 0;
+    CHECK(pid3 > 0 && waitpid(pid3, &status3, 0) == pid3);
+    CHECK(died_from_sigsegv(status3));
+    char *log3 = read_file(tmpl3);
+    CHECK(log3 != nullptr);
+    if (log3) {
+        CHECK(contains(log3, "SIGNAL: caught SIGSEGV tag=guardworker\n"));
+        free(log3);
+    }
+    unlink(tmpl3);
+
     if (g_fail) {
         printf("RESULT: FAIL (%d checks)\n", g_fail);
         return 1;

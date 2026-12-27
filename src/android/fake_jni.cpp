@@ -20,6 +20,11 @@
 #include <strings.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(AXIOM_ORBIS)
+#include <pthread.h>
+#else
+#include <sys/syscall.h>
+#endif
 
 extern "C" void axiom_shim_thread_init_for_jni(void) __attribute__((weak));
 
@@ -43,15 +48,28 @@ namespace {
 void (*g_logger)(const char *) = nullptr;
 unsigned g_unimplemented = 0;
 
+long jni_tid()
+{
+#if defined(AXIOM_ORBIS)
+    return (long)(uintptr_t)pthread_self();
+#elif defined(SYS_gettid)
+    return (long)syscall(SYS_gettid);
+#else
+    return (long)(uintptr_t)pthread_self();
+#endif
+}
+
 void slog(const char *fmt, ...)
 {
-    char line[1024];
+    char body[1024];
+    char line[1088];
     va_list ap;
     va_start(ap, fmt);
-    int n = vsnprintf(line, sizeof(line), fmt, ap);
+    int n = vsnprintf(body, sizeof(body), fmt, ap);
     va_end(ap);
     if (n <= 0) return;
-    line[sizeof(line) - 1] = 0;
+    body[sizeof(body) - 1] = 0;
+    snprintf(line, sizeof(line), "[tid=%ld] %s", jni_tid(), body);
     if (g_logger) g_logger(line);
     else {
         fputs(line, stdout);

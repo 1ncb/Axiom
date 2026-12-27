@@ -10,12 +10,18 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include <ucontext.h>
 #include <unistd.h>
 
 #if defined(__x86_64__)
 #include <sys/ucontext.h>
+#endif
+#if defined(AXIOM_ORBIS)
+#include <pthread.h>
+#elif defined(SYS_gettid) || defined(__linux__)
+#include <sys/syscall.h>
 #endif
 
 namespace axiom {
@@ -273,9 +279,12 @@ void handler(int sig, siginfo_t *info, void *uctx)
         return;
     }
     if (g_in_handler) {
-        // A fault inside the handler: give up quietly, the default action follows.
+        // A fault inside the handler: mark it, then restore the default action.
+        emit("SIGNAL: nested fault inside the guard handler; default action follows");
         signal(sig, SIG_DFL);
         kill(getpid(), sig);
+        emit_hex("SIGNAL: default re-raise returned; calling _exit(128+sig) sig=",
+                 nullptr, nullptr, (uint64_t)sig);
         _exit(128 + sig);
     }
     g_in_handler = 1;
@@ -320,6 +329,10 @@ void handler(int sig, siginfo_t *info, void *uctx)
 
     signal(sig, SIG_DFL);
     kill(getpid(), sig);
+    // If the re-raise did not terminate us (for example the signal is blocked
+    // while the handler runs), leave a distinct final breadcrumb before exit.
+    emit_hex("SIGNAL: default re-raise returned; calling _exit(128+sig) sig=",
+             nullptr, nullptr, (uint64_t)sig);
     _exit(128 + sig);
 }
 
@@ -406,6 +419,244 @@ static bool handler_is_ours(int sig)
 #endif
 }
 
+namespace {
+
+constexpr size_t kAltStackSize = 64 * 1024;
+constexpr size_t kAltStackAlign = 16 * 1024;
+
+struct AltStackSlot {
+    AltStackSlot *next;
+    uintptr_t key;
+    void *base;
+    void *sp;
+    size_t size;
+};
+
+AltStackSlot *g_alt_slots = nullptr;
+volatile int g_alt_lock = 0;
+
+void alt_lock()
+{
+    while (__atomic_exchange_n(&g_alt_lock, 1, __ATOMIC_ACQUIRE)) {
+        while (__atomic_load_n(&g_alt_lock, __ATOMIC_RELAXED)) {
+        }
+    }
+}
+
+void alt_unlock()
+{
+    __atomic_store_n(&g_alt_lock, 0, __ATOMIC_RELEASE);
+}
+
+uintptr_t thread_key()
+{
+#if defined(AXIOM_ORBIS)
+    return (uintptr_t)pthread_self();
+#elif defined(SYS_gettid)
+    return (uintptr_t)syscall(SYS_gettid);
+#else
+    return (uintptr_t)pthread_self();
+#endif
+}
+
+bool query_altstack(void **sp, size_t *size, int *flags)
+{
+#if defined(AXIOM_ORBIS)
+    OrbisSigStack cur;
+    memset(&cur, 0, sizeof(cur));
+    if (sigaltstack(nullptr, (stack_t *)&cur) != 0) return false;
+    *sp = cur.ss_sp;
+    *size = cur.ss_size;
+    *flags = cur.ss_flags;
+#else
+    stack_t cur;
+    memset(&cur, 0, sizeof(cur));
+    if (sigaltstack(nullptr, &cur) != 0) return false;
+    *sp = cur.ss_sp;
+    *size = cur.ss_size;
+    *flags = cur.ss_flags;
+#endif
+    return true;
+}
+
+bool install_altstack(void *sp, size_t size, int *err_out)
+{
+#if defined(AXIOM_ORBIS)
+    OrbisSigStack ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = sp;
+    ss.ss_size = size;
+    ss.ss_flags = 0;
+    errno = 0;
+    int rc = sigaltstack((const stack_t *)&ss, nullptr);
+#else
+    stack_t ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = sp;
+    ss.ss_size = size;
+    ss.ss_flags = 0;
+    errno = 0;
+    int rc = sigaltstack(&ss, nullptr);
+#endif
+    if (rc != 0) {
+        if (err_out) *err_out = errno;
+        return false;
+    }
+    if (err_out) *err_out = 0;
+    return true;
+}
+
+AltStackSlot *find_slot_locked(uintptr_t key)
+{
+    for (AltStackSlot *s = g_alt_slots; s; s = s->next)
+        if (s->key == key) return s;
+    return nullptr;
+}
+
+}  // namespace
+
+bool signal_guard_ensure_thread_altstack(ThreadAltStackStatus *status)
+{
+    if (status) memset(status, 0, sizeof(*status));
+    uintptr_t key = thread_key();
+
+    alt_lock();
+    AltStackSlot *slot = find_slot_locked(key);
+    void *sp = nullptr;
+    size_t size = 0;
+    if (slot) {
+        sp = slot->sp;
+        size = slot->size;
+    }
+    alt_unlock();
+
+    if (slot) {
+        // Verify the kernel still points at our stack; the guest can call
+        // sigaltstack() itself. Re-install ours if it was replaced/disabled.
+        void *cur_sp = nullptr;
+        size_t cur_size = 0;
+        int cur_flags = 0;
+        bool cur_ok = query_altstack(&cur_sp, &cur_size, &cur_flags);
+        if (cur_ok && !(cur_flags & SS_DISABLE) && cur_sp == sp &&
+            cur_size >= size) {
+            if (status) {
+                status->ok = true;
+                status->installed_now = false;
+                status->sp = sp;
+                status->size = size;
+            }
+            return true;
+        }
+        int err = 0;
+        if (!install_altstack(sp, size, &err)) {
+            if (status) status->err = err;
+            return false;
+        }
+        if (status) {
+            status->ok = true;
+            status->installed_now = true;
+            status->sp = sp;
+            status->size = size;
+        }
+        return true;
+    }
+
+    // Runtime allocation with manual 16 KiB round-up. A large alignas on
+    // static storage would raise .bss alignment, which OpenOrbis create-fself
+    // under-maps (P4 run 4 died in .init_array before main).
+    void *raw = malloc(kAltStackSize + kAltStackAlign);
+    if (!raw) {
+        if (status) status->err = ENOMEM;
+        return false;
+    }
+    void *aligned = (void *)(((uintptr_t)raw + (kAltStackAlign - 1)) &
+                             ~(uintptr_t)(kAltStackAlign - 1));
+    // Touch one byte per 4 KiB page so the kernel never faults in the
+    // alternate stack while delivering a signal.
+    volatile unsigned char *touch = (volatile unsigned char *)aligned;
+    for (size_t i = 0; i < kAltStackSize; i += 4096) touch[i] = 0;
+    touch[kAltStackSize - 1] = 0;
+
+    int err = 0;
+    if (!install_altstack(aligned, kAltStackSize, &err)) {
+        free(raw);
+        if (status) status->err = err;
+        return false;
+    }
+
+    AltStackSlot *ns = (AltStackSlot *)malloc(sizeof(*ns));
+    if (!ns) {
+        // The stack is installed but cannot be tracked for freeing. Leave it
+        // installed so the guard is still usable; report ok.
+        if (status) {
+            status->ok = true;
+            status->installed_now = true;
+            status->sp = aligned;
+            status->size = kAltStackSize;
+        }
+        return true;
+    }
+    ns->key = key;
+    ns->base = raw;
+    ns->sp = aligned;
+    ns->size = kAltStackSize;
+    alt_lock();
+    ns->next = g_alt_slots;
+    g_alt_slots = ns;
+    alt_unlock();
+
+    if (status) {
+        status->ok = true;
+        status->installed_now = true;
+        status->sp = aligned;
+        status->size = kAltStackSize;
+    }
+    return true;
+}
+
+void signal_guard_release_thread_altstack()
+{
+    uintptr_t key = thread_key();
+    alt_lock();
+    AltStackSlot **pp = &g_alt_slots;
+    AltStackSlot *slot = nullptr;
+    while (*pp) {
+        if ((*pp)->key == key) {
+            slot = *pp;
+            *pp = slot->next;
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    alt_unlock();
+    if (!slot) return;
+
+    void *cur_sp = nullptr;
+    size_t cur_size = 0;
+    int cur_flags = 0;
+    bool ours = query_altstack(&cur_sp, &cur_size, &cur_flags) &&
+                !(cur_flags & SS_DISABLE) && cur_sp == slot->sp;
+    bool disabled = false;
+    if (ours) {
+#if defined(AXIOM_ORBIS)
+        OrbisSigStack off;
+        memset(&off, 0, sizeof(off));
+        off.ss_flags = SS_DISABLE;
+        disabled = sigaltstack((const stack_t *)&off, nullptr) == 0;
+#else
+        stack_t off;
+        memset(&off, 0, sizeof(off));
+        off.ss_flags = SS_DISABLE;
+        disabled = sigaltstack(&off, nullptr) == 0;
+#endif
+    } else {
+        disabled = true;  // kernel already points elsewhere
+    }
+    // Only free when the kernel no longer references this memory.
+    if (disabled) free(slot->base);
+    free(slot);
+}
+
 bool signal_guard_install(const char *log_path, const char *tag,
                           GuardStatus *status)
 {
@@ -419,38 +670,12 @@ bool signal_guard_install(const char *log_path, const char *tag,
         g_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     }
 
-    // Alternate stack so a stack overflow still gets a log line.
-    //
-    // Do not add a large alignas to this array. A 16 KiB-aligned .bss symbol
-    // raises the whole section's alignment, and OpenOrbis create-fself
-    // computes the read-write PT_LOAD Memsz as
-    //   (last .data addr - first .data addr) + last .data size
-    //     + aligned .bss size
-    // without the alignment gap before .bss. That left the tail of .bss
-    // outside the mapped segment (P4 run 4 faulted in .init_array before
-    // main, so no log was opened). Keep the storage naturally aligned and
-    // round ss_sp up by hand instead.
-    static char alt_stack_storage[64 * 1024 + 16384];
-    uintptr_t alt_stack_addr =
-        ((uintptr_t)alt_stack_storage + 16383) & ~(uintptr_t)16383;
-#if defined(AXIOM_ORBIS)
-    OrbisSigStack ss;
-    memset(&ss, 0, sizeof(ss));
-    ss.ss_sp = (void *)alt_stack_addr;
-    ss.ss_size = 64 * 1024;
-    ss.ss_flags = 0;
-    errno = 0;
-    int alt_rc = sigaltstack((const stack_t *)&ss, nullptr);
-#else
-    stack_t ss;
-    memset(&ss, 0, sizeof(ss));
-    ss.ss_sp = (void *)alt_stack_addr;
-    ss.ss_size = 64 * 1024;
-    ss.ss_flags = 0;
-    errno = 0;
-    int alt_rc = sigaltstack(&ss, nullptr);
-#endif
-    int alt_errno = (alt_rc == 0) ? 0 : errno;
+    // Alternate stack so a stack overflow still gets a log line. This is
+    // per-thread: the calling thread gets its own now, and every later guest
+    // thread installs one in thread_init().
+    ThreadAltStackStatus alt;
+    bool alt_ok = signal_guard_ensure_thread_altstack(&alt);
+    int alt_errno = alt_ok ? 0 : alt.err;
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -464,13 +689,13 @@ bool signal_guard_install(const char *log_path, const char *tag,
 #endif
     // SA_ONSTACK is only meaningful once the alternate stack is installed;
     // requesting it after a failed sigaltstack hides the failure.
-    sa.sa_flags = kSaSigInfo | (alt_rc == 0 ? kSaOnStack : 0);
+    sa.sa_flags = kSaSigInfo | (alt_ok ? kSaOnStack : 0);
     sigemptyset(&sa.sa_mask);
 
     bool ok = true;
     if (status) memset(status, 0, sizeof(*status));
     if (status) {
-        status->altstack_ok = (alt_rc == 0);
+        status->altstack_ok = alt_ok;
         status->altstack_errno = alt_errno;
         status->count = kSignalCount;
     }

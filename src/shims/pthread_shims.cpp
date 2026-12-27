@@ -397,7 +397,7 @@ int axiom_pthread_create(uintptr_t *thread, const void *attr, void *(*fn)(void *
     // attr == NULL means default attributes; attr_for(NULL) would fault.
     HostAttr *a = attr ? attr_for((void *)attr) : nullptr;
     if (a) {
-        pthread_attr_setstacksize(&ha, a->stacksize);
+        if (a->stacksize) pthread_attr_setstacksize(&ha, a->stacksize);
         pthread_attr_setdetachstate(&ha,
                                    a->detachstate ? PTHREAD_CREATE_DETACHED
                                                   : PTHREAD_CREATE_JOINABLE);
@@ -443,23 +443,32 @@ int axiom_pthread_getattr_np(uintptr_t t, void *gattr)
     if (!gattr) return EINVAL;
     if (axiom_attr_init(gattr) != 0) return ENOMEM;
     HostAttr *a = attr_for(gattr);
-#if defined(AXIOM_ORBIS)
-    (void)t;
-    if (a) a->stacksize = 1024 * 1024;  // default until musl exposes getattr_np
-    return 0;
-#else
+    // libkernel's pthread_attr_get_np is present on Orbis (measured working
+    // by orbis-compat); OpenOrbis's macro maps pthread_getattr_np to it and
+    // requires an initialised attr. Host pthread_getattr_np initialises it.
     pthread_attr_t ha;
-    if (pthread_getattr_np((pthread_t)t, &ha) != 0) return 0;  // keep defaults
+    memset(&ha, 0, sizeof(ha));
+#if defined(AXIOM_ORBIS)
+    if (pthread_attr_init(&ha) != 0) return 0;
+#endif
+    if (pthread_getattr_np((pthread_t)t, &ha) != 0) {
+#if defined(AXIOM_ORBIS)
+        pthread_attr_destroy(&ha);
+#endif
+        return 0;  // keep defaults
+    }
     size_t stacksize = 0;
     void *stackaddr = nullptr;
-    pthread_attr_getstack(&ha, &stackaddr, &stacksize);
+    if (pthread_attr_getstack(&ha, &stackaddr, &stacksize) != 0 || !stacksize) {
+        stacksize = 0;
+        pthread_attr_getstacksize(&ha, &stacksize);
+    }
     if (a && stacksize) a->stacksize = stacksize;
     int detach = 0;
     pthread_attr_getdetachstate(&ha, &detach);
     if (a) a->detachstate = (detach == PTHREAD_CREATE_DETACHED) ? 1 : 0;
     pthread_attr_destroy(&ha);
     return 0;
-#endif
 }
 
 int axiom_pthread_getschedparam(uintptr_t t, int *policy, struct sched_param *p)
@@ -691,7 +700,8 @@ int axiom_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void
 
 [[noreturn]] static void axiom_pthread_exit(void *retval)
 {
-    detail::logf("pthread_exit(%p): guest thread is ending", retval);
+    detail::logf("pthread_exit(%p): guest thread is ending (tid=%ld)", retval,
+                 detail::current_tid());
     ::pthread_exit(retval);
 }
 

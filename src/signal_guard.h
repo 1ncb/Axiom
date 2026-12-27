@@ -15,6 +15,7 @@
 #ifndef AXIOM_SIGNAL_GUARD_H
 #define AXIOM_SIGNAL_GUARD_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace axiom {
@@ -35,6 +36,21 @@ struct GuardStatus {
 // when non-null, receives the per-signal result so the caller can log it.
 bool signal_guard_install(const char *log_path, const char *tag,
                           GuardStatus *status = nullptr);
+
+// Per-thread alternate signal stack. sigaltstack() is per-thread, so every
+// guest thread needs one or a stack overrun on a worker dies without entering
+// the handler at all. The stack is runtime-allocated (64 KiB, rounded up to a
+// 16 KiB boundary by hand - deliberately no large aligned static array, see
+// signal_guard.cpp) and is idempotent per thread.
+struct ThreadAltStackStatus {
+    bool ok;
+    bool installed_now;
+    int err;
+    void *sp;
+    size_t size;
+};
+bool signal_guard_ensure_thread_altstack(ThreadAltStackStatus *status = nullptr);
+void signal_guard_release_thread_altstack();
 
 // True when `sig` is still handled by the guard (the guest may replace it).
 bool signal_guard_owns(int sig);

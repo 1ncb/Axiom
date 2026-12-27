@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "loader.h"  // axiom::tls_get_addr, module_resolve_address
+#include "signal_guard.h"
 
 extern "C" int __cxa_atexit(void (*)(void *), void *, void *);
 extern "C" void __cxa_finalize(void *);
@@ -122,6 +123,9 @@ void write_fs_canary(uint64_t v)
 #endif
 }
 
+}  // namespace
+
+namespace detail {
 long current_tid()
 {
 #if defined(AXIOM_ORBIS)
@@ -133,6 +137,9 @@ long current_tid()
     return (long)(uintptr_t)pthread_self();
 #endif
 }
+}  // namespace detail
+
+namespace {
 
 // Bionic has one process-wide canary shared by libc's __stack_chk_guard
 // symbol and every thread's %fs:0x28 slot.  Libroblox uses both forms (the
@@ -165,13 +172,58 @@ AXIOM_NO_STACK_PROTECTOR void thread_init()
     write_fs_canary((uint64_t)guard);
     if (c && !c->start_logged) {
         c->start_logged = true;
+        // Report the real stack, not just the requested default. On Orbis
+        // pthread_getattr_np is libkernel's pthread_attr_get_np (needs an
+        // initialised attr); on the host glibc/Bionic initialise it itself.
+        void *stack_addr = nullptr;
+        size_t stack_size = 0;
+        int stack_rc = -1;
+        pthread_attr_t attr;
+        memset(&attr, 0, sizeof(attr));
+#if defined(AXIOM_ORBIS)
+        if (pthread_attr_init(&attr) == 0) {
+            stack_rc = pthread_getattr_np(pthread_self(), &attr);
+            if (stack_rc == 0) {
+                void *sa = nullptr;
+                size_t sz = 0;
+                if (pthread_attr_getstack(&attr, &sa, &sz) == 0 && sz) {
+                    stack_addr = sa;
+                    stack_size = sz;
+                } else if (pthread_attr_getstacksize(&attr, &sz) == 0) {
+                    stack_size = sz;
+                }
+            }
+            pthread_attr_destroy(&attr);
+        }
+#else
+        stack_rc = pthread_getattr_np(pthread_self(), &attr);
+        if (stack_rc == 0) {
+            void *sa = nullptr;
+            size_t sz = 0;
+            if (pthread_attr_getstack(&attr, &sa, &sz) == 0 && sz) {
+                stack_addr = sa;
+                stack_size = sz;
+            } else if (pthread_attr_getstacksize(&attr, &sz) == 0) {
+                stack_size = sz;
+            }
+            pthread_attr_destroy(&attr);
+        }
+#endif
+        axiom::ThreadAltStackStatus alt;
+        bool alt_ok = axiom::signal_guard_ensure_thread_altstack(&alt);
+        long tid = detail::current_tid();
         detail::logf("thread start: tid=%ld self=0x%llx fs0=0x%llx "
-                     "fs28_old=0x%llx fs28_new=0x%llx guard=0x%llx errno=%d",
-                     current_tid(), (unsigned long long)(uintptr_t)pthread_self(),
+                     "fs28_old=0x%llx fs28_new=0x%llx guard=0x%llx errno=%d "
+                     "stack=%p size=%llu stack_rc=%d altstack=%s sp=%p "
+                     "alt_size=%llu alt_err=%d",
+                     tid, (unsigned long long)(uintptr_t)pthread_self(),
                      (unsigned long long)read_fs0(),
                      (unsigned long long)old_canary,
                      (unsigned long long)read_fs_canary(),
-                     (unsigned long long)guard, *detail::guest_errno());
+                     (unsigned long long)guard, *detail::guest_errno(),
+                     stack_addr, (unsigned long long)stack_size, stack_rc,
+                     alt_ok ? "ok" : "FAILED", alt.sp,
+                     (unsigned long long)alt.size, alt.err);
     }
 }
 
@@ -186,10 +238,14 @@ AXIOM_NO_STACK_PROTECTOR void thread_fini()
     pthread_setspecific(g_ctx_key, nullptr);
     bool restore = c->canary_saved;
     uint64_t saved = c->saved_fs_canary;
+    detail::logf("thread exit: tid=%ld self=0x%llx",
+                 detail::current_tid(),
+                 (unsigned long long)(uintptr_t)pthread_self());
     ctx_destructor(c);
     // Thread trampolines return through host pthread frames.  Restore the
     // host canary those frames were compiled against after guest destructors.
     if (restore) write_fs_canary(saved);
+    axiom::signal_guard_release_thread_altstack();
 }
 
 // AttachCurrentThread can be called by a thread that was not created through
@@ -262,12 +318,13 @@ extern "C" void axiom_stack_chk_fail()
     detail::logf("FATAL: __stack_chk_fail - guest stack canary mismatch");
     detail::logf("FATAL: __stack_chk_fail thread: tid=%ld self=0x%llx "
                  "fs0=0x%llx fs28=0x%llx guard=0x%llx errno=%d",
-                 current_tid(), (unsigned long long)(uintptr_t)pthread_self(),
+                 detail::current_tid(), (unsigned long long)(uintptr_t)pthread_self(),
                  (unsigned long long)fs0, (unsigned long long)fs28,
                  (unsigned long long)guard, *detail::guest_errno());
     detail::logf("FATAL: __stack_chk_fail caller: module=%s offset=0x%llx raw=0x%llx",
                  caller_mod, (unsigned long long)caller_off,
                  (unsigned long long)caller);
+    detail::logf("FATAL: __stack_chk_fail -> abort() (SIGABRT follows)");
     abort();
     _exit(127);
 }

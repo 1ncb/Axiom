@@ -262,6 +262,8 @@ static void hb_step(const char *s)
 
 static void *heartbeat_main(void *)
 {
+    axiom::ThreadAltStackStatus alt;
+    axiom::signal_guard_ensure_thread_altstack(&alt);
     for (int t = 1; !g_hb_stop; ++t) {
         for (int k = 0; k < 10 && !g_hb_stop; ++k) usleep(100000);
         if (g_hb_stop) break;
@@ -330,6 +332,8 @@ static pthread_t g_wd_target;
 
 static void *watchdog_main(void *)
 {
+    axiom::ThreadAltStackStatus alt;
+    axiom::signal_guard_ensure_thread_altstack(&alt);
     while (!g_wd_stop) {
         for (int k = 0; k < 50 && !g_wd_stop; ++k) usleep(100000);
         if (g_wd_stop) break;
@@ -380,7 +384,8 @@ static void log_stack_limits()
     else
         axiom_log("P4 stack: getrlimit(RLIMIT_STACK) failed errno=%d", errno);
     axiom_log("P4 stack: guest threads created through the shim default to 1 MiB "
-              "unless the guest sets an attr (Orbis's own default is 64 KiB)");
+              "unless the guest sets an attr (Orbis's own default is 64 KiB); "
+              "each thread's real size is in thread start: stack=... size=...");
 }
 
 #define NOTE(...) do { \

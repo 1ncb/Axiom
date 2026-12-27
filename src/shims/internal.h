@@ -21,7 +21,19 @@
 typedef struct stat axiom_host_stat;
 typedef struct statvfs axiom_host_statvfs;
 typedef struct sigaction axiom_host_sigaction;
+#if defined(AXIOM_ORBIS)
+// Orbis libkernel's stack_t is FreeBSD-derived (sp@0, size@8, flags@16),
+// while OpenOrbis's <signal.h> declares the musl/glibc order (flags@8,
+// size@16). Use the runtime layout explicitly for sigaltstack calls.
+struct axiom_host_stack_t {
+    void *ss_sp;
+    size_t ss_size;
+    int ss_flags;
+    int ss_align;
+};
+#else
 typedef stack_t axiom_host_stack_t;
+#endif
 typedef struct addrinfo axiom_host_addrinfo;
 
 // Function pointers are stored as void* in the registry (x86_64 SysV: both
@@ -38,6 +50,9 @@ void logf(const char *fmt, ...);
 // Log a one-time diagnostic for an unimplemented/deferred shim. Returns true
 // only for the first call with this key; false means it was already logged.
 bool log_once(const char *key);
+
+// Guest-visible thread id used in shim log prefixes and thread_init logs.
+long current_tid();
 
 // ---- guest cwd / paths -----------------------------------------------
 // Orbis libc's getcwd/readlink are always-failing stubs, so the guest's

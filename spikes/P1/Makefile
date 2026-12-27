@@ -58,9 +58,11 @@ GENDIR      := build/gen
 CPPFILES    := spike_p1.cpp
 LOADER_SRC  := ../../src/loader.cpp
 LOADER_OBJ  := $(INTDIR)/loader.o
+SIGNAL_GUARD_SRC := ../../src/signal_guard.cpp
+SIGNAL_GUARD_OBJ := $(INTDIR)/signal_guard.o
 SHIM_SRCS   := $(wildcard ../../src/shims/*.cpp)
 SHIM_OBJS   := $(patsubst ../../src/shims/%.cpp, $(INTDIR)/shim_%.o, $(SHIM_SRCS))
-OBJS        := $(patsubst %.cpp, $(INTDIR)/%.o, $(CPPFILES)) $(LOADER_OBJ) $(SHIM_OBJS)
+OBJS        := $(patsubst %.cpp, $(INTDIR)/%.o, $(CPPFILES)) $(LOADER_OBJ) $(SIGNAL_GUARD_OBJ) $(SHIM_OBJS)
 
 # ---------------------------------------------------------------------------
 # Flags (hello_world sample) + repo include paths
@@ -126,6 +128,9 @@ $(INTDIR)/%.o: %.cpp
 
 $(LOADER_OBJ): $(LOADER_SRC) ../../src/loader.h
 	$(CCX) $(CXXFLAGS) -o $@ $(LOADER_SRC)
+
+$(SIGNAL_GUARD_OBJ): $(SIGNAL_GUARD_SRC) ../../src/signal_guard.h
+	$(CCX) $(CXXFLAGS) -o $@ $(SIGNAL_GUARD_SRC)
 
 $(INTDIR)/shim_%.o: ../../src/shims/%.cpp
 	$(CCX) $(CXXFLAGS) -o $@ $<

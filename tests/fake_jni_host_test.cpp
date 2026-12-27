@@ -27,8 +27,13 @@ static jint native_add(JNIEnv *, jobject, jint a, jint b)
     return a + b;
 }
 
+static int g_log_lines = 0;
+static int g_log_bad_prefix = 0;
+
 static void logger(const char *line)
 {
+    ++g_log_lines;
+    if (strncmp(line, "[tid=", 5) != 0) ++g_log_bad_prefix;
     printf("jni: %s\n", line);
 }
 
@@ -114,6 +119,10 @@ int main()
     CHECK(env->ExceptionCheck());
     env->ExceptionClear();
     CHECK(!env->ExceptionCheck());
+
+    // Every JNI log line carries the current thread id.
+    CHECK(g_log_lines > 0);
+    CHECK(g_log_bad_prefix == 0);
 
     printf("fake_jni_host_test: %s (unimplemented=%zu)\n",
            g_fail ? "FAIL" : "PASS", unimplemented_count());

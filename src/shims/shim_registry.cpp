@@ -182,6 +182,18 @@ const char *const g_sonames[] = {
 // ======================================================================
 // Public API
 // ======================================================================
+static void emit_line(const char *buf)
+{
+    char line[576];
+    snprintf(line, sizeof(line), "[tid=%ld] %s", detail::current_tid(), buf);
+    if (g_logger) {
+        g_logger(line);
+    } else {
+        fprintf(stderr, "[shim] %s\n", line);
+        fflush(stderr);
+    }
+}
+
 void log(const char *fmt, ...)
 {
     char buf[512];
@@ -189,12 +201,7 @@ void log(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    if (g_logger) {
-        g_logger(buf);
-    } else {
-        fprintf(stderr, "[shim] %s\n", buf);
-        fflush(stderr);
-    }
+    emit_line(buf);
 }
 
 namespace detail {
@@ -223,12 +230,7 @@ void logf(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    if (g_logger) {
-        g_logger(buf);
-    } else {
-        fprintf(stderr, "[shim] %s\n", buf);
-        fflush(stderr);
-    }
+    ::axiom::shim::emit_line(buf);
 }
 }  // namespace detail
 
