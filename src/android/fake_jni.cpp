@@ -20,9 +20,8 @@
 #include <strings.h>
 #include <time.h>
 #include <unistd.h>
-#if defined(AXIOM_ORBIS)
 #include <pthread.h>
-#else
+#if !defined(AXIOM_ORBIS)
 #include <sys/syscall.h>
 #endif
 
@@ -110,8 +109,40 @@ constexpr int kMaxObjectFields = 32;
 
 JNINativeInterface g_native_table;
 JNIInvokeInterface g_invoke_table;
-_JNIEnv g_env_obj;
 _JavaVM g_vm_obj;
+
+// Android gives each thread its own JNIEnv; JavaVM is process-wide. Roblox
+// replaces env->functions with a per-thread wrapper table and saves the
+// previous table in a per-thread slot, so one shared JNIEnv would make another
+// thread save a wrapper table as the original and recurse in its wrappers.
+pthread_key_t g_env_key;
+bool g_env_key_ok = false;
+_JNIEnv g_env_fallback;
+
+void env_key_destroy(void *p) { free(p); }
+
+_JNIEnv *thread_env()
+{
+    if (!g_env_key_ok) {
+        g_env_fallback.functions = &g_native_table;
+        return &g_env_fallback;
+    }
+    _JNIEnv *e = (_JNIEnv *)pthread_getspecific(g_env_key);
+    if (!e) {
+        e = (_JNIEnv *)calloc(1, sizeof(_JNIEnv));
+        if (!e) {
+            g_env_fallback.functions = &g_native_table;
+            return &g_env_fallback;
+        }
+        e->functions = &g_native_table;
+        if (pthread_setspecific(g_env_key, e) != 0) {
+            free(e);
+            g_env_fallback.functions = &g_native_table;
+            return &g_env_fallback;
+        }
+    }
+    return e;
+}
 
 struct ClassInfo;
 struct MethodInfo;
@@ -1916,7 +1947,7 @@ AXIOM_JNI_NO_STACK_PROTECTOR jint AttachCurrentThread(JavaVM *, JNIEnv **penv, v
     // A JNI-attached thread may not have come through the guest pthread
     // trampoline; give it the shared guest canary and destructor context.
     if (axiom_shim_thread_init_for_jni) axiom_shim_thread_init_for_jni();
-    if (penv) *penv = (JNIEnv *)&g_env_obj;
+    if (penv) *penv = (JNIEnv *)thread_env();
     if (calls <= 100)
         slog("JNI: vm->AttachCurrentThread -> env=%p call#%d", (void *)(penv ? *penv : nullptr), calls);
     else if (calls == 101)
@@ -1927,7 +1958,7 @@ jint DetachCurrentThread(JavaVM *) { return 0; }
 jint GetEnv(JavaVM *, void **penv, jint version) {
     static int calls = 0;
     ++calls;
-    if (penv) *penv = (void *)&g_env_obj;
+    if (penv) *penv = (void *)thread_env();
     if (calls <= 100)
         slog("JNI: vm->GetEnv(version=0x%x) -> env=%p call#%d", (unsigned)version,
              penv ? *penv : nullptr, calls);
@@ -2184,7 +2215,7 @@ void init_tables()
     g_invoke_table.GetEnv = GetEnv;
     g_invoke_table.AttachCurrentThreadAsDaemon = AttachCurrentThreadAsDaemon;
 
-    g_env_obj.functions = &g_native_table;
+    g_env_fallback.functions = &g_native_table;
     g_vm_obj.functions = &g_invoke_table;
 }
 
@@ -2217,6 +2248,7 @@ void init()
     if (done) return;
     done = true;
     init_tables();
+    g_env_key_ok = pthread_key_create(&g_env_key, env_key_destroy) == 0;
     // Make sure the fundamental classes exist before any caller.
     class_get("java/lang/Object");
     class_get("java/lang/String");
@@ -2234,7 +2266,7 @@ void init()
 }
 
 JavaVM *vm() { init(); return (JavaVM *)&g_vm_obj; }
-JNIEnv *env() { init(); return (JNIEnv *)&g_env_obj; }
+JNIEnv *env() { init(); return (JNIEnv *)thread_env(); }
 
 void set_asset_directory(const char *path)
 {
