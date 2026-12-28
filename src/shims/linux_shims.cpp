@@ -203,13 +203,39 @@ EpollInstance *epoll_find(int fd)
     return nullptr;
 }
 
-uint32_t epoll_guest_to_poll(uint32_t ev)
+uint32_t epoll_guest_to_guest_poll(uint32_t ev)
 {
     uint32_t p = 0;
-    if (ev & AX_EPOLLIN) p |= POLLIN;
-    if (ev & AX_EPOLLOUT) p |= POLLOUT;
-    if (ev & AX_EPOLLPRI) p |= POLLPRI;
+    if (ev & AX_EPOLLIN) p |= AX_POLLIN;
+    if (ev & AX_EPOLLOUT) p |= AX_POLLOUT;
+    if (ev & AX_EPOLLPRI) p |= AX_POLLPRI;
+    if (ev & AX_EPOLLERR) p |= AX_POLLERR;
+    if (ev & AX_EPOLLHUP) p |= AX_POLLHUP;
+    if (ev & AX_EPOLLNVAL) p |= AX_POLLNVAL;
+    if (ev & AX_EPOLLRDNORM) p |= AX_POLLRDNORM;
+    if (ev & AX_EPOLLRDBAND) p |= AX_POLLRDBAND;
+    if (ev & AX_EPOLLWRNORM) p |= AX_POLLWRNORM;
+    if (ev & AX_EPOLLWRBAND) p |= AX_POLLWRBAND;
+    if (ev & AX_EPOLLRDHUP) p |= AX_POLLRDHUP;
     return p;
+}
+
+uint32_t guest_poll_to_epoll(uint32_t p)
+{
+    uint32_t ev = 0;
+    if (p & AX_POLLIN) ev |= AX_EPOLLIN;
+    if (p & AX_POLLOUT) ev |= AX_EPOLLOUT;
+    if (p & AX_POLLPRI) ev |= AX_EPOLLPRI;
+    if (p & AX_POLLERR) ev |= AX_EPOLLERR;
+    if (p & AX_POLLHUP) ev |= AX_EPOLLHUP;
+    if (p & AX_POLLNVAL) ev |= AX_EPOLLNVAL;
+    if (p & AX_POLLRDNORM) ev |= AX_EPOLLRDNORM;
+    if (p & AX_POLLRDBAND) ev |= AX_EPOLLRDBAND;
+    if (p & AX_POLLWRNORM) ev |= AX_EPOLLWRNORM;
+    if (p & AX_POLLWRBAND) ev |= AX_EPOLLWRBAND;
+    if (p & AX_POLLRDHUP) ev |= AX_EPOLLRDHUP;
+    if (p & AX_POLLMSG) ev |= AX_EPOLLMSG;
+    return ev;
 }
 
 int axiom_epoll_create(int size)
@@ -301,6 +327,7 @@ int axiom_epoll_wait(int epfd, bionic::EpollEvent *events, int maxevents,
     }
     struct pollfd pfds[128];
     EpollEntry saved[128];
+    short requested[128];
     int n = 0;
     pthread_mutex_lock(&g_epoll_lock);
     EpollInstance *e = epoll_find(epfd);
@@ -311,13 +338,15 @@ int axiom_epoll_wait(int epfd, bionic::EpollEvent *events, int maxevents,
     }
     for (size_t i = 0; i < 128; ++i) {
         if (!e->entries[i].used) continue;
-        pfds[n] = {e->entries[i].fd, (short)epoll_guest_to_poll(e->entries[i].events), 0};
+        requested[n] = (short)epoll_guest_to_guest_poll(e->entries[i].events);
+        pfds[n] = {e->entries[i].fd,
+                   detail::poll_events_to_host(requested[n]), 0};
         saved[n] = e->entries[i];
         ++n;
     }
     pthread_mutex_unlock(&g_epoll_lock);
 
-    int r = poll(pfds, (nfds_t)n, timeout);
+    int r = ::poll(pfds, (nfds_t)n, timeout);
     if (r <= 0) {
         if (r < 0) detail::capture_errno();
         return r;
@@ -325,12 +354,10 @@ int axiom_epoll_wait(int epfd, bionic::EpollEvent *events, int maxevents,
     int out = 0;
     for (int i = 0; i < n && out < maxevents; ++i) {
         if (!pfds[i].revents) continue;
-        uint32_t ev = 0;
-        if (pfds[i].revents & POLLIN) ev |= AX_EPOLLIN;
-        if (pfds[i].revents & POLLOUT) ev |= AX_EPOLLOUT;
-        if (pfds[i].revents & POLLPRI) ev |= AX_EPOLLPRI;
-        if (pfds[i].revents & POLLERR) ev |= AX_EPOLLERR;
-        if (pfds[i].revents & POLLHUP) ev |= AX_EPOLLHUP;
+        short guest_rev = detail::poll_events_to_guest(pfds[i].revents,
+                                                       requested[i]);
+        uint32_t ev = guest_poll_to_epoll((uint32_t)(unsigned short)guest_rev);
+        if (!ev) continue;
         events[out].events = ev;
         events[out].data = saved[i].data;
         ++out;

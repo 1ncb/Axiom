@@ -4,10 +4,11 @@
 // Linux socket families/levels/option names and Linux addrinfo layout.  The
 // Orbis host is FreeBSD-shaped: sockaddr has a leading length byte, different
 // option numbers and a different addrinfo order.  Every address that crosses
-// the boundary is converted; control messages (SCM_RIGHTS etc.) are passed
-// through unchanged for now (their cmsg levels are documented as deferred).
+// the boundary is converted, including guest-left/Orbis-right control
+// messages (cmsghdr field layout and SOL_SOCKET/SO_TIMESTAMP numbers).
 #include "internal.h"
 
+#include <fcntl.h>
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <netdb.h>
@@ -61,6 +62,8 @@ static_assert(sizeof(GuestIn) == 16, "guest sockaddr_in");
 static_assert(sizeof(GuestIn6) == 28, "guest sockaddr_in6");
 static_assert(sizeof(GuestUn) == 110, "guest sockaddr_un");
 
+uint64_t monotonic_ms();
+
 static void set_host_len(struct sockaddr *sa, socklen_t len)
 {
 #ifdef AXIOM_ORBIS
@@ -69,6 +72,87 @@ static void set_host_len(struct sockaddr *sa, socklen_t len)
     (void)sa;
     (void)len;
 #endif
+}
+
+// ----------------------------------------------------------------------
+// cmsg control message layout translation
+// ----------------------------------------------------------------------
+struct GuestCmsgHdr {
+    size_t cmsg_len;
+    int cmsg_level;
+    int cmsg_type;
+};
+struct KernelCmsgHdr {
+    uint32_t cmsg_len;
+    int cmsg_level;
+    int cmsg_type;
+    int pad;
+};
+static_assert(sizeof(GuestCmsgHdr) == 16, "guest cmsghdr layout");
+static_assert(sizeof(KernelCmsgHdr) == 16, "PS4 kernel cmsghdr layout");
+
+constexpr int kKernelSolSocket = 0xffff;
+constexpr int kKernelScmRights = 1;
+constexpr int kKernelSoTimestamp = 0x400;
+constexpr int kGuestScmRights = 1;
+constexpr int kGuestIpv6Tclass = 67;
+
+size_t cmsg_align8(size_t n) { return (n + 7u) & ~(size_t)7u; }
+
+bool cmsg_to_kernel(int gl, int gt, int *kl, int *kt)
+{
+    if (gl == AX_SOL_SOCKET) {
+        if (gt == kGuestScmRights) {
+            *kl = kKernelSolSocket;
+            *kt = kKernelScmRights;
+            return true;
+        }
+        if (gt == AX_SO_TIMESTAMP) {
+            *kl = kKernelSolSocket;
+            *kt = kKernelSoTimestamp;
+            return true;
+        }
+        return false;
+    }
+    if (gl == AX_IPPROTO_IP && gt == AX_IP_TOS) {
+        *kl = AX_IPPROTO_IP;
+        *kt = AX_IP_TOS;
+        return true;
+    }
+    if (gl == AX_IPPROTO_IPV6 && gt == kGuestIpv6Tclass) {
+        *kl = AX_IPPROTO_IPV6;
+        *kt = kGuestIpv6Tclass;
+        return true;
+    }
+    return false;
+}
+
+bool cmsg_to_guest(int kl, int kt, int *gl, int *gt)
+{
+    if (kl == kKernelSolSocket) {
+        if (kt == kKernelScmRights) {
+            *gl = AX_SOL_SOCKET;
+            *gt = kGuestScmRights;
+            return true;
+        }
+        if (kt == kKernelSoTimestamp) {
+            *gl = AX_SOL_SOCKET;
+            *gt = AX_SO_TIMESTAMP;
+            return true;
+        }
+        return false;
+    }
+    if (kl == AX_IPPROTO_IP && kt == AX_IP_TOS) {
+        *gl = AX_IPPROTO_IP;
+        *gt = AX_IP_TOS;
+        return true;
+    }
+    if (kl == AX_IPPROTO_IPV6 && kt == kGuestIpv6Tclass) {
+        *gl = AX_IPPROTO_IPV6;
+        *gt = kGuestIpv6Tclass;
+        return true;
+    }
+    return false;
 }
 
 static bool guest_to_host_addr(const void *g, socklen_t glen,
@@ -233,7 +317,8 @@ int axiom_accept(int fd, struct sockaddr *addr, socklen_t *len)
 {
     struct sockaddr_storage ss;
     socklen_t sl = sizeof(ss);
-    int r = ::accept(fd, (struct sockaddr *)&ss, addr ? &sl : nullptr);
+    int r = ::accept(fd, addr ? (struct sockaddr *)&ss : nullptr,
+                     addr ? &sl : nullptr);
     if (r < 0) {
         detail::capture_errno();
         return r;
@@ -244,13 +329,40 @@ int axiom_accept(int fd, struct sockaddr *addr, socklen_t *len)
 
 int axiom_accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
 {
+    const int allowed = AX_SOCK_NONBLOCK | AX_SOCK_CLOEXEC;
+    if (flags & ~allowed) {
+        if (detail::log_once("accept4-flags"))
+            detail::logf("accept4: unsupported guest flags 0x%x",
+                         (unsigned)(flags & ~allowed));
+        *detail::guest_errno() = AX_EINVAL;
+        return -1;
+    }
     struct sockaddr_storage ss;
     socklen_t sl = sizeof(ss);
-    int hflags = detail::socket_type_to_host(flags) & ~0xf;
-    int r = ::accept4(fd, (struct sockaddr *)&ss, addr ? &sl : nullptr, hflags);
+    // OpenOrbis's accept4 is an ENOSYS stub; accept and apply the guest
+    // flags through fcntl so nonblocking/close-on-exec semantics survive.
+    int r = ::accept(fd, addr ? (struct sockaddr *)&ss : nullptr,
+                     addr ? &sl : nullptr);
     if (r < 0) {
         detail::capture_errno();
         return r;
+    }
+    if (flags & AX_SOCK_NONBLOCK) {
+        int fl = ::fcntl(r, F_GETFL, 0);
+        if (fl < 0 || ::fcntl(r, F_SETFL, fl | O_NONBLOCK) < 0) {
+            int saved = errno;
+            ::close(r);
+            *detail::guest_errno() = detail::errno_to_guest(saved);
+            return -1;
+        }
+    }
+    if (flags & AX_SOCK_CLOEXEC) {
+        if (::fcntl(r, F_SETFD, FD_CLOEXEC) < 0) {
+            int saved = errno;
+            ::close(r);
+            *detail::guest_errno() = detail::errno_to_guest(saved);
+            return -1;
+        }
     }
     if (addr && len) host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
     return r;
@@ -289,12 +401,36 @@ int axiom_getpeername(int fd, struct sockaddr *addr, socklen_t *len)
     return r;
 }
 
+void log_unmapped_sockopt(const char *fn, int level, int opt)
+{
+    char key[96];
+    snprintf(key, sizeof(key), "sockopt:%s:%d:%d", fn, level, opt);
+    if (detail::log_once(key))
+        detail::logf("net: %s level=%d opt=%d stage=unsupported error=ENOPROTOOPT",
+                     fn, level, opt);
+}
+
 int axiom_getsockopt(int fd, int level, int opt, void *val, socklen_t *len)
 {
     int hl = detail::socket_level_to_host(level);
     int ho = detail::socket_optname_to_host(level, opt);
+    if (ho < 0) {
+        log_unmapped_sockopt("getsockopt", level, opt);
+        *detail::guest_errno() = AX_ENOPROTOOPT;
+        return -1;
+    }
     int r = ::getsockopt(fd, hl, ho, val, len);
-    if (r < 0) detail::capture_errno();
+    if (r < 0) {
+        detail::capture_errno();
+        return r;
+    }
+    if (level == AX_SOL_SOCKET && opt == AX_SO_ERROR && val && len &&
+        *len >= (socklen_t)sizeof(int)) {
+        int err = 0;
+        memcpy(&err, val, sizeof(err));
+        int guest_err = detail::errno_to_guest(err);
+        memcpy(val, &guest_err, sizeof(guest_err));
+    }
     return r;
 }
 
@@ -302,6 +438,11 @@ int axiom_setsockopt(int fd, int level, int opt, const void *val, socklen_t len)
 {
     int hl = detail::socket_level_to_host(level);
     int ho = detail::socket_optname_to_host(level, opt);
+    if (ho < 0) {
+        log_unmapped_sockopt("setsockopt", level, opt);
+        *detail::guest_errno() = AX_ENOPROTOOPT;
+        return -1;
+    }
     int r = ::setsockopt(fd, hl, ho, val, len);
     if (r < 0) detail::capture_errno();
     return r;
@@ -310,12 +451,7 @@ int axiom_setsockopt(int fd, int level, int opt, const void *val, socklen_t len)
 ssize_t axiom_sendto(int fd, const void *buf, size_t n, int flags,
                      const struct sockaddr *addr, socklen_t len)
 {
-    struct sockaddr_storage ss;
-    socklen_t sl = 0;
-    if (addr) guest_to_host_addr(addr, len, &ss, &sl);
-    ssize_t r = ::sendto(fd, buf, n, flags, addr ? (struct sockaddr *)&ss : nullptr, sl);
-    if (r < 0) detail::capture_errno();
-    return r;
+    return detail::sendto_guest(fd, buf, n, flags, addr, len);
 }
 
 ssize_t axiom_recvfrom(int fd, void *buf, size_t n, int flags,
@@ -323,7 +459,9 @@ ssize_t axiom_recvfrom(int fd, void *buf, size_t n, int flags,
 {
     struct sockaddr_storage ss;
     socklen_t sl = sizeof(ss);
-    ssize_t r = ::recvfrom(fd, buf, n, flags, addr ? (struct sockaddr *)&ss : nullptr,
+    int hflags = detail::msg_flags_to_host(flags);
+    ssize_t r = ::recvfrom(fd, buf, n, hflags,
+                          addr ? (struct sockaddr *)&ss : nullptr,
                           addr ? &sl : nullptr);
     if (r < 0) {
         detail::capture_errno();
@@ -377,7 +515,8 @@ void host_msg_to_guest(const struct msghdr *h, GuestMsgHdr *g)
                            g->msg_name, &g->msg_namelen);
     else
         g->msg_namelen = h->msg_namelen;
-    g->msg_flags = h->msg_flags;
+    g->msg_controllen = (size_t)h->msg_controllen;
+    g->msg_flags = detail::msg_flags_to_guest(h->msg_flags);
 }
 
 ssize_t axiom_sendmsg(int fd, const GuestMsgHdr *g, int flags)
@@ -386,8 +525,40 @@ ssize_t axiom_sendmsg(int fd, const GuestMsgHdr *g, int flags)
     struct sockaddr_storage ss;
     socklen_t sl = 0;
     guest_msg_to_host(g, &h, &ss, &sl);
-    ssize_t r = ::sendmsg(fd, &h, flags);
-    if (r < 0) detail::capture_errno();
+    void *kctrl = nullptr;
+    if (g->msg_controllen) {
+        if (!g->msg_control || g->msg_controllen > 0x7fffffff) {
+            *detail::guest_errno() = AX_EINVAL;
+            return -1;
+        }
+#ifdef AXIOM_ORBIS
+        size_t cap = (size_t)g->msg_controllen;
+        kctrl = malloc(cap);
+        if (!kctrl) {
+            *detail::guest_errno() = AX_ENOMEM;
+            return -1;
+        }
+        ssize_t conv = detail::guest_cmsgs_to_kernel(g->msg_control, cap,
+                                                     kctrl, cap);
+        if (conv < 0) {
+            free(kctrl);
+            if (detail::log_once("cmsg-send-unsupported"))
+                detail::logf("net: sendmsg stage=cmsg error=unsupported");
+            *detail::guest_errno() = AX_EINVAL;
+            return -1;
+        }
+        h.msg_control = kctrl;
+        h.msg_controllen = (socklen_t)conv;
+#endif
+    }
+    int hflags = detail::msg_flags_to_host(flags);
+    ssize_t r = ::sendmsg(fd, &h, hflags);
+    int saved = r < 0 ? errno : 0;
+    free(kctrl);
+    if (r < 0) {
+        *detail::guest_errno() = detail::errno_to_guest(saved);
+        return r;
+    }
     return r;
 }
 
@@ -397,53 +568,170 @@ ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
     struct sockaddr_storage ss;
     socklen_t sl = 0;
     guest_msg_to_host(g, &h, &ss, &sl);
-    ssize_t r = ::recvmsg(fd, &h, flags);
+    void *kctrl = nullptr;
+#ifdef AXIOM_ORBIS
+    size_t gcap = 0;
+    void *gbuf = nullptr;
+#endif
+    if (g->msg_controllen) {
+        if (!g->msg_control || g->msg_controllen > 0x7fffffff) {
+            *detail::guest_errno() = AX_EINVAL;
+            return -1;
+        }
+#ifdef AXIOM_ORBIS
+        gbuf = g->msg_control;
+        gcap = (size_t)g->msg_controllen;
+        kctrl = malloc(gcap);
+        if (!kctrl) {
+            *detail::guest_errno() = AX_ENOMEM;
+            return -1;
+        }
+        memset(kctrl, 0, gcap);
+        h.msg_control = kctrl;
+        h.msg_controllen = (socklen_t)gcap;
+#endif
+    }
+    int hflags = detail::msg_flags_to_host(flags);
+    ssize_t r = ::recvmsg(fd, &h, hflags);
+    int saved = r < 0 ? errno : 0;
     if (r < 0) {
-        detail::capture_errno();
+        free(kctrl);
+        *detail::guest_errno() = detail::errno_to_guest(saved);
         return r;
     }
     host_msg_to_guest(&h, g);
+#ifdef AXIOM_ORBIS
+    if (gbuf && gcap) {
+        bool truncated = false;
+        ssize_t conv = detail::kernel_cmsgs_to_guest(
+            kctrl, (size_t)h.msg_controllen, gbuf, gcap, &truncated);
+        if (conv < 0) {
+            g->msg_controllen = 0;
+            g->msg_flags |= AX_MSG_CTRUNC;
+            if (detail::log_once("cmsg-recv-malformed"))
+                detail::logf("net: recvmsg stage=cmsg error=malformed");
+        } else {
+            g->msg_controllen = (size_t)conv;
+            if (truncated) g->msg_flags |= AX_MSG_CTRUNC;
+            if (flags & AX_MSG_CMSG_CLOEXEC) {
+                // FreeBSD has no MSG_CMSG_CLOEXEC; apply FD_CLOEXEC to each
+                // received SCM_RIGHTS descriptor ourselves.
+                size_t off = 0;
+                while (off + sizeof(GuestCmsgHdr) <= (size_t)conv) {
+                    GuestCmsgHdr gh;
+                    memcpy(&gh, (char *)gbuf + off, sizeof(gh));
+                    if (gh.cmsg_len < 16 || gh.cmsg_len > (size_t)conv - off)
+                        break;
+                    if (gh.cmsg_level == AX_SOL_SOCKET &&
+                        gh.cmsg_type == kGuestScmRights) {
+                        size_t nfd = (gh.cmsg_len - 16) / sizeof(int);
+                        for (size_t i = 0; i < nfd; ++i) {
+                            int rfd = -1;
+                            memcpy(&rfd, (char *)gbuf + off + 16 + i * sizeof(int),
+                                   sizeof(rfd));
+                            if (rfd >= 0 && ::fcntl(rfd, F_SETFD, FD_CLOEXEC) < 0) {
+                                if (detail::log_once("cmsg-cloexec"))
+                                    detail::logf("net: recvmsg stage=cmsg "
+                                                 "error=cloexec");
+                            }
+                        }
+                    }
+                    off += cmsg_align8((size_t)gh.cmsg_len);
+                }
+            }
+        }
+    }
+#endif
+    free(kctrl);
     return r;
 }
 
 int axiom_sendmmsg(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags)
 {
-    if (vlen > 64) vlen = 64;
-    struct mmsghdr host[64];
-    struct sockaddr_storage ss[64];
-    socklen_t sl[64];
-    memset(host, 0, sizeof(host));
-    for (unsigned i = 0; i < vlen; ++i)
-        guest_msg_to_host(&vec[i].msg_hdr, &host[i].msg_hdr, &ss[i], &sl[i]);
-    int r = ::sendmmsg(fd, host, vlen, flags);
-    if (r < 0) {
-        detail::capture_errno();
-        return r;
+    if (vlen == 0) return 0;
+    if (!vec) {
+        *detail::guest_errno() = AX_EFAULT;
+        return -1;
     }
-    for (int i = 0; i < r; ++i) vec[i].msg_len = host[i].msg_len;
-    return r;
+    if (vlen > 1024) vlen = 1024;
+    unsigned sent = 0;
+    for (; sent < vlen; ++sent) {
+        ssize_t r = axiom_sendmsg(fd, &vec[sent].msg_hdr, (int)flags);
+        if (r < 0) {
+            if (sent > 0) return (int)sent;
+            return -1;
+        }
+        vec[sent].msg_len = (unsigned)r;
+    }
+    return (int)sent;
 }
 
 int axiom_recvmmsg(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags,
                    struct timespec *timeout)
 {
-    if (vlen > 64) vlen = 64;
-    struct mmsghdr host[64];
-    struct sockaddr_storage ss[64];
-    socklen_t sl[64];
-    memset(host, 0, sizeof(host));
-    for (unsigned i = 0; i < vlen; ++i)
-        guest_msg_to_host(&vec[i].msg_hdr, &host[i].msg_hdr, &ss[i], &sl[i]);
-    int r = ::recvmmsg(fd, host, vlen, flags, timeout);
-    if (r < 0) {
-        detail::capture_errno();
-        return r;
+    if (vlen == 0) return 0;
+    if (!vec) {
+        *detail::guest_errno() = AX_EFAULT;
+        return -1;
     }
-    for (int i = 0; i < r; ++i) {
-        vec[i].msg_len = host[i].msg_len;
-        host_msg_to_guest(&host[i].msg_hdr, &vec[i].msg_hdr);
+    if (vlen > 1024) vlen = 1024;
+
+    bool wait_for_one = (flags & AX_MSG_WAITFORONE) != 0;
+    int base_flags = (int)(flags & ~(unsigned)AX_MSG_WAITFORONE);
+    uint64_t deadline_ms = 0;
+    bool have_deadline = false;
+    if (timeout) {
+        if (timeout->tv_sec < 0 || timeout->tv_nsec < 0 ||
+            timeout->tv_nsec >= 1000000000L) {
+            *detail::guest_errno() = AX_EINVAL;
+            return -1;
+        }
+        uint64_t ms = (uint64_t)timeout->tv_sec * 1000u +
+                      ((uint64_t)timeout->tv_nsec + 999999u) / 1000000u;
+        deadline_ms = monotonic_ms() + ms;
+        have_deadline = (base_flags & AX_MSG_DONTWAIT) == 0;
     }
-    return r;
+
+    int received = 0;
+    for (unsigned i = 0; i < vlen; ++i) {
+        int this_flags = base_flags;
+        if (wait_for_one && received > 0) this_flags |= AX_MSG_DONTWAIT;
+        if (have_deadline) {
+            uint64_t now = monotonic_ms();
+            int wait_ms = 0;
+            if (now < deadline_ms) wait_ms = (int)(deadline_ms - now);
+            else if (received > 0) return received;
+            struct pollfd pfd;
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            int pr = ::poll(&pfd, 1, wait_ms);
+            if (pr < 0) {
+                if (errno == EINTR) {
+                    if (received > 0) return received;
+                    detail::capture_errno();
+                    return -1;
+                }
+                if (received > 0) return received;
+                detail::capture_errno();
+                return -1;
+            }
+            if (pr == 0) {
+                if (received > 0) return received;
+                *detail::guest_errno() = AX_EAGAIN;
+                return -1;
+            }
+            this_flags |= AX_MSG_DONTWAIT;
+        }
+        ssize_t r = axiom_recvmsg(fd, &vec[i].msg_hdr, this_flags);
+        if (r < 0) {
+            if (received > 0) return received;
+            return -1;
+        }
+        vec[i].msg_len = (unsigned)r;
+        ++received;
+    }
+    return received;
 }
 
 // ----------------------------------------------------------------------
@@ -1117,6 +1405,132 @@ const Symbol kNetSymbols[] = {
 }  // namespace
 
 namespace detail {
+ssize_t sendto_guest(int fd, const void *buf, size_t n, int flags,
+                     const struct sockaddr *addr, socklen_t len)
+{
+    struct sockaddr_storage ss;
+    socklen_t sl = 0;
+    if (addr) guest_to_host_addr(addr, len, &ss, &sl);
+    int hflags = msg_flags_to_host(flags);
+    ssize_t r = ::sendto(fd, buf, n, hflags,
+                         addr ? (struct sockaddr *)&ss : nullptr, sl);
+    if (r < 0) capture_errno();
+    return r;
+}
+
+ssize_t guest_cmsgs_to_kernel(const void *src, size_t srclen,
+                              void *dst, size_t dstcap)
+{
+    if (srclen == 0) return 0;
+    if (!src || !dst || dstcap < srclen) return -1;
+    memcpy(dst, src, srclen);
+    size_t off = 0;
+    while (off + sizeof(GuestCmsgHdr) <= srclen) {
+        GuestCmsgHdr gh;
+        memcpy(&gh, (const char *)src + off, sizeof(gh));
+        if (gh.cmsg_len < 16 || gh.cmsg_len > srclen - off) return -1;
+        int kl = 0, kt = 0;
+        if (!cmsg_to_kernel(gh.cmsg_level, gh.cmsg_type, &kl, &kt)) {
+            char key[96];
+            snprintf(key, sizeof(key), "cmsg-send-unsupported:%d:%d",
+                     gh.cmsg_level, gh.cmsg_type);
+            if (log_once(key))
+                logf("net: sendmsg stage=cmsg level=%d type=%d error=unsupported",
+                     gh.cmsg_level, gh.cmsg_type);
+            return -1;
+        }
+        if (gh.cmsg_len > UINT32_MAX) return -1;
+        KernelCmsgHdr kh;
+        kh.cmsg_len = (uint32_t)gh.cmsg_len;
+        kh.cmsg_level = kl;
+        kh.cmsg_type = kt;
+        kh.pad = 0;
+        memcpy((char *)dst + off, &kh, sizeof(kh));
+        size_t space = cmsg_align8((size_t)gh.cmsg_len);
+        if (space < gh.cmsg_len) return -1;
+        if (off + space >= srclen) break;
+        off += space;
+    }
+    return (ssize_t)srclen;
+}
+
+ssize_t kernel_cmsgs_to_guest(const void *src, size_t srclen,
+                              void *dst, size_t dstcap, bool *truncated)
+{
+    if (truncated) *truncated = false;
+    if (srclen == 0) return 0;
+    if (!src || !dst) return -1;
+    size_t off = 0, out = 0;
+    bool trunc = false;
+    while (off + sizeof(KernelCmsgHdr) <= srclen) {
+        KernelCmsgHdr kh;
+        memcpy(&kh, (const char *)src + off, sizeof(kh));
+        size_t klen = kh.cmsg_len;
+        if (klen < 16 || klen > srclen - off) {
+            trunc = true;
+            break;
+        }
+        size_t payload = klen - 16;
+        int gl = 0, gt = 0;
+        if (!cmsg_to_guest(kh.cmsg_level, kh.cmsg_type, &gl, &gt)) {
+            char key[96];
+            snprintf(key, sizeof(key), "cmsg-recv-unsupported:%d:%d",
+                     kh.cmsg_level, kh.cmsg_type);
+            if (log_once(key))
+                logf("net: recvmsg stage=cmsg level=%d type=%d error=unsupported",
+                     kh.cmsg_level, kh.cmsg_type);
+            trunc = true;
+            size_t step = cmsg_align8(klen);
+            if (step < klen || step > srclen - off) break;
+            off += step;
+            continue;
+        }
+        size_t space = cmsg_align8(klen);
+        if (space < klen) {
+            trunc = true;
+            break;
+        }
+        if (out + klen <= dstcap) {
+            GuestCmsgHdr gh;
+            gh.cmsg_len = klen;
+            gh.cmsg_level = gl;
+            gh.cmsg_type = gt;
+            memcpy((char *)dst + out, &gh, sizeof(gh));
+            if (payload)
+                memcpy((char *)dst + out + 16,
+                       (const char *)src + off + 16, payload);
+            size_t adv = klen;
+            if (out + space <= dstcap) {
+                for (size_t i = 16 + payload; i < space; ++i)
+                    ((char *)dst)[out + i] = 0;
+                adv = space;
+            }
+            out += adv;
+        } else if (out + 16 <= dstcap) {
+            size_t avail = dstcap - (out + 16);
+            size_t copyp = payload < avail ? payload : avail;
+            GuestCmsgHdr gh;
+            gh.cmsg_len = 16 + copyp;
+            gh.cmsg_level = gl;
+            gh.cmsg_type = gt;
+            memcpy((char *)dst + out, &gh, sizeof(gh));
+            if (copyp)
+                memcpy((char *)dst + out + 16,
+                       (const char *)src + off + 16, copyp);
+            out += 16 + copyp;
+            trunc = true;
+            break;
+        } else {
+            trunc = true;
+            break;
+        }
+        if (off + space >= srclen) break;
+        off += space;
+    }
+    if (truncated) *truncated = trunc;
+    return (ssize_t)out;
+}
+
 void set_dns_resolver_backend(DnsResolverFn fn) { dns_set_backend(fn); }
 void dns_cache_clear_for_tests() { dns_clear_cache(); }
 }  // namespace detail

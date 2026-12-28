@@ -490,6 +490,57 @@ int open_flags_to_host(int g)
     return h;
 }
 
+int open_flags_to_guest(int h)
+{
+    int g = h & AX_O_ACCMODE;
+#define AX_H_FLAG(name) \
+    if (h & O_##name) g |= AX_O_##name;
+#ifdef O_CREAT
+    AX_H_FLAG(CREAT)
+#endif
+#ifdef O_EXCL
+    AX_H_FLAG(EXCL)
+#endif
+#ifdef O_NOCTTY
+    AX_H_FLAG(NOCTTY)
+#endif
+#ifdef O_TRUNC
+    AX_H_FLAG(TRUNC)
+#endif
+#ifdef O_APPEND
+    AX_H_FLAG(APPEND)
+#endif
+#ifdef O_NONBLOCK
+    AX_H_FLAG(NONBLOCK)
+#endif
+#ifdef O_DSYNC
+    AX_H_FLAG(DSYNC)
+#endif
+#ifdef O_ASYNC
+    AX_H_FLAG(ASYNC)
+#endif
+#ifdef O_DIRECT
+    AX_H_FLAG(DIRECT)
+#endif
+#ifdef O_DIRECTORY
+    AX_H_FLAG(DIRECTORY)
+#endif
+#ifdef O_NOFOLLOW
+    AX_H_FLAG(NOFOLLOW)
+#endif
+#ifdef O_NOATIME
+    AX_H_FLAG(NOATIME)
+#endif
+#ifdef O_CLOEXEC
+    AX_H_FLAG(CLOEXEC)
+#endif
+#ifdef O_SYNC
+    AX_H_FLAG(SYNC)
+#endif
+#undef AX_H_FLAG
+    return g;
+}
+
 int fcntl_cmd_to_host(int g)
 {
 #ifdef F_DUPFD
@@ -559,8 +610,59 @@ int socket_level_to_host(int g)
     return g;
 }
 
+// PS4/FreeBSD kernel socket option numbers.  OpenOrbis's <sys/socket.h>
+// already uses FreeBSD's SO_* numbers, but its <netinet/in.h> and
+// <netinet/tcp.h> carry Linux option numbers.  ps4-kit's overlay confirms
+// the SO_* set and IPV6_V6ONLY=27; only mappings backed by that evidence (or
+// the Linux-compatible TCP_NODELAY=1) are forwarded.  Unknown options return
+// -1 so the caller fails with a logged ENOPROTOOPT instead of passing a
+// Linux option number to the FreeBSD-shaped kernel.
+int ps4_socket_optname_to_kernel(int guest_level, int guest_opt)
+{
+    if (guest_level == AX_SOL_SOCKET) {
+        switch (guest_opt) {
+        case AX_SO_DEBUG: return 0x0001;
+        case AX_SO_REUSEADDR: return 0x0004;
+        case AX_SO_TYPE: return 0x1008;
+        case AX_SO_ERROR: return 0x1007;
+        case AX_SO_DONTROUTE: return 0x0010;
+        case AX_SO_BROADCAST: return 0x0020;
+        case AX_SO_SNDBUF: return 0x1001;
+        case AX_SO_RCVBUF: return 0x1002;
+        case AX_SO_KEEPALIVE: return 0x0008;
+        case AX_SO_OOBINLINE: return 0x0100;
+        case AX_SO_LINGER: return 0x0080;
+        case AX_SO_REUSEPORT: return 0x0200;
+        case AX_SO_RCVLOWAT: return 0x1004;
+        case AX_SO_SNDLOWAT: return 0x1003;
+        case AX_SO_RCVTIMEO: return 0x1006;
+        case AX_SO_SNDTIMEO: return 0x1005;
+        case AX_SO_TIMESTAMP: return 0x0400;
+        case AX_SO_ACCEPTCONN: return 0x0002;
+        default: return -1;
+        }
+    }
+    if (guest_level == AX_IPPROTO_TCP) {
+        if (guest_opt == AX_TCP_NODELAY) return 1;
+        return -1;
+    }
+    if (guest_level == AX_IPPROTO_IPV6) {
+        // PS4 kernel uses FreeBSD's IPV6_V6ONLY=27 (ps4-kit overlay); guest
+        // Linux ABI and OpenOrbis's header both say 26.
+        if (guest_opt == 26) return 27;
+        return -1;
+    }
+    // IP-level and remaining IPv6 options are not evidenced against the
+    // PS4 kernel; refuse them rather than passing Linux option numbers.
+    if (guest_level == AX_IPPROTO_IP) return -1;
+    return -1;
+}
+
 int socket_optname_to_host(int guest_level, int g)
 {
+#ifdef AXIOM_ORBIS
+    return ps4_socket_optname_to_kernel(guest_level, g);
+#else
     if (guest_level == AX_SOL_SOCKET) {
 #define AX_SO_OPT(name) if (g == AX_SO_##name) return SO_##name;
 #ifdef SO_REUSEADDR
@@ -608,6 +710,15 @@ int socket_optname_to_host(int guest_level, int g)
 #ifdef SO_REUSEPORT
         AX_SO_OPT(REUSEPORT)
 #endif
+#ifdef SO_DEBUG
+        AX_SO_OPT(DEBUG)
+#endif
+#ifdef SO_ACCEPTCONN
+        AX_SO_OPT(ACCEPTCONN)
+#endif
+#ifdef SO_TIMESTAMP
+        AX_SO_OPT(TIMESTAMP)
+#endif
 #undef AX_SO_OPT
     } else if (guest_level == AX_IPPROTO_TCP) {
 #ifdef TCP_NODELAY
@@ -617,7 +728,162 @@ int socket_optname_to_host(int guest_level, int g)
         if (g == AX_TCP_KEEPIDLE) return TCP_KEEPIDLE;
 #endif
     }
+    return -1;
+#endif
+}
+
+// ======================================================================
+// socket message flags and poll event bits
+//
+// Guest Bionic and OpenOrbis's headers use Linux values, but the PS4 kernel
+// is FreeBSD-derived.  The numbers below are the kernel ABI from ps4-kit's
+// libc overlay (MSG_NOSIGNAL=0x20000, MSG_NBIO=0x4000, ...).  Never pass a
+// raw Linux MSG_* or POLL* value to the kernel under AXIOM_ORBIS.
+// ======================================================================
+namespace {
+constexpr int kMsgOob = 0x0001;
+constexpr int kMsgPeek = 0x0002;
+constexpr int kMsgDontRoute = 0x0004;
+constexpr int kMsgEor = 0x0008;
+constexpr int kMsgTrunc = 0x0010;
+constexpr int kMsgCtrunc = 0x0020;
+constexpr int kMsgWaitAll = 0x0040;
+constexpr int kMsgDontWait = 0x0080;
+constexpr int kMsgEof = 0x0100;
+constexpr int kMsgNbio = 0x4000;
+constexpr int kMsgNoSignal = 0x20000;
+
+constexpr int kPs4MsgKnownInput =
+    AX_MSG_OOB | AX_MSG_PEEK | AX_MSG_DONTROUTE | AX_MSG_CTRUNC |
+    AX_MSG_TRUNC | AX_MSG_DONTWAIT | AX_MSG_EOR | AX_MSG_WAITALL |
+    AX_MSG_NOSIGNAL | AX_MSG_MORE | AX_MSG_WAITFORONE |
+    AX_MSG_CMSG_CLOEXEC | AX_MSG_FIN | AX_MSG_SYN | AX_MSG_CONFIRM |
+    AX_MSG_RST | AX_MSG_ERRQUEUE | AX_MSG_FASTOPEN | AX_MSG_BATCH;
+}  // namespace
+
+int ps4_msg_flags_to_kernel(int guest_flags)
+{
+    int k = 0;
+    if (guest_flags & AX_MSG_OOB) k |= kMsgOob;
+    if (guest_flags & AX_MSG_PEEK) k |= kMsgPeek;
+    if (guest_flags & AX_MSG_DONTROUTE) k |= kMsgDontRoute;
+    if (guest_flags & AX_MSG_TRUNC) k |= kMsgTrunc;
+    if (guest_flags & AX_MSG_DONTWAIT) k |= kMsgDontWait;
+    if (guest_flags & AX_MSG_EOR) k |= kMsgEor;
+    if (guest_flags & AX_MSG_WAITALL) k |= kMsgWaitAll;
+    if (guest_flags & AX_MSG_NOSIGNAL) k |= kMsgNoSignal;
+    // MSG_MORE, MSG_WAITFORONE and MSG_CMSG_CLOEXEC have no PS4 kernel
+    // equivalent (or are handled in the shim); strip them rather than
+    // letting their Linux bit patterns collide with FreeBSD flags.
+    int unsupported = guest_flags & ~kPs4MsgKnownInput;
+    if (unsupported && log_once("msg-flags-unsupported"))
+        logf("net: unsupported guest MSG bits 0x%x stripped", (unsigned)unsupported);
+    return k;
+}
+
+int ps4_msg_flags_to_guest(int kernel_flags)
+{
+    int g = 0;
+    if (kernel_flags & kMsgOob) g |= AX_MSG_OOB;
+    if (kernel_flags & kMsgPeek) g |= AX_MSG_PEEK;
+    if (kernel_flags & kMsgDontRoute) g |= AX_MSG_DONTROUTE;
+    if (kernel_flags & kMsgEor) g |= AX_MSG_EOR;
+    if (kernel_flags & kMsgWaitAll) g |= AX_MSG_WAITALL;
+    if (kernel_flags & kMsgTrunc) g |= AX_MSG_TRUNC;
+    if (kernel_flags & kMsgCtrunc) g |= AX_MSG_CTRUNC;
+    if (kernel_flags & kMsgDontWait) g |= AX_MSG_DONTWAIT;
+    if (kernel_flags & kMsgEof) g |= AX_MSG_EOF;
+    if (kernel_flags & kMsgNbio) g |= AX_MSG_DONTWAIT;
+    if (kernel_flags & kMsgNoSignal) g |= AX_MSG_NOSIGNAL;
     return g;
+}
+
+int msg_flags_to_host(int guest_flags)
+{
+#ifdef AXIOM_ORBIS
+    return ps4_msg_flags_to_kernel(guest_flags);
+#else
+    // Linux host: guest Linux values are already the host values, but strip
+    // recvmmsg-only MSG_WAITFORONE before calling send/recv single-message
+    // entry points (the callers handle it themselves).
+    return guest_flags & ~AX_MSG_WAITFORONE;
+#endif
+}
+
+int msg_flags_to_guest(int host_flags)
+{
+#ifdef AXIOM_ORBIS
+    return ps4_msg_flags_to_guest(host_flags);
+#else
+    return host_flags;
+#endif
+}
+
+short ps4_poll_events_to_kernel(short g)
+{
+    short k = 0;
+    if (g & AX_POLLIN) k |= 0x001;
+    if (g & AX_POLLPRI) k |= 0x002;
+    if (g & AX_POLLOUT) k |= 0x004;
+    if (g & AX_POLLERR) k |= 0x008;
+    if (g & AX_POLLHUP) k |= 0x010;
+    if (g & AX_POLLNVAL) k |= 0x020;
+    if (g & AX_POLLRDNORM) k |= 0x040;
+    if (g & AX_POLLRDBAND) k |= 0x080;
+    // FreeBSD's poll.h (ps4-kit overlay): POLLWRNORM is 0x004 (same as
+    // POLLOUT) and POLLWRBAND is 0x100; PS4 has no POLLRDHUP/POLLMSG.
+    if (g & AX_POLLWRNORM) k |= 0x004;
+    if (g & AX_POLLWRBAND) k |= 0x100;
+    return k;
+}
+
+short ps4_poll_events_to_guest(short k, short requested)
+{
+    short g = 0;
+    if (k & 0x001) g |= AX_POLLIN;
+    if (k & 0x002) g |= AX_POLLPRI;
+    if (k & 0x004) {
+        g |= AX_POLLOUT;
+        if (requested & AX_POLLWRNORM) g |= AX_POLLWRNORM;
+    }
+    if (k & 0x008) g |= AX_POLLERR;
+    if (k & 0x010) {
+        g |= AX_POLLHUP;
+        if (requested & AX_POLLRDHUP) g |= AX_POLLRDHUP;
+    }
+    if (k & 0x020) g |= AX_POLLNVAL;
+    if (k & 0x040) {
+        g |= AX_POLLRDNORM;
+        if (requested & AX_POLLIN) g |= AX_POLLIN;
+    }
+    if (k & 0x080) {
+        g |= AX_POLLRDBAND;
+        if (requested & AX_POLLPRI) g |= AX_POLLPRI;
+    }
+    if (k & 0x100) {
+        g |= AX_POLLWRBAND;
+        if (requested & AX_POLLOUT) g |= AX_POLLOUT;
+    }
+    return g;
+}
+
+short poll_events_to_host(short guest_events)
+{
+#ifdef AXIOM_ORBIS
+    return ps4_poll_events_to_kernel(guest_events);
+#else
+    return guest_events;
+#endif
+}
+
+short poll_events_to_guest(short host_revents, short guest_requested)
+{
+#ifdef AXIOM_ORBIS
+    return ps4_poll_events_to_guest(host_revents, guest_requested);
+#else
+    (void)guest_requested;
+    return host_revents;
+#endif
 }
 
 // ======================================================================

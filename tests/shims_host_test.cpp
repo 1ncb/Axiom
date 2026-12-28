@@ -9,6 +9,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
@@ -16,10 +18,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -2074,11 +2079,526 @@ static void test_alooper()
     CHECK(poll_once(0, nullptr, nullptr, nullptr) == kAlooperPollTimeout);
 }
 
+static void test_task2_abi_helpers()
+{
+    // PS4 kernel MSG flags are FreeBSD-shaped; guest/Linux flags are not.
+    CHECK(shim::detail::ps4_msg_flags_to_kernel(AX_MSG_NOSIGNAL) == 0x20000);
+    CHECK(shim::detail::ps4_msg_flags_to_kernel(AX_MSG_DONTWAIT) == 0x80);
+    CHECK(shim::detail::ps4_msg_flags_to_kernel(AX_MSG_TRUNC) == 0x10);
+    CHECK(shim::detail::ps4_msg_flags_to_kernel(AX_MSG_NOSIGNAL | AX_MSG_DONTROUTE) ==
+          (0x20000 | 0x4));
+    CHECK(shim::detail::ps4_msg_flags_to_guest(0x20) == AX_MSG_CTRUNC);
+    CHECK(shim::detail::ps4_msg_flags_to_guest(0x20000) == AX_MSG_NOSIGNAL);
+    CHECK(shim::detail::ps4_msg_flags_to_guest(0x10) == AX_MSG_TRUNC);
+    CHECK(shim::detail::ps4_msg_flags_to_guest(0x100) == AX_MSG_EOF);
+    CHECK(shim::detail::msg_flags_to_host(AX_MSG_WAITFORONE) == 0);
+
+    // Poll event bits: Linux definitions versus FreeBSD/PS4 kernel values.
+    CHECK(shim::detail::ps4_poll_events_to_kernel(AX_POLLIN | AX_POLLOUT) ==
+          (0x1 | 0x4));
+    CHECK(shim::detail::ps4_poll_events_to_kernel(AX_POLLWRNORM) == 0x4);
+    CHECK(shim::detail::ps4_poll_events_to_kernel(AX_POLLWRBAND) == 0x100);
+    CHECK(shim::detail::ps4_poll_events_to_kernel(AX_POLLRDNORM | AX_POLLIN) ==
+          (0x40 | 0x1));
+    short rev = shim::detail::ps4_poll_events_to_guest(
+        0x40, AX_POLLIN | AX_POLLRDNORM);
+    CHECK((rev & AX_POLLRDNORM) != 0 && (rev & AX_POLLIN) != 0);
+    rev = shim::detail::ps4_poll_events_to_guest(0x10,
+                                                 AX_POLLHUP | AX_POLLRDHUP);
+    CHECK((rev & AX_POLLHUP) != 0 && (rev & AX_POLLRDHUP) != 0);
+
+    // Socket options: only PS4-evidenced names are forwarded.
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_SOL_SOCKET, AX_SO_ERROR) ==
+          0x1007);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_SOL_SOCKET,
+                                                     AX_SO_REUSEADDR) == 0x4);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_SOL_SOCKET, AX_SO_SNDBUF) ==
+          0x1001);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_SOL_SOCKET,
+                                                     AX_SO_TIMESTAMP) == 0x400);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_SOL_SOCKET,
+                                                     AX_SO_RCVTIMEO) == 0x1006);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_TCP,
+                                                     AX_TCP_NODELAY) == 1);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_IPV6, 26) == 27);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_SOL_SOCKET, 16) == -1);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_IP, AX_IP_TOS) ==
+          -1);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_TCP, 30) == -1);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_IPV6, 49) == -1);
+    CHECK(shim::detail::socket_optname_to_host(AX_SOL_SOCKET, 16) == -1);
+
+    // Nonblocking/append/close-on-exec flags round-trip and fcntl 1030 is
+    // emulated rather than passed raw to the FreeBSD-shaped kernel.
+    CHECK((shim::detail::open_flags_to_host(AX_O_NONBLOCK) & O_NONBLOCK) != 0);
+    CHECK((shim::detail::open_flags_to_guest(O_NONBLOCK) & AX_O_NONBLOCK) != 0);
+    int rt = shim::detail::open_flags_to_guest(shim::detail::open_flags_to_host(
+        AX_O_NONBLOCK | AX_O_APPEND | AX_O_CLOEXEC));
+    CHECK((rt & (AX_O_NONBLOCK | AX_O_APPEND | AX_O_CLOEXEC)) ==
+          (AX_O_NONBLOCK | AX_O_APPEND | AX_O_CLOEXEC));
+    CHECK(shim::detail::fcntl_cmd_to_host(AX_F_DUPFD_CLOEXEC) == -1);
+}
+
+struct TestGuestCmsgHdr {
+    size_t len;
+    int level;
+    int type;
+};
+struct TestKernelCmsgHdr {
+    uint32_t len;
+    int level;
+    int type;
+    int pad;
+};
+
+static void test_task2_cmsg()
+{
+    // Guest SCM_RIGHTS -> kernel SCM_RIGHTS: header moves to the FreeBSD
+    // offsets while cmsg_len/alignment and fd payload stay intact.
+    unsigned char g[24];
+    memset(g, 0, sizeof(g));
+    TestGuestCmsgHdr gh = {24, AX_SOL_SOCKET, 1};
+    memcpy(g, &gh, sizeof(gh));
+    int fds[2] = {7, 9};
+    memcpy(g + 16, fds, sizeof(fds));
+    unsigned char kbuf[24];
+    memset(kbuf, 0xaa, sizeof(kbuf));
+    CHECK(shim::detail::guest_cmsgs_to_kernel(g, sizeof(g), kbuf,
+                                              sizeof(kbuf)) == 24);
+    TestKernelCmsgHdr kh;
+    memcpy(&kh, kbuf, sizeof(kh));
+    CHECK(kh.len == 24 && kh.level == 0xffff && kh.type == 1);
+    int kfds[2] = {0, 0};
+    memcpy(kfds, kbuf + 16, sizeof(kfds));
+    CHECK(kfds[0] == 7 && kfds[1] == 9);
+
+    // Reverse conversion restores the guest header.
+    unsigned char g2[24];
+    bool truncated = true;
+    CHECK(shim::detail::kernel_cmsgs_to_guest(kbuf, sizeof(kbuf), g2,
+                                              sizeof(g2), &truncated) == 24);
+    CHECK(!truncated);
+    TestGuestCmsgHdr gh2;
+    memcpy(&gh2, g2, sizeof(gh2));
+    CHECK(gh2.len == 24 && gh2.level == AX_SOL_SOCKET && gh2.type == 1);
+    int gfds[2] = {0, 0};
+    memcpy(gfds, g2 + 16, sizeof(gfds));
+    CHECK(gfds[0] == 7 && gfds[1] == 9);
+
+    // SO_TIMESTAMP maps 2/29 <-> 0xffff/0x400 and preserves the timeval.
+    unsigned char tsg[32];
+    memset(tsg, 0, sizeof(tsg));
+    TestGuestCmsgHdr tsh = {32, AX_SOL_SOCKET, AX_SO_TIMESTAMP};
+    memcpy(tsg, &tsh, sizeof(tsh));
+    struct timeval tv = {123, 456};
+    memcpy(tsg + 16, &tv, sizeof(tv));
+    unsigned char tsk[32];
+    CHECK(shim::detail::guest_cmsgs_to_kernel(tsg, sizeof(tsg), tsk,
+                                              sizeof(tsk)) == 32);
+    memcpy(&kh, tsk, sizeof(kh));
+    CHECK(kh.len == 32 && kh.level == 0xffff && kh.type == 0x400);
+    struct timeval ktv;
+    memcpy(&ktv, tsk + 16, sizeof(ktv));
+    CHECK(ktv.tv_sec == 123 && ktv.tv_usec == 456);
+
+    // IP_TOS and IPV6_TCLASS control messages keep their numeric level/type.
+    unsigned char gmulti[48];
+    memset(gmulti, 0, sizeof(gmulti));
+    TestGuestCmsgHdr tos_h = {17, AX_IPPROTO_IP, AX_IP_TOS};
+    TestGuestCmsgHdr tclass_h = {17, AX_IPPROTO_IPV6, 67};
+    memcpy(gmulti, &tos_h, sizeof(tos_h));
+    gmulti[16] = 0x10;
+    memcpy(gmulti + 24, &tclass_h, sizeof(tclass_h));
+    gmulti[40] = 0x20;
+    unsigned char kmulti[48];
+    CHECK(shim::detail::guest_cmsgs_to_kernel(gmulti, sizeof(gmulti), kmulti,
+                                              sizeof(kmulti)) == 48);
+    memcpy(&kh, kmulti, sizeof(kh));
+    CHECK(kh.len == 17 && kh.level == AX_IPPROTO_IP && kh.type == AX_IP_TOS);
+    CHECK(kmulti[16] == 0x10);
+    memcpy(&kh, kmulti + 24, sizeof(kh));
+    CHECK(kh.len == 17 && kh.level == AX_IPPROTO_IPV6 && kh.type == 67);
+    CHECK(kmulti[40] == 0x20);
+
+    // UDP_SEGMENT (level 17 type 103) is unsupported and rejected rather
+    // than passed raw.
+    unsigned char seg[24];
+    memset(seg, 0, sizeof(seg));
+    TestGuestCmsgHdr segh = {18, AX_IPPROTO_UDP, 103};
+    memcpy(seg, &segh, sizeof(segh));
+    seg[16] = 0x12;
+    seg[17] = 0x34;
+    CHECK(shim::detail::guest_cmsgs_to_kernel(seg, sizeof(seg), kbuf,
+                                              sizeof(kbuf)) == -1);
+
+    // Malformed input is rejected.
+    unsigned char bad[24];
+    memset(bad, 0, sizeof(bad));
+    TestGuestCmsgHdr badh = {8, AX_SOL_SOCKET, 1};
+    memcpy(bad, &badh, sizeof(badh));
+    CHECK(shim::detail::guest_cmsgs_to_kernel(bad, sizeof(bad), kbuf,
+                                              sizeof(kbuf)) == -1);
+    badh.len = 48;
+    memcpy(bad, &badh, sizeof(badh));
+    CHECK(shim::detail::guest_cmsgs_to_kernel(bad, sizeof(bad), kbuf,
+                                              sizeof(kbuf)) == -1);
+
+    // Unknown kernel control messages are dropped (flagged truncated) while
+    // known ones in the same buffer are still converted.
+    unsigned char kunk[48];
+    memset(kunk, 0, sizeof(kunk));
+    TestKernelCmsgHdr unkh = {20, AX_IPPROTO_IP, 8, 0};
+    memcpy(kunk, &unkh, sizeof(unkh));
+    TestKernelCmsgHdr tosk = {17, AX_IPPROTO_IP, AX_IP_TOS, 0};
+    memcpy(kunk + 24, &tosk, sizeof(tosk));
+    kunk[40] = 0x44;
+    unsigned char gout[48];
+    memset(gout, 0, sizeof(gout));
+    truncated = false;
+    ssize_t n = shim::detail::kernel_cmsgs_to_guest(
+        kunk, sizeof(kunk), gout, sizeof(gout), &truncated);
+    CHECK(n == 24);
+    CHECK(truncated);
+    memcpy(&gh, gout, sizeof(gh));
+    CHECK(gh.len == 17 && gh.level == AX_IPPROTO_IP && gh.type == AX_IP_TOS);
+    CHECK(gout[16] == 0x44);
+
+    // Too-small receive buffer truncates without overflow and flags it.
+    // (Rebuild the valid kernel SCM_RIGHTS buffer: the rejected send above
+    // may have left partial output in kbuf.)
+    memset(kbuf, 0, sizeof(kbuf));
+    kh.len = 24;
+    kh.level = 0xffff;
+    kh.type = 1;
+    kh.pad = 0;
+    memcpy(kbuf, &kh, sizeof(kh));
+    memcpy(kbuf + 16, fds, sizeof(fds));
+    truncated = false;
+    n = shim::detail::kernel_cmsgs_to_guest(kbuf, sizeof(kbuf), gout, 8,
+                                            &truncated);
+    CHECK(n == 0 && truncated);
+    truncated = false;
+    n = shim::detail::kernel_cmsgs_to_guest(kbuf, sizeof(kbuf), gout, 16,
+                                            &truncated);
+    CHECK(n == 16 && truncated);
+    memcpy(&gh, gout, sizeof(gh));
+    CHECK(gh.len == 16 && gh.level == AX_SOL_SOCKET && gh.type == 1);
+}
+
+struct TestGuestMsgHdr {
+    void *msg_name;
+    uint32_t msg_namelen;
+    uint32_t pad1;
+    struct iovec *msg_iov;
+    size_t msg_iovlen;
+    void *msg_control;
+    size_t msg_controllen;
+    int msg_flags;
+    int pad2;
+};
+struct TestMmMsgHdr {
+    TestGuestMsgHdr msg_hdr;
+    unsigned msg_len;
+};
+static_assert(sizeof(TestGuestMsgHdr) == 56, "guest msghdr test layout");
+
+static void test_task2_socket_behavior()
+{
+    int *ge = shim::detail::guest_errno();
+    auto close_fn = sym<int (*)(int)>("close");
+    auto pipe_fn = sym<int (*)(int *)>("pipe");
+    auto write_fn = sym<ssize_t (*)(int, const void *, size_t)>("write");
+    auto fcntl_fn = sym<int (*)(int, int, ...)>("fcntl");
+    auto ioctl_fn = sym<int (*)(int, unsigned long, ...)>("ioctl");
+    auto poll_fn = sym<int (*)(struct pollfd *, nfds_t, int)>("poll");
+    auto select_fn = sym<int (*)(int, fd_set *, fd_set *, fd_set *,
+                                 struct timeval *)>("select");
+    auto writev_fn = sym<ssize_t (*)(int, const struct iovec *, int)>("writev");
+    auto socket_fn = sym<int (*)(int, int, int)>("socket");
+    auto socketpair_fn = sym<int (*)(int, int, int, int *)>("socketpair");
+    auto bind_fn = sym<int (*)(int, const struct sockaddr *, socklen_t)>("bind");
+    auto listen_fn = sym<int (*)(int, int)>("listen");
+    auto connect_fn = sym<int (*)(int, const struct sockaddr *, socklen_t)>("connect");
+    auto accept4_fn = sym<int (*)(int, struct sockaddr *, socklen_t *, int)>("accept4");
+    auto getsockname_fn = sym<int (*)(int, struct sockaddr *, socklen_t *)>("getsockname");
+    auto getsockopt_fn = sym<int (*)(int, int, int, void *, socklen_t *)>("getsockopt");
+    auto setsockopt_fn = sym<int (*)(int, int, int, const void *, socklen_t)>("setsockopt");
+    auto sendmmsg_fn = sym<int (*)(int, TestMmMsgHdr *, unsigned, unsigned)>("sendmmsg");
+    auto recvmmsg_fn = sym<int (*)(int, TestMmMsgHdr *, unsigned, unsigned,
+                                   struct timespec *)>("recvmmsg");
+    auto sendmsg_fn = sym<ssize_t (*)(int, const TestGuestMsgHdr *, int)>("sendmsg");
+    auto recvmsg_fn = sym<ssize_t (*)(int, TestGuestMsgHdr *, int)>("recvmsg");
+    auto ep_wait_fn = sym<int (*)(int, bionic::EpollEvent *, int, int)>("epoll_wait");
+
+    // fcntl F_GETFL returns guest flags and F_DUPFD_CLOEXEC is emulated.
+    int p[2] = {-1, -1};
+    CHECK(pipe_fn(p) == 0);
+    if (p[0] >= 0) {
+        CHECK(fcntl_fn(p[0], AX_F_SETFL, AX_O_NONBLOCK) == 0);
+        int fl = fcntl_fn(p[0], AX_F_GETFL);
+        CHECK(fl >= 0 && (fl & AX_O_NONBLOCK));
+        CHECK(fcntl_fn(p[0], AX_F_SETFL, 0) == 0);
+        fl = fcntl_fn(p[0], AX_F_GETFL);
+        CHECK(fl >= 0 && !(fl & AX_O_NONBLOCK));
+        int dupfd = fcntl_fn(p[0], AX_F_DUPFD_CLOEXEC, 0);
+        CHECK(dupfd >= 0 && dupfd != p[0]);
+        if (dupfd >= 0) {
+            CHECK(fcntl_fn(dupfd, AX_F_GETFD) & 1);
+            close_fn(dupfd);
+        }
+        close_fn(p[0]);
+        close_fn(p[1]);
+    }
+
+    // ioctl FIONBIO is emulated with fcntl; FIONREAD maps to the host request.
+    int q[2] = {-1, -1};
+    CHECK(pipe_fn(q) == 0);
+    if (q[0] >= 0) {
+        int on = 1;
+        CHECK(ioctl_fn(q[0], AX_FIONBIO, &on) == 0);
+        int fl = fcntl_fn(q[0], AX_F_GETFL);
+        CHECK(fl >= 0 && (fl & AX_O_NONBLOCK));
+        on = 0;
+        CHECK(ioctl_fn(q[0], AX_FIONBIO, &on) == 0);
+        fl = fcntl_fn(q[0], AX_F_GETFL);
+        CHECK(fl >= 0 && !(fl & AX_O_NONBLOCK));
+        const char msg[4] = "abc";
+        CHECK(write_fn(q[1], msg, 3) == 3);
+        int avail = -1;
+        CHECK(ioctl_fn(q[0], AX_FIONREAD, &avail) == 0);
+        CHECK(avail == 3);
+        close_fn(q[0]);
+        close_fn(q[1]);
+    }
+
+    // poll translates event bits and propagates errors to guest errno.
+    int rpipe[2] = {-1, -1};
+    CHECK(pipe_fn(rpipe) == 0);
+    if (rpipe[0] >= 0) {
+        const char c = 'z';
+        CHECK(write_fn(rpipe[1], &c, 1) == 1);
+        struct pollfd pfd;
+        pfd.fd = rpipe[0];
+        pfd.events = AX_POLLIN;
+        pfd.revents = 0;
+        CHECK(poll_fn(&pfd, 1, 100) == 1);
+        CHECK((pfd.revents & AX_POLLIN) != 0);
+        pfd.fd = rpipe[1];
+        pfd.events = AX_POLLOUT;
+        pfd.revents = 0;
+        CHECK(poll_fn(&pfd, 1, 100) == 1);
+        CHECK((pfd.revents & AX_POLLOUT) != 0);
+        *ge = 0;
+        CHECK(poll_fn(nullptr, 1, 0) == -1);
+        CHECK(*ge == AX_EFAULT);
+        close_fn(rpipe[0]);
+        close_fn(rpipe[1]);
+    }
+
+    // select and writev capture errors into guest errno.
+    int cpipe[2] = {-1, -1};
+    CHECK(pipe_fn(cpipe) == 0);
+    if (cpipe[0] >= 0) {
+        close_fn(cpipe[0]);
+        fd_set rs;
+        FD_ZERO(&rs);
+        FD_SET(cpipe[0], &rs);
+        struct timeval tv = {0, 0};
+        *ge = 0;
+        CHECK(select_fn(cpipe[0] + 1, &rs, nullptr, nullptr, &tv) == -1);
+        CHECK(*ge == AX_EBADF);
+        close_fn(cpipe[1]);
+    }
+    struct iovec iov;
+    char one = 'a';
+    iov.iov_base = &one;
+    iov.iov_len = 1;
+    *ge = 0;
+    CHECK(writev_fn(-1, &iov, 1) == -1);
+    CHECK(*ge == AX_EBADF);
+
+    // Socket options: known options go through; unmapped/unsupported ones
+    // fail with ENOPROTOOPT instead of passing Linux option numbers.
+    int tcp = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+    CHECK(tcp >= 0);
+    if (tcp >= 0) {
+        int oneopt = 1;
+        CHECK(setsockopt_fn(tcp, AX_SOL_SOCKET, AX_SO_REUSEADDR, &oneopt,
+                            sizeof(oneopt)) == 0);
+        *ge = 0;
+        CHECK(setsockopt_fn(tcp, AX_SOL_SOCKET, 16, &oneopt,
+                            sizeof(oneopt)) == -1);
+        CHECK(*ge == AX_ENOPROTOOPT);
+        int v = -1;
+        socklen_t vl = sizeof(v);
+        *ge = 0;
+        CHECK(getsockopt_fn(tcp, AX_SOL_SOCKET, 16, &v, &vl) == -1);
+        CHECK(*ge == AX_ENOPROTOOPT);
+        vl = sizeof(v);
+        CHECK(getsockopt_fn(tcp, AX_SOL_SOCKET, AX_SO_ERROR, &v, &vl) == 0);
+        CHECK(v == 0);
+        vl = sizeof(v);
+        CHECK(getsockopt_fn(tcp, AX_SOL_SOCKET, AX_SO_TYPE, &v, &vl) == 0);
+        CHECK(v == AX_SOCK_STREAM);
+        close_fn(tcp);
+    }
+
+    // accept4 applies SOCK_NONBLOCK and SOCK_CLOEXEC via fcntl (accept4 on
+    // OpenOrbis is an ENOSYS stub).  Run accept4 with invalid flags first so
+    // it cannot block, then with a pending connection.
+    int lfd = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+    CHECK(lfd >= 0);
+    if (lfd >= 0) {
+        int oneopt = 1;
+        setsockopt_fn(lfd, AX_SOL_SOCKET, AX_SO_REUSEADDR, &oneopt,
+                      sizeof(oneopt));
+        TestGuestSockaddrIn addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.family = AX_AF_INET;
+        addr.addr = htonl(INADDR_LOOPBACK);
+        addr.port = 0;
+        CHECK(bind_fn(lfd, (const struct sockaddr *)&addr, sizeof(addr)) == 0);
+        socklen_t alen = sizeof(addr);
+        CHECK(getsockname_fn(lfd, (struct sockaddr *)&addr, &alen) == 0);
+        CHECK(ntohs(addr.port) != 0);
+        CHECK(listen_fn(lfd, 4) == 0);
+        *ge = 0;
+        CHECK(accept4_fn(lfd, nullptr, nullptr, 0x1) == -1);
+        CHECK(*ge == AX_EINVAL);
+        int cfd = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+        CHECK(cfd >= 0);
+        if (cfd >= 0) {
+            CHECK(connect_fn(cfd, (const struct sockaddr *)&addr,
+                             sizeof(addr)) == 0);
+            int afd = accept4_fn(lfd, nullptr, nullptr,
+                                 AX_SOCK_NONBLOCK | AX_SOCK_CLOEXEC);
+            CHECK(afd >= 0);
+            if (afd >= 0) {
+                int hfl = ::fcntl(afd, F_GETFL, 0);
+                CHECK(hfl >= 0 && (hfl & O_NONBLOCK));
+                int hfd = ::fcntl(afd, F_GETFD, 0);
+                CHECK(hfd >= 0 && (hfd & FD_CLOEXEC));
+                close_fn(afd);
+            }
+            close_fn(cfd);
+        }
+        close_fn(lfd);
+    }
+
+    // sendmmsg/recvmmsg loops translate flags and preserve message counts.
+    int sv[2] = {-1, -1};
+    CHECK(socketpair_fn(AX_AF_UNIX, AX_SOCK_DGRAM, 0, sv) == 0);
+    if (sv[0] >= 0) {
+        TestMmMsgHdr mv[2];
+        memset(mv, 0, sizeof(mv));
+        struct iovec siov[2];
+        const char *texts[2] = {"hello", "world"};
+        for (int i = 0; i < 2; ++i) {
+            siov[i].iov_base = (void *)texts[i];
+            siov[i].iov_len = strlen(texts[i]);
+            mv[i].msg_hdr.msg_iov = &siov[i];
+            mv[i].msg_hdr.msg_iovlen = 1;
+        }
+        CHECK(sendmmsg_fn(sv[0], mv, 2, 0) == 2);
+        CHECK(mv[0].msg_len == 5 && mv[1].msg_len == 5);
+
+        TestMmMsgHdr rv[2];
+        memset(rv, 0, sizeof(rv));
+        char rbuf[2][16];
+        memset(rbuf, 0, sizeof(rbuf));
+        struct iovec riov[2];
+        for (int i = 0; i < 2; ++i) {
+            riov[i].iov_base = rbuf[i];
+            riov[i].iov_len = sizeof(rbuf[i]);
+            rv[i].msg_hdr.msg_iov = &riov[i];
+            rv[i].msg_hdr.msg_iovlen = 1;
+        }
+        CHECK(recvmmsg_fn(sv[1], rv, 2, 0, nullptr) == 2);
+        CHECK(strcmp(rbuf[0], "hello") == 0 && strcmp(rbuf[1], "world") == 0);
+
+        CHECK(write_fn(sv[0], "one", 3) == 3);
+        memset(rv, 0, sizeof(rv));
+        memset(rbuf, 0, sizeof(rbuf));
+        for (int i = 0; i < 2; ++i) {
+            rv[i].msg_hdr.msg_iov = &riov[i];
+            rv[i].msg_hdr.msg_iovlen = 1;
+        }
+        CHECK(recvmmsg_fn(sv[1], rv, 2, AX_MSG_WAITFORONE, nullptr) == 1);
+        CHECK(strcmp(rbuf[0], "one") == 0);
+
+        struct timespec zero = {0, 0};
+        *ge = 0;
+        CHECK(recvmmsg_fn(sv[1], rv, 2, 0, &zero) == -1);
+        CHECK(*ge == AX_EAGAIN);
+        close_fn(sv[0]);
+        close_fn(sv[1]);
+    }
+
+    // sendmsg/recvmsg SCM_RIGHTS round-trip on a Unix socket.
+    int usv[2] = {-1, -1};
+    CHECK(socketpair_fn(AX_AF_UNIX, AX_SOCK_STREAM, 0, usv) == 0);
+    if (usv[0] >= 0) {
+        int pp[2] = {-1, -1};
+        CHECK(pipe_fn(pp) == 0);
+        if (pp[0] >= 0) {
+            char ctl[24];
+            memset(ctl, 0, sizeof(ctl));
+            TestGuestCmsgHdr ch = {20, AX_SOL_SOCKET, 1};
+            memcpy(ctl, &ch, sizeof(ch));
+            memcpy(ctl + 16, &pp[0], sizeof(int));
+            char byte = 'x';
+            struct iovec wiov = {&byte, 1};
+            TestGuestMsgHdr sm;
+            memset(&sm, 0, sizeof(sm));
+            sm.msg_iov = &wiov;
+            sm.msg_iovlen = 1;
+            sm.msg_control = ctl;
+            sm.msg_controllen = sizeof(ctl);
+            CHECK(sendmsg_fn(usv[0], &sm, 0) == 1);
+
+            char rbyte = 0;
+            struct iovec riov = {&rbyte, 1};
+            char rctl[24];
+            memset(rctl, 0, sizeof(rctl));
+            TestGuestMsgHdr rm;
+            memset(&rm, 0, sizeof(rm));
+            rm.msg_iov = &riov;
+            rm.msg_iovlen = 1;
+            rm.msg_control = rctl;
+            rm.msg_controllen = sizeof(rctl);
+            CHECK(recvmsg_fn(usv[1], &rm, 0) == 1);
+            CHECK(rm.msg_controllen >= 20);
+            TestGuestCmsgHdr rh;
+            memcpy(&rh, rctl, sizeof(rh));
+            CHECK(rh.len >= 20 && rh.level == AX_SOL_SOCKET && rh.type == 1);
+            int gotfd = -1;
+            memcpy(&gotfd, rctl + 16, sizeof(gotfd));
+            CHECK(gotfd >= 0);
+            if (gotfd >= 0) close_fn(gotfd);
+            close_fn(pp[0]);
+            close_fn(pp[1]);
+        }
+        close_fn(usv[0]);
+        close_fn(usv[1]);
+    }
+
+    // epoll_wait error path uses guest errno.
+    if (ep_wait_fn) {
+        bionic::EpollEvent out[2];
+        *ge = 0;
+        CHECK(ep_wait_fn(-1, out, 2, 0) == -1);
+        CHECK(*ge == AX_EBADF);
+    }
+}
+
 int main()
 {
     test_duplicates();
     test_errno();
     test_dns();
+    test_task2_abi_helpers();
+    test_task2_cmsg();
+    test_task2_socket_behavior();
     test_previously_resolved();
     test_stat();
     test_raw_stat_translation();

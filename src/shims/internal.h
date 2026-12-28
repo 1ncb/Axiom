@@ -96,8 +96,9 @@ uint64_t sigset_from_host_mask(const void *host_set);
 // bionic clock ids -> host clock ids (returns -1 when unknown)
 int clock_to_host(int guest_clock);
 
-// guest open(2) flags -> host flags
+// guest open(2) flags -> host flags and the inverse for F_GETFL
 int open_flags_to_host(int guest_flags);
+int open_flags_to_guest(int host_flags);
 // guest fcntl command -> host command; *needs_arg tells the caller whether
 // the third argument is an integer or a pointer.
 int fcntl_cmd_to_host(int guest_cmd);
@@ -106,7 +107,35 @@ int fcntl_cmd_to_host(int guest_cmd);
 int socket_family_to_host(int guest_family);
 int socket_type_to_host(int guest_type);
 int socket_level_to_host(int guest_level);
+// Returns the host option number, or -1 when the option is not mapped for
+// this host (AXIOM_ORBIS refuses unverified IP/TCP/IPv6 option numbers).
 int socket_optname_to_host(int guest_level, int guest_opt);
+// Pure PS4/FreeBSD kernel mappings used by the shims and host tests.
+int ps4_socket_optname_to_kernel(int guest_level, int guest_opt);
+
+// guest MSG_* flag translation.  On Linux/Android host the values agree; on
+// Orbis the kernel is FreeBSD-shaped while the guest/headers are Linux.
+int ps4_msg_flags_to_kernel(int guest_flags);
+int ps4_msg_flags_to_guest(int kernel_flags);
+int msg_flags_to_host(int guest_flags);
+int msg_flags_to_guest(int host_flags);
+
+// guest poll(2) event bit translation (Linux -> FreeBSD/PS4 and back).
+short ps4_poll_events_to_kernel(short guest_events);
+short ps4_poll_events_to_guest(short kernel_revents, short guest_requested);
+short poll_events_to_host(short guest_events);
+short poll_events_to_guest(short host_revents, short guest_requested);
+
+// guest/Bionic <-> PS4 kernel cmsg control-message buffers.  Guest cmsghdr
+// is 16 bytes (size_t cmsg_len@0, level@8, type@12, payload@16, 8-byte
+// aligned) while the PS4 kernel is FreeBSD-shaped (uint32 cmsg_len@0,
+// level@4, type@8, payload@16, same CMSG_LEN/alignment).  Levels/types are
+// also translated (SOL_SOCKET 1 <-> 0xffff, SO_TIMESTAMP 29 <-> 0x400).
+// Return the converted length, or -1 for a malformed/unsupported message.
+ssize_t guest_cmsgs_to_kernel(const void *src, size_t srclen,
+                              void *dst, size_t dstcap);
+ssize_t kernel_cmsgs_to_guest(const void *src, size_t srclen,
+                              void *dst, size_t dstcap, bool *truncated);
 
 // ---- DNS resolver backend (net_shims.cpp) ------------------------------
 // Resolve a hostname to an IPv4 address in network byte order. Returns 0 on
@@ -137,6 +166,12 @@ long futex_syscall(long uaddr, long op, long val, long timeout, long uaddr2,
                    long val3);
 // Number of waiters currently queued (not yet marked woken) on uaddr.
 size_t futex_waiter_count(uintptr_t uaddr);
+
+// ---- network helpers shared with libc_shims.cpp -------------------------
+// Route fortified __sendto_chk through the translated sendto implementation
+// (address conversion, MSG translation and guest errno capture).
+ssize_t sendto_guest(int fd, const void *buf, size_t n, int flags,
+                     const struct sockaddr *addr, socklen_t len);
 
 }  // namespace detail
 }  // namespace shim

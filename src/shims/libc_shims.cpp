@@ -594,9 +594,7 @@ ssize_t axiom_sendto_chk(int fd, const void *buf, size_t n, int flags,
                          size_t buflen)
 {
     if (n > buflen) chk_fail("__sendto_chk");
-    ssize_t r = sendto(fd, buf, n, flags, addr, alen);
-    if (r < 0) detail::capture_errno();
-    return r;
+    return detail::sendto_guest(fd, buf, n, flags, addr, alen);
 }
 void axiom_FD_SET_chk(int fd, fd_set *set, size_t setlen)
 {
@@ -817,6 +815,24 @@ int axiom_fcntl(int fd, int cmd, ...)
     long arg = va_arg(ap, long);
     va_end(ap);
 
+#if defined(F_DUPFD) && defined(F_SETFD)
+    if (cmd == AX_F_DUPFD_CLOEXEC) {
+        // OpenOrbis/libc headers expose Linux's F_DUPFD_CLOEXEC=1030 but the
+        // PS4 kernel is FreeBSD-shaped; emulate it with F_DUPFD + FD_CLOEXEC.
+        int r = ::fcntl(fd, F_DUPFD, arg);
+        if (r < 0) {
+            detail::capture_errno();
+            return -1;
+        }
+        if (::fcntl(r, F_SETFD, FD_CLOEXEC) < 0) {
+            int saved = errno;
+            ::close(r);
+            *detail::guest_errno() = detail::errno_to_guest(saved);
+            return -1;
+        }
+        return r;
+    }
+#endif
     int hcmd = detail::fcntl_cmd_to_host(cmd);
     if (hcmd < 0) {
         char key[64];
@@ -841,7 +857,13 @@ int axiom_fcntl(int fd, int cmd, ...)
     if (hcmd == F_SETFL) arg = detail::open_flags_to_host((int)arg);
 #endif
     int r = ::fcntl(fd, hcmd, arg);
-    if (r < 0) detail::capture_errno();
+    if (r < 0) {
+        detail::capture_errno();
+        return r;
+    }
+#ifdef F_GETFL
+    if (hcmd == F_GETFL) r = detail::open_flags_to_guest(r);
+#endif
     return r;
 }
 
@@ -852,18 +874,59 @@ int axiom_ioctl(int fd, unsigned long req, ...)
     void *arg = va_arg(ap, void *);
     va_end(ap);
 
+    // Roblox's guest Linux FIONBIO value is translated via fcntl so the
+    // FreeBSD-shaped PS4 kernel never sees the Linux request number.
+    if (req == AX_FIONBIO) {
+        if (!arg) {
+            *detail::guest_errno() = AX_EFAULT;
+            return -1;
+        }
+        int on = *(const int *)arg != 0;
+        int fl = ::fcntl(fd, F_GETFL, 0);
+        if (fl < 0) {
+            detail::capture_errno();
+            return -1;
+        }
+        int nr = on ? (fl | O_NONBLOCK) : (fl & ~O_NONBLOCK);
+        if (::fcntl(fd, F_SETFL, nr) < 0) {
+            detail::capture_errno();
+            return -1;
+        }
+        return 0;
+    }
+
+    constexpr unsigned long kSiocGifConf = 0x8912;
+    constexpr unsigned long kSiocGifFlags = 0x8913;
+    constexpr unsigned long kSiocGifAddr = 0x8915;
     int hreq = -1;
-#ifdef FIONBIO
-    if (req == AX_FIONBIO) hreq = FIONBIO;
+    if (req == AX_FIONREAD) {
+#ifdef AXIOM_ORBIS
+        // FreeBSD-derived request (ps4-kit's libc overlay / orbis-compat);
+        // OpenOrbis's <sys/ioctl.h> only declares the Linux 0x541b value.
+        hreq = 0x4004667f;
+#elif defined(FIONREAD)
+        hreq = FIONREAD;
 #endif
-#ifdef FIONREAD
-    if (req == AX_FIONREAD) hreq = FIONREAD;
-#endif
+    }
+#ifndef AXIOM_ORBIS
 #ifdef TIOCGWINSZ
     if (req == AX_TIOCGWINSZ) hreq = TIOCGWINSZ;
 #endif
 #ifdef TIOCSWINSZ
     if (req == AX_TIOCSWINSZ) hreq = TIOCSWINSZ;
+#endif
+    if (req == kSiocGifConf || req == kSiocGifFlags || req == kSiocGifAddr)
+        hreq = (int)req;
+#else
+    if ((req == kSiocGifConf || req == kSiocGifFlags ||
+         req == kSiocGifAddr) && hreq < 0) {
+        char key[64];
+        snprintf(key, sizeof(key), "ioctl-sioc-unsupported:0x%lx", req);
+        if (detail::log_once(key))
+            detail::logf("ioctl: request 0x%lx unsupported on Orbis", req);
+        *detail::guest_errno() = AX_ENOTTY;
+        return -1;
+    }
 #endif
     if (hreq < 0) {
         char key[64];
@@ -874,6 +937,57 @@ int axiom_ioctl(int fd, unsigned long req, ...)
         return -1;
     }
     int r = ::ioctl(fd, hreq, arg);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+
+ssize_t axiom_writev(int fd, const struct iovec *iov, int iovcnt)
+{
+    ssize_t r = ::writev(fd, iov, iovcnt);
+    if (r < 0) detail::capture_errno();
+    return r;
+}
+
+int axiom_poll(struct pollfd *fds, nfds_t nfds, int timeout)
+{
+    if (nfds > 0 && !fds) {
+        *detail::guest_errno() = AX_EFAULT;
+        return -1;
+    }
+    short stack_req[64];
+    short *req = stack_req;
+    if (nfds > 64) {
+        req = (short *)malloc((size_t)nfds * sizeof(short));
+        if (!req) {
+            *detail::guest_errno() = AX_ENOMEM;
+            return -1;
+        }
+    }
+    for (nfds_t i = 0; i < nfds; ++i) {
+        req[i] = fds[i].events;
+        fds[i].events = detail::poll_events_to_host(req[i]);
+    }
+    int r = ::poll(fds, nfds, timeout);
+    if (r < 0) {
+        int saved = errno;
+        for (nfds_t i = 0; i < nfds; ++i) fds[i].events = req[i];
+        if (req != stack_req) free(req);
+        *detail::guest_errno() = detail::errno_to_guest(saved);
+        return -1;
+    }
+    for (nfds_t i = 0; i < nfds; ++i) {
+        short revents = fds[i].revents;
+        fds[i].events = req[i];
+        fds[i].revents = detail::poll_events_to_guest(revents, req[i]);
+    }
+    if (req != stack_req) free(req);
+    return r;
+}
+
+int axiom_select(int nfds, fd_set *readfds, fd_set *writefds,
+                 fd_set *exceptfds, struct timeval *timeout)
+{
+    int r = ::select(nfds, readfds, writefds, exceptfds, timeout);
     if (r < 0) detail::capture_errno();
     return r;
 }
@@ -2089,10 +2203,10 @@ const Symbol kLibcSymbols[] = {
     AXIOM_SHIM("msync", msync),
     AXIOM_SHIM("mlock", mlock),
     AXIOM_SHIM("posix_fallocate", axiom_posix_fallocate),
-    AXIOM_SHIM("writev", writev),
+    AXIOM_SHIM("writev", axiom_writev),
     AXIOM_SHIM("pipe", pipe),
     AXIOM_SHIM("_Exit", axiom__Exit),
-    AXIOM_SHIM("poll", poll),
+    AXIOM_SHIM("poll", axiom_poll),
     AXIOM_SHIM("getopt_long", getopt_long),
     AXIOM_SHIM("exit", axiom_exit),
     AXIOM_SHIM("_exit", axiom__exit),
@@ -2108,7 +2222,7 @@ const Symbol kLibcSymbols[] = {
     AXIOM_SHIM("mprotect", axiom_mprotect),
     AXIOM_SHIM("sysconf", axiom_sysconf),
     AXIOM_SHIM("syscall", axiom_syscall),
-    AXIOM_SHIM("select", select),
+    AXIOM_SHIM("select", axiom_select),
     AXIOM_SHIM("gethostname", axiom_gethostname),
     AXIOM_SHIM("inet_pton", inet_pton),
     AXIOM_SHIM("inet_ntop", inet_ntop),
