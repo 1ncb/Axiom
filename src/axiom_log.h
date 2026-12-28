@@ -32,6 +32,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -64,7 +65,17 @@ static char axlog_spike[64] = "";
 static char axlog_first_error[512] = "";
 static axiom_log_screen_fn axlog_screen = NULL;
 
-static void axlog_udp_send(const char *data, size_t len)
+/* The engine logs from its main thread, worker threads, and JNI callbacks.
+ * Run-16 crashed inside musl fputc because those threads shared one unlocked
+ * FILE* (the console libc does not provide working per-FILE stdio locks).
+ * Serialize all mutation of the logger's state and all file/stdout/UDP writes
+ * here. Screen callbacks are always invoked after unlocking so a callback can
+ * log without deadlocking. The fatal signal handler does not use this header;
+ * it writes with raw write(2) on its own O_APPEND descriptor. */
+static pthread_mutex_t axlog_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* Caller must hold axlog_mutex. */
+static void axlog_udp_send_locked(const char *data, size_t len)
 {
     if (!axlog_udp_ready || axlog_sock < 0) {
         return;
@@ -88,8 +99,8 @@ static void axlog_udp_send(const char *data, size_t len)
 }
 
 /* One line out to stdout + file (flushed/fsynced) + UDP. No trailing newline
- * in fmt; the newline is added here. */
-static void axlog_emit(const char *line, int always_write)
+ * in fmt; the newline is added here. Caller must hold axlog_mutex. */
+static void axlog_emit_locked(const char *line, int always_write)
 {
     size_t len = strlen(line);
 
@@ -97,7 +108,7 @@ static void axlog_emit(const char *line, int always_write)
     fputc('\n', stdout);
 
     /* UDP first: even if the file dies later, the listener still gets lines. */
-    axlog_udp_send(line, len);
+    axlog_udp_send_locked(line, len);
 
     if (axlog_file) {
         if (axlog_lines < AXIOM_LOG_MAX_LINES || always_write) {
@@ -178,6 +189,7 @@ static int axlog_udp_init(void)
  * (/data/axiom/logs/<spike_name>.log) and the result block. */
 static void axiom_log_init(const char *spike_name)
 {
+    pthread_mutex_lock(&axlog_mutex);
     setvbuf(stdout, NULL, _IONBF, 0);
 
     snprintf(axlog_spike, sizeof(axlog_spike), "%s", spike_name);
@@ -219,19 +231,26 @@ static void axiom_log_init(const char *spike_name)
              axlog_file ? "ok" : "FAILED", axlog_udp_ready ? "armed" : "off",
              axlog_udp_ready ? "/data/axiom/log_target.txt" : "n/a",
              axlog_screen ? "on" : "off", (unsigned)AXIOM_LOG_MAX_LINES);
-    axlog_emit(line, 1);
+    axlog_emit_locked(line, 1);
+    pthread_mutex_unlock(&axlog_mutex);
 }
 
 /* Install the on-screen mirror (display path may not exist yet; the program
  * decides when the callback actually draws). Pass NULL to disable. */
 static void axiom_log_set_screen(axiom_log_screen_fn fn)
 {
+    pthread_mutex_lock(&axlog_mutex);
     axlog_screen = fn;
+    pthread_mutex_unlock(&axlog_mutex);
 }
 
 /* Progress marker: one log line + last_step.txt (crash breadcrumb) + screen. */
 static void axiom_log_step(const char *step)
 {
+    char line[320];
+    snprintf(line, sizeof(line), "STEP: %s", step);
+
+    pthread_mutex_lock(&axlog_mutex);
     FILE *f = fopen("/data/axiom/logs/last_step.txt", "w");
     if (f) {
         fprintf(f, "%s\n", step);
@@ -240,11 +259,11 @@ static void axiom_log_step(const char *step)
         fclose(f);
     }
 
-    char line[320];
-    snprintf(line, sizeof(line), "STEP: %s", step);
-    axlog_emit(line, 0);
-    if (axlog_screen) {
-        axlog_screen(step);
+    axlog_emit_locked(line, 0);
+    axiom_log_screen_fn screen = axlog_screen;
+    pthread_mutex_unlock(&axlog_mutex);
+    if (screen) {
+        screen(step);
     }
 }
 
@@ -261,12 +280,14 @@ static void axiom_log(const char *fmt, ...)
     }
     line[sizeof(line) - 1] = '\0';
 
+    pthread_mutex_lock(&axlog_mutex);
     if (axlog_first_error[0] == '\0' &&
         (strstr(line, "FAIL") != NULL || strstr(line, "FATAL") != NULL ||
          strstr(line, "FAILED") != NULL)) {
         snprintf(axlog_first_error, sizeof(axlog_first_error), "%s", line);
     }
-    axlog_emit(line, 0);
+    axlog_emit_locked(line, 0);
+    pthread_mutex_unlock(&axlog_mutex);
 }
 
 /* Same as axiom_log, but the line is deliberately EXCLUDED from first-error
@@ -286,7 +307,9 @@ static void axiom_log_soft(const char *fmt, ...)
         return;
     }
     line[sizeof(line) - 1] = '\0';
-    axlog_emit(line, 0);
+    pthread_mutex_lock(&axlog_mutex);
+    axlog_emit_locked(line, 0);
+    pthread_mutex_unlock(&axlog_mutex);
 }
 
 /* The ONE compact end-of-run block (rule 6). Always written, cap or not. */
@@ -294,32 +317,36 @@ static void axiom_log_result(const char *verdict, const char *key_values,
                              const char *first_error)
 {
     char hdr[128];
+    char err_line[600];
+    err_line[0] = '\0';
+
+    pthread_mutex_lock(&axlog_mutex);
     snprintf(hdr, sizeof(hdr), "=== AXIOM RESULT: %s ===",
              axlog_spike[0] ? axlog_spike : "UNKNOWN");
-    axlog_emit(hdr, 1);
-    axlog_emit(verdict, 1);
+    axlog_emit_locked(hdr, 1);
+    axlog_emit_locked(verdict, 1);
     if (key_values && key_values[0]) {
-        axlog_emit(key_values, 1);
+        axlog_emit_locked(key_values, 1);
     }
     const char *err = first_error ? first_error : axlog_first_error;
     if (err && err[0]) {
-        char line[600];
-        snprintf(line, sizeof(line), "first error: %s", err);
-        axlog_emit(line, 1);
+        snprintf(err_line, sizeof(err_line), "first error: %s", err);
+        axlog_emit_locked(err_line, 1);
     }
-    axlog_emit("=== END ===", 1);
-    if (axlog_screen) {
-        axlog_screen(hdr);
-        axlog_screen(verdict);
+    axlog_emit_locked("=== END ===", 1);
+    axiom_log_screen_fn screen = axlog_screen;
+    pthread_mutex_unlock(&axlog_mutex);
+
+    if (screen) {
+        screen(hdr);
+        screen(verdict);
         if (key_values && key_values[0]) {
-            axlog_screen(key_values);
+            screen(key_values);
         }
-        if (err && err[0]) {
-            char line[600];
-            snprintf(line, sizeof(line), "first error: %s", err);
-            axlog_screen(line);
+        if (err_line[0]) {
+            screen(err_line);
         }
-        axlog_screen("=== END ===");
+        screen("=== END ===");
     }
 }
 
@@ -327,11 +354,12 @@ static void axiom_log_result(const char *verdict, const char *key_values,
 static void axiom_log_shutdown(void)
 {
     char line[320];
+    pthread_mutex_lock(&axlog_mutex);
     snprintf(line, sizeof(line),
              "axiom_log: done. lines=%u dropped=%u file=%s udp=%s sent=%u err=%u",
              axlog_lines, axlog_dropped, axlog_file ? "ok" : "FAILED",
              axlog_udp_ready ? "armed" : "off", axlog_udp_sent, axlog_udp_err);
-    axlog_emit(line, 1);
+    axlog_emit_locked(line, 1);
 
     if (axlog_file) {
         fclose(axlog_file);
@@ -341,6 +369,7 @@ static void axiom_log_shutdown(void)
         close(axlog_sock);
         axlog_sock = -1;
     }
+    pthread_mutex_unlock(&axlog_mutex);
 }
 
 #endif /* AXIOM_LOG_H */
