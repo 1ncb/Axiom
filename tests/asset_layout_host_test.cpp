@@ -25,6 +25,26 @@ static bool is_dir(const char *path)
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+static bool write_text(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    size_t n = strlen(text);
+    bool ok = fwrite(text, 1, n, f) == n && fclose(f) == 0;
+    return ok;
+}
+
+static bool read_text(const char *path, char *out, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    size_t n = fread(out, 1, cap - 1, f);
+    bool ok = !ferror(f);
+    fclose(f);
+    out[n] = '\0';
+    return ok;
+}
+
 int main()
 {
     using namespace axiom;
@@ -81,6 +101,75 @@ int main()
         rmdir(q.android_dir);
         rmdir(q.content);
         rmdir(tmp);
+    }
+
+    // TLS CA bundle: the engine expects
+    // <filesDir>/exe/ssl/cacert.pem, copied from assets/ssl/cacert.pem.
+    {
+        char ca_tmpl[] = "./axiom_asset_ca_XXXXXX";
+        char *root = mkdtemp(ca_tmpl);
+        CHECK(root != nullptr);
+        if (root) {
+            char assets[512], ssl[512], src[512], files[512], dst[512];
+            char dst_dir[512], dst_ssl[512];
+            snprintf(assets, sizeof(assets), "%s/assets", root);
+            snprintf(ssl, sizeof(ssl), "%s/ssl", assets);
+            snprintf(src, sizeof(src), "%s/cacert.pem", ssl);
+            snprintf(files, sizeof(files), "%s/files", root);
+            snprintf(dst_dir, sizeof(dst_dir), "%s/exe", files);
+            snprintf(dst_ssl, sizeof(dst_ssl), "%s/ssl", dst_dir);
+            snprintf(dst, sizeof(dst), "%s/cacert.pem", dst_ssl);
+
+            CHECK(mkdir(assets, 0700) == 0);
+            CHECK(mkdir(ssl, 0700) == 0);
+            CHECK(write_text(src, "-----BEGIN CERTIFICATE-----\nABC\n"));
+
+            char out_src[512], out_dst[512], err[160], content[128];
+            CHECK(install_ca_bundle(assets, files, out_src, sizeof(out_src),
+                                    out_dst, sizeof(out_dst), err, sizeof(err)));
+            CHECK(strcmp(out_src, src) == 0);
+            CHECK(strcmp(out_dst, dst) == 0);
+            CHECK(is_dir(dst_ssl));
+            CHECK(read_text(dst, content, sizeof(content)));
+            CHECK(strcmp(content, "-----BEGIN CERTIFICATE-----\nABC\n") == 0);
+
+            // Re-running replaces an old copy, as Java's REPLACE_EXISTING does.
+            CHECK(write_text(dst, "STALE"));
+            CHECK(install_ca_bundle(assets, files, nullptr, 0, nullptr, 0,
+                                    err, sizeof(err)));
+            CHECK(read_text(dst, content, sizeof(content)));
+            CHECK(strcmp(content, "-----BEGIN CERTIFICATE-----\nABC\n") == 0);
+
+            // A missing asset must fail loudly and leave the destination alone.
+            char missing_assets[512], missing_src[512];
+            snprintf(missing_assets, sizeof(missing_assets), "%s/no-assets", root);
+            snprintf(missing_src, sizeof(missing_src), "%s/ssl/cacert.pem", missing_assets);
+            CHECK(mkdir(missing_assets, 0700) == 0);
+            CHECK(write_text(dst, "KEEP"));
+            err[0] = '\0';
+            CHECK(!install_ca_bundle(missing_assets, files,
+                                     out_src, sizeof(out_src),
+                                     out_dst, sizeof(out_dst),
+                                     err, sizeof(err)));
+            CHECK(strcmp(out_src, missing_src) == 0);
+            CHECK(err[0] != '\0');
+            CHECK(read_text(dst, content, sizeof(content)));
+            CHECK(strcmp(content, "KEEP") == 0);
+            char tmp_path[560];
+            snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", dst);
+            struct stat st;
+            CHECK(stat(tmp_path, &st) != 0);
+
+            unlink(dst);
+            rmdir(dst_ssl);
+            rmdir(dst_dir);
+            rmdir(files);
+            unlink(src);
+            rmdir(ssl);
+            rmdir(assets);
+            rmdir(missing_assets);
+            rmdir(root);
+        }
     }
 
     printf("asset_layout_host_test: %s\n", g_fail ? "FAIL" : "PASS");

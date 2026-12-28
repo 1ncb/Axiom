@@ -11,6 +11,8 @@
 #ifndef AXIOM_ASSET_LAYOUT_H
 #define AXIOM_ASSET_LAYOUT_H
 
+#include <errno.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -57,6 +59,136 @@ inline int missing_asset_dirs(const AssetPaths &paths, const char **missing,
         ++count;
     }
     return count;
+}
+
+// ---------------------------------------------------------------------------
+// TLS CA bundle install.
+//
+// The APK's Java/Kotlin startup copies assets/ssl/cacert.pem to
+// <filesDir>/exe/ssl/cacert.pem (classes.dex Lfi/f -> Lzj/d.c, using
+// Context.getFilesDir().resolve("exe/ssl/cacert.pem") with REPLACE_EXISTING).
+// Axiom does not run the ART/Java layer, so the native engine would otherwise
+// look for a missing file: its PathService code builds
+// <nativeSetFilesDirectory>/exe/ssl/cacert.pem, falls back to
+// <filesDir>/exe/cacert.pem when the first stat fails, and passes the result
+// to CURLOPT_CAINFO.  Reproduce the Java copy here; never skip verification.
+// ---------------------------------------------------------------------------
+inline void set_ca_error(char *err, size_t err_size, const char *fmt, ...)
+{
+    if (!err || err_size == 0) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(err, err_size, fmt, ap);
+    va_end(ap);
+}
+
+inline bool ensure_dir(const char *path, char *err, size_t err_size)
+{
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        if (S_ISDIR(st.st_mode)) return true;
+        set_ca_error(err, err_size, "%s exists but is not a directory", path);
+        return false;
+    }
+    if (mkdir(path, 0777) == 0) return true;
+    int saved = errno;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return true;
+    set_ca_error(err, err_size, "mkdir %s failed errno=%d", path, saved);
+    return false;
+}
+
+inline bool install_ca_bundle(const char *assets_root, const char *files_dir,
+                              char *src_out, size_t src_out_size,
+                              char *dst_out, size_t dst_out_size,
+                              char *err_out, size_t err_out_size)
+{
+    if (src_out && src_out_size) src_out[0] = '\0';
+    if (dst_out && dst_out_size) dst_out[0] = '\0';
+    if (err_out && err_out_size) err_out[0] = '\0';
+
+    char src[512];
+    char dst[512];
+    char dir[512];
+    char tmp[512];
+    snprintf(src, sizeof(src), "%s/ssl/cacert.pem",
+             assets_root ? assets_root : "");
+    snprintf(dst, sizeof(dst), "%s/exe/ssl/cacert.pem",
+             files_dir ? files_dir : "");
+    if (src_out && src_out_size) snprintf(src_out, src_out_size, "%s", src);
+    if (dst_out && dst_out_size) snprintf(dst_out, dst_out_size, "%s", dst);
+
+    struct stat st;
+    if (stat(src, &st) != 0 || !S_ISREG(st.st_mode)) {
+        set_ca_error(err_out, err_out_size,
+                     "source %s missing or not a regular file", src);
+        return false;
+    }
+
+    snprintf(dir, sizeof(dir), "%s", files_dir ? files_dir : "");
+    if (!ensure_dir(dir, err_out, err_out_size)) return false;
+    snprintf(dir, sizeof(dir), "%s/exe", files_dir ? files_dir : "");
+    if (!ensure_dir(dir, err_out, err_out_size)) return false;
+    snprintf(dir, sizeof(dir), "%s/exe/ssl", files_dir ? files_dir : "");
+    if (!ensure_dir(dir, err_out, err_out_size)) return false;
+
+    int n = snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
+    if (n < 0 || (size_t)n >= sizeof(tmp)) {
+        set_ca_error(err_out, err_out_size, "temporary path too long");
+        return false;
+    }
+
+    FILE *in = fopen(src, "rb");
+    if (!in) {
+        set_ca_error(err_out, err_out_size, "open %s failed errno=%d", src,
+                     errno);
+        return false;
+    }
+    FILE *out = fopen(tmp, "wb");
+    if (!out) {
+        int saved = errno;
+        fclose(in);
+        set_ca_error(err_out, err_out_size, "create %s failed errno=%d", tmp,
+                     saved);
+        return false;
+    }
+
+    char buf[4096];
+    bool ok = true;
+    int copy_errno = 0;
+    for (;;) {
+        size_t got = fread(buf, 1, sizeof(buf), in);
+        if (got > 0 && fwrite(buf, 1, got, out) != got) {
+            ok = false;
+            copy_errno = errno;
+            break;
+        }
+        if (got < sizeof(buf)) {
+            if (ferror(in)) {
+                ok = false;
+                copy_errno = errno;
+            }
+            break;
+        }
+    }
+    if (fclose(out) != 0 && ok) {
+        ok = false;
+        copy_errno = errno;
+    }
+    fclose(in);
+    if (!ok) {
+        remove(tmp);
+        set_ca_error(err_out, err_out_size, "copy %s -> %s failed errno=%d",
+                     src, dst, copy_errno);
+        return false;
+    }
+    if (rename(tmp, dst) != 0) {
+        int saved = errno;
+        remove(tmp);
+        set_ca_error(err_out, err_out_size, "rename %s -> %s failed errno=%d",
+                     tmp, dst, saved);
+        return false;
+    }
+    return true;
 }
 
 }  // namespace axiom

@@ -463,6 +463,22 @@ int main(void)
 
     mkdir(FILESDIR, 0777);
     mkdir(CACHEDIR, 0777);
+    {
+        // The APK Java/Kotlin startup copies assets/ssl/cacert.pem to
+        // <filesDir>/exe/ssl/cacert.pem; the native engine passes that path to
+        // CURLOPT_CAINFO.  Axiom does not run ART/Kotlin, so mirror that copy
+        // here before the engine initializes HTTP/TLS.
+        char ca_src[512], ca_dst[512], ca_err[160];
+        if (axiom::install_ca_bundle(assets.root, FILESDIR,
+                                     ca_src, sizeof(ca_src),
+                                     ca_dst, sizeof(ca_dst),
+                                     ca_err, sizeof(ca_err))) {
+            axiom_log("P4 TLS CA bundle: installed %s -> %s", ca_src, ca_dst);
+        } else {
+            axiom_log("P4 TLS CA bundle: NOT installed (%s); source=%s dest=%s",
+                      ca_err, ca_src, ca_dst);
+        }
+    }
 
     log_stack_limits();
     register_main_signal_range();
