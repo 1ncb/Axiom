@@ -124,7 +124,7 @@ int main()
             CHECK(mkdir(ssl, 0700) == 0);
             CHECK(write_text(src, "-----BEGIN CERTIFICATE-----\nABC\n"));
 
-            char out_src[512], out_dst[512], err[160], content[128];
+            char out_src[512], out_dst[512], err[512], content[128];
             CHECK(install_ca_bundle(assets, files, out_src, sizeof(out_src),
                                     out_dst, sizeof(out_dst), err, sizeof(err)));
             CHECK(strcmp(out_src, src) == 0);
@@ -153,12 +153,41 @@ int main()
                                      err, sizeof(err)));
             CHECK(strcmp(out_src, missing_src) == 0);
             CHECK(err[0] != '\0');
+            CHECK(strstr(err, missing_src) != nullptr);
+            CHECK(strstr(err, "stat_rc=-1") != nullptr);
+            CHECK(strstr(err, "errno=") != nullptr);
+            CHECK(strstr(err, "st_mode=0x") != nullptr);
+            CHECK(strstr(err, "st_size=") != nullptr);
+            CHECK(strstr(err, "isreg=0") != nullptr);
             CHECK(read_text(dst, content, sizeof(content)));
             CHECK(strcmp(content, "KEEP") == 0);
             char tmp_path[560];
             snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", dst);
             struct stat st;
             CHECK(stat(tmp_path, &st) != 0);
+
+            // A directory at the source path is stat-able but not a regular
+            // file: the diagnostic must show stat_rc=0, mode/size and isreg=0.
+            char bad_assets[512], bad_ssl[512], bad_src[512];
+            snprintf(bad_assets, sizeof(bad_assets), "%s/bad-assets", root);
+            snprintf(bad_ssl, sizeof(bad_ssl), "%s/ssl", bad_assets);
+            snprintf(bad_src, sizeof(bad_src), "%s/cacert.pem", bad_ssl);
+            CHECK(mkdir(bad_assets, 0700) == 0);
+            CHECK(mkdir(bad_ssl, 0700) == 0);
+            CHECK(mkdir(bad_src, 0700) == 0);
+            err[0] = '\0';
+            CHECK(!install_ca_bundle(bad_assets, files,
+                                     out_src, sizeof(out_src),
+                                     out_dst, sizeof(out_dst),
+                                     err, sizeof(err)));
+            CHECK(strstr(err, bad_src) != nullptr);
+            CHECK(strstr(err, "stat_rc=0") != nullptr);
+            CHECK(strstr(err, "errno=0") != nullptr);
+            CHECK(strstr(err, "st_mode=0x") != nullptr);
+            CHECK(strstr(err, "st_size=") != nullptr);
+            CHECK(strstr(err, "isreg=0") != nullptr);
+            CHECK(read_text(dst, content, sizeof(content)));
+            CHECK(strcmp(content, "KEEP") == 0);
 
             unlink(dst);
             rmdir(dst_ssl);
@@ -168,6 +197,9 @@ int main()
             rmdir(ssl);
             rmdir(assets);
             rmdir(missing_assets);
+            rmdir(bad_src);
+            rmdir(bad_ssl);
+            rmdir(bad_assets);
             rmdir(root);
         }
     }

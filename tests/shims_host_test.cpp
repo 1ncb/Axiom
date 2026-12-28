@@ -32,6 +32,7 @@
 
 #include "bionic_abi.h"
 #include "internal.h"
+#include "orbis_stat.h"
 #include "shim.h"
 
 using namespace axiom;
@@ -592,6 +593,71 @@ static void test_raw_stat_translation()
     CHECK(st.st_size == size);
     CHECK(st.st_blocks == blocks);
     CHECK(st.st_blksize == blksize);
+}
+
+// Same raw 120-byte kernel stat, translated to the OpenOrbis SDK layout that
+// host-side harness code reads (mode@8 32-bit, size@0x50, timestamps shifted).
+static void test_raw_orbis_stat_translation()
+{
+    unsigned char raw[256] = {};
+    auto put = [&](size_t off, const void *p, size_t n) {
+        memcpy(raw + off, p, n);
+    };
+    uint32_t dev = 0x11223344u, ino = 0x55667788u, uid = 1000, gid = 1001,
+             rdev = 0x99aabbccu, blksize = 4096, flags = 0x15, gen = 7;
+    uint16_t mode = (uint16_t)(AX_S_IFREG | 0644), nlink = 3;
+    int64_t asec = 11, ansec = 12, msec = 21, mnsec = 22, csec = 31, cnsec = 32;
+    int64_t size = 0x123456789ll, blocks = 0x2000;
+    int64_t bsec = 41, bnsec = 42;
+    put(0x00, &dev, 4);
+    put(0x04, &ino, 4);
+    put(0x08, &mode, 2);
+    put(0x0a, &nlink, 2);
+    put(0x0c, &uid, 4);
+    put(0x10, &gid, 4);
+    put(0x14, &rdev, 4);
+    put(0x18, &asec, 8);
+    put(0x20, &ansec, 8);
+    put(0x28, &msec, 8);
+    put(0x30, &mnsec, 8);
+    put(0x38, &csec, 8);
+    put(0x40, &cnsec, 8);
+    put(0x48, &size, 8);
+    put(0x50, &blocks, 8);
+    put(0x58, &blksize, 4);
+    put(0x5c, &flags, 4);
+    put(0x60, &gen, 4);
+    put(0x68, &bsec, 8);
+    put(0x70, &bnsec, 8);
+
+    shim::OrbisStatLayout st;
+    memset(&st, 0xcc, sizeof(st));
+    shim::raw_stat_to_orbis(raw, &st);
+    CHECK(st.st_dev == dev);
+    CHECK(st.st_ino == ino);
+    CHECK(st.st_mode == (uint32_t)mode);
+    CHECK(st.st_nlink == nlink);
+    CHECK(st.st_uid == uid);
+    CHECK(st.st_gid == gid);
+    CHECK(st.st_rdev == rdev);
+    CHECK(st.st_atim_sec == asec && st.st_atim_nsec == ansec);
+    CHECK(st.st_mtim_sec == msec && st.st_mtim_nsec == mnsec);
+    CHECK(st.st_ctim_sec == csec && st.st_ctim_nsec == cnsec);
+    CHECK(st.st_size == size);
+    CHECK(st.st_blocks == blocks);
+    CHECK(st.st_blksize == blksize);
+    CHECK(st.st_flags == flags);
+    CHECK(st.st_gen == gen);
+    CHECK(st.st_birthtim_sec == bsec && st.st_birthtim_nsec == bnsec);
+    // The old misread: caller st_size at 0x50 would have seen blocks.
+    CHECK(st.st_size != blocks);
+
+    CHECK(shim::orbis_errno_from_kernel(0, ENOENT) == 0);
+    CHECK(shim::orbis_errno_from_kernel((int)0x80020002u, 0) == ENOENT);
+    CHECK(shim::orbis_errno_from_kernel((int)0x8002000du, 0) == EACCES);
+    CHECK(shim::orbis_errno_from_kernel(-1, EACCES) == EACCES);
+    CHECK(shim::orbis_errno_from_kernel(-ENOENT, 0) == ENOENT);
+    CHECK(shim::orbis_errno_from_kernel(-1, 0) == EIO);
 }
 
 static void test_file_mapping()
@@ -2602,6 +2668,7 @@ int main()
     test_previously_resolved();
     test_stat();
     test_raw_stat_translation();
+    test_raw_orbis_stat_translation();
     test_file_mapping();
     test_pthread();
     test_process_wide_canary();

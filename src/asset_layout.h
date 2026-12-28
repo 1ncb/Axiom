@@ -118,9 +118,19 @@ inline bool install_ca_bundle(const char *assets_root, const char *files_dir,
     if (dst_out && dst_out_size) snprintf(dst_out, dst_out_size, "%s", dst);
 
     struct stat st;
-    if (stat(src, &st) != 0 || !S_ISREG(st.st_mode)) {
+    memset(&st, 0, sizeof(st));
+    errno = 0;
+    int src_stat_rc = stat(src, &st);
+    int src_stat_errno = errno;
+    bool src_is_regular = src_stat_rc == 0 && S_ISREG(st.st_mode);
+    if (!src_is_regular) {
         set_ca_error(err_out, err_out_size,
-                     "source %s missing or not a regular file", src);
+                     "source %s missing or not a regular file "
+                     "(stat_rc=%d errno=%d st_mode=0x%08x st_size=%lld "
+                     "isreg=%d)",
+                     src, src_stat_rc, src_stat_errno,
+                     (unsigned int)st.st_mode, (long long)st.st_size,
+                     src_is_regular ? 1 : 0);
         return false;
     }
 
