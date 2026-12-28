@@ -1,8 +1,10 @@
-# PRIOR-ART - ProsperoBlox / roblox-ps5
+# PRIOR-ART - prior-art projects referenced by Axiom
 
-Status: researched 2026-12-23 for Phase 4. Read from the repositories at the
-pinned commits below, never from a README summary alone. This file records what
-is reusable, under which license, and which PS5 assumptions must NOT come along.
+Status: ProsperoBlox/roblox-ps5 researched 2026-12-23 for Phase 4; ps4-kit,
+OrbisWeb and orbis-compat added 2026-12-28 for the Phase 4 run-15 DNS/socket/
+TLS audit. Read from the repositories at the pinned commits below, never from
+a README summary alone. This file records what is reusable, under which
+license, and which PS5 assumptions must NOT come along.
 
 ## 1. Pins and licenses
 
@@ -11,10 +13,20 @@ is reusable, under which license, and which PS5 assumptions must NOT come along.
 | [donoigabriel6-a11y/ProsperoBlox](https://github.com/donoigabriel6-a11y/ProsperoBlox) | `e2df17555ce996f042933b2fffb4609471349662` (main, 2026-12-22) | **GPL-3.0** (top-level `LICENSE`) | The Roblox PS5 title `PPSA90001` built on **Hydroid**, an Android-on-PS5 engine. Runs Roblox's own x86-64 library natively on the PS5 CPU (ARM64 via dynarmic is the fallback). |
 | [OdobGames/roblox-ps5](https://github.com/OdobGames/roblox-ps5) | `6364e8017d1b86c5d891a941d928cdf398c22dca` (main, 2026-12-16) | **GPL-3.0** | ProsperoBlox's upstream fork (Hydroid + Roblox work: native x86-64 path, cache repair, updater, haptics, per-thread signal stacks, keyboard/mouse). |
 | FalsoJNI (bundled in ProsperoBlox `third_party/FalsoJNI`) | same ProsperoBlox pin | **MIT**, "Copyright 2022 Volodymyr Atamanenko" | A fake JNI implementation: `JNINativeInterface` table, method answers by name, `RegisterNatives` support, `jni.h`. |
+| [iHaiDeeZ/ps4-kit](https://github.com/iHaiDeeZ/ps4-kit) | `a59130492a134443ba7ce747e56968127fe11142` | **MIT**, "Copyright (c) 2026 ShiroKlein" (Mesa patches under Mesa's MIT; dlmalloc keeps Doug Lea's notice) | Integrated PS4 toolchain/runtime kit. Relevant files read at the pin: `runtime/ps4_net.cpp` (libSceNet resolver setup/cache/error handling) and `toolchain/libc-overlay/` (`sys/socket.h`, `poll.h`, `netinet/in.h`). |
+| [iHaiDeeZ/OrbisWeb](https://github.com/iHaiDeeZ/OrbisWeb) | `fe99bc0cc7aa9cd86466762413559357101c5888` | **GPL-2.0** (top-level `LICENSE`) | Android/WebKit-style app runtime on Orbis. Inspected for app-local CA bundle/`SSL_CERT_FILE` handling (`app/package.sh`, `app/src/...`, `app/data/ca-certificates.crt`). |
+| [orbis-ports/orbis-compat](https://github.com/orbis-ports/orbis-compat) | `6922a7b6f4291a28edd239f1a4db50ed7aa00359` | **MIT**, with named exceptions: `include/sys/ioccom.h` BSD-3-Clause and `cmake/orbis-tls.ld` **GPL-3.0-only** (see `LICENSING.md`, `NOTICE.md`) | Platform overlay over OpenOrbis v0.5.4. Read for FreeBSD-shaped ioctl/stat constants and platform behavior (`include/sys/ioctl.h`, `include/orbis_stat.h`, `src/orbis_stat.cpp`). |
 
-Axiom is GPL-3.0 too, so GPL-3.0 code from either repository is
-license-compatible. MIT FalsoJNI is compatible with everything. Every borrow
-must keep its copyright notice and be recorded in `THIRD_PARTY.md`.
+Axiom is GPL-3.0. GPL-3.0 code from ProsperoBlox/roblox-ps5 and MIT code from
+ps4-kit/orbis-compat (whose GPL-3.0-only linker-script exception is also
+compatible) are license-compatible if ever copied; MIT FalsoJNI is compatible
+with everything. OrbisWeb is **GPL-2.0** and was used strictly as a read-only
+design reference (no code copied, to avoid GPL-2.0/GPL-3.0 mixing). Every
+borrow must keep its copyright notice and be recorded in `THIRD_PARTY.md`. No
+third-party source code was copied in the Phase 4 network/TLS work
+(`2a6c853`, `eb012bb`, `a3d1a48`): the resolver sequence, constant tables and
+CA-install behavior are reimplemented in Axiom's own code from
+interface/behavior evidence.
 
 Bundled third-party trees in ProsperoBlox (not all evaluated): `FalsoJNI`,
 `dlmalloc`, `dynarmic-shared`, `etcpak`, `ib-pvrtc`, `minimp3`, `sqlite`, `stb`
@@ -140,3 +152,22 @@ is logged by the fake JNI as `UNIMPLEMENTED <class>.<method><signature>`.
   stack plus SIGILL/SIGSEGV/SIGBUS/SIGFPE/SIGABRT handlers that log the faulting
   library and offset. It is Axiom's own implementation for Orbis, not a copy of
   the PS5 code.
+
+## 8. Network/TLS prior art (Phase 4 run-15 audit, 2026-12-28)
+
+These repositories were inspected at the pins in section 1 before changing
+DNS/socket/TLS shims. Only interface/behavior evidence was used; no source
+code, headers or assets were copied, so `THIRD_PARTY.md` records them as
+references, not borrowed components.
+
+| Project | What Axiom used from it | Axiom implementation |
+| --- | --- | --- |
+| ps4-kit (`runtime/ps4_net.cpp`) | The observed Orbis resolver sequence: load internal Net sysmodule (`0x8000001C`), `sceNetInit`, one `64 * 1024` net pool, create resolver, `sceNetResolverStartNtoa(5 s, 2 retries, 0)`, destroy; 32-entry cache with 60 s success / 5 s failure; `localhost` loopback special case. | Axiom's own `src/shims/net_shims.cpp` `orbis_resolve_ipv4` and DNS cache; Axiom adds Bionic `getaddrinfo`/`gethostbyname` result synthesis and `dns:` logs. |
+| ps4-kit (`toolchain/libc-overlay/sys/socket.h`, `poll.h`, `netinet/in.h`) | PS4/FreeBSD kernel ABI constants: `MSG_*` values (including `MSG_NOSIGNAL=0x20000`), FreeBSD-shaped `poll` bits, `SO_NOSIGPIPE=0x800`, and `IPV6_V6ONLY=27`; OpenOrbis headers instead expose Linux-shaped values. | Axiom's `src/shims/bionic_abi.cpp` explicit translation tables; unverified options fail logged instead of passing raw numbers. |
+| orbis-compat (`include/sys/ioctl.h`, `orbis_stat.*`) | FreeBSD-shaped ioctl request encoding evidence (`FIONBIO`/`FIONREAD`), plus the raw-stat layout reference already recorded in `docs/STUB-AUDIT.md`. | Axiom's `axiom_ioctl` maps guest `FIONBIO` through `fcntl(O_NONBLOCK)` and uses the FreeBSD-shaped `FIONREAD` only where supported; other requests fail logged. |
+| ProsperoBlox (`src/net_shim.c`, `src/linux_abi.c`) | Design reference for translating/synthesizing Linux poll bits to the console's FreeBSD bits, per-fd nonblocking handling, and `SO_NOSIGPIPE` use; no PS5 calls carried over. | Axiom's own poll-bit translation in `bionic_abi.cpp` and socket shims in `net_shims.cpp`; kernel-undefined options are handled conservatively. |
+| OrbisWeb (`app/package.sh`, `app/src/ui/main.cpp`, `app/src/child/child_main.cpp`, `app/data/ca-certificates.crt`) | Design reference only: shipping the CA bundle as an app file and pointing TLS (`SSL_CERT_FILE`) at that file, never disabling verification. | Axiom replicates the APK's own Java CA-copy behavior: `install_ca_bundle()` copies `/data/axiom/assets/ssl/cacert.pem` to `/data/axiom/files/exe/ssl/cacert.pem` so the engine's `CURLOPT_CAINFO` path exists. No OrbisWeb file was copied. |
+
+Related PS4-kit warning retained from `THIRD_PARTY.md`: ps4-kit's runtime also
+contains DNS/SMB/NFS client code we did not import or evaluate for reuse; only
+the specific resolver and libc-overlay header facts above were read.

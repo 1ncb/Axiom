@@ -1,6 +1,6 @@
 # Phase 4 - fake JavaVM/JNIEnv bring-up
 
-Status 2026-12-27: **run 13 verified the run-12 fixes (matching guard, locale/State/InputConnection defaults, tid/altstack logs) and reached `[android_main] Create a new NativeEngine:` / `[FLog::NativeEngine] initializing.`, then hit a real `SIGSEGV` inside `axiom::shim::axiom_getspecific(unsigned int)` called by the faulting 1 MiB worker thread with `rsp` at its stack base and the fault address in the guard page (stack exhaustion). Run 13 also exposed a 64 KiB guest thread created with NULL attr inheriting Orbis's native pthread default. Task 1 (`5c09787`) added a bounded per-thread stack-window rbp backtrace (max 32 frames) to signal/sampler reports; Task 2 (`088e0e9`, `c6e09ff`, `129688f`) applied the 1 MiB guest default to NULL/uninitialized attrs and propagated guard sizes/validation; host tests pass locally and CI run `52120341180` is green. Flashable run-14 pkg is ready.**
+Status 2026-12-28: **run 15 verified the run-14 per-thread `JNIEnv` fix, passed lifecycle/surface setup and locale/theme calls, reached `nativeInitClientSettings`, and stopped on the old deferred DNS shim (`HttpError: DnsResolve`). Task 1 (`2a6c853`) implements the libSceNet resolver and `getaddrinfo`/`gethostbyname`; Task 2 (`eb012bb`) translates guest socket/cmsg/poll/ioctl ABI; the TLS CA bundle install (`a3d1a48`) mirrors the APK's Java copy so `CURLOPT_CAINFO` has a real file. Task 3 locale/theme is deferred (no evidence it blocked startup) and `ANativeWindow` requirements are documented for the graphics phase. Host tests pass locally and CI run `52254602665` is green on `a3d1a48`; flashable run-16 pkg is ready.**
 Sources: `src/android/fake_jni.{h,cpp}` (with the AOSP `jni.h`),
 `src/cpu_features.{h,cpp}`, `src/signal_guard.{h,cpp}`,
 `spikes/P4/spike_p4.cpp`.
@@ -1261,3 +1261,153 @@ API-layout check and fix:
     `fc0a8e95d1dbf8c41b6d820f15f2112432ee815d94184ddecbc8c65fa4c09167`.
 - Console verification is pending run 15.  Do not reuse the run-14 pkg
   (`73772f46ddc3fdc9e347761fb7c4cde73fca7ceb67dc07b6111df95f9f055c09`).
+
+### Run 15 (console, 2026-12-27) - per-thread JNIEnv fixed; lifecycle/surface and locale/theme calls proceed; DNS blocks flags
+
+Provenance: `~/P4.log` 233,696 bytes / 3,042 lines, sha256
+`b08c9cbcd9a5936a54a8db6c3038fe487024fbfdec4cc0b9c3826f760972561a`;
+`~/P4.heartbeat` 1,876 bytes / 17 lines, sha256
+`1617c640ef28a1e60210697a3de076f5e7e8041027efa03fab01ac663ace61d0`
+(both mtime 2026-12-27 18:14; no `last_step.txt`; repo-root
+`P4.log`/`P4.heartbeat` remain stale and were not used).  The guest binary
+used for static analysis is `libroblox.so` sha256
+`606787840e852fcaf8d5707cb1c882246d66036a776ed616841c75f75233343d`.
+
+Verified from run 15:
+- All 2378/2378 constructors ran; `P4 JNI_OnLoad -> 0x10006` (line 2692),
+  `P4 initializeNativeCode -> 0x200f55800` (line 2874), and the engine
+  reached `[FLog::NativeEngine] initializing.`.
+- The run-14 per-thread `JNIEnv` fix worked: main `tid=36523263296` logged
+  `env=0x2003a14a0`, `tid=36523266752` logged `env=0x201e05340`, and
+  `tid=36523267904` logged `env=0x201e05280`.  There was no `SIGNAL` block
+  and no repeated `libroblox.so+0x2050268` recursion frame.
+- Lifecycle and surface setup flowed: `STEP: step 7: lifecycle + surface`,
+  `onSurfaceCreatedNative(8606013440)` logged
+  `ANativeWindow_fromSurface: graphics layer not up yet` once,
+  `APP_CMD_INIT_WINDOW: ... hasWindow = true, hasFocus = false`,
+  `onSurfaceChangedNative(8606013440, 1920x1080)`, `APP_CMD_WINDOW_RESIZED`,
+  and `APP_CMD_GAINED_FOCUS`.
+- `NativeLocaleJavaInterface.getLocale()` (line 2981), `getRobloxLocale()`
+  (line 3008), `getGameLocale()` (line 3011) and
+  `NativeUserJavaInterface.getTheme()` (line 3014) each hit once and logged
+  `UNIMPLEMENTED Java method`, but the engine then logged
+  `[FLog::NativeEngine] setEngineSettings:` and continued to
+  `nativeInitClientSettings`.  No error attributed to locale/theme appeared.
+- The blocker was DNS: line 2955 logged
+  `getaddrinfo(clientsettingscdn.roblox.com): DNS resolution deferred to
+  Phase 5`; the flags worker logged `fetch flag exception: HttpError:
+  DnsResolve`; line 3025 `P4 nativeInitClientSettings -> 1`;
+  `nativePostClientSettingsLoadedInitialization3` ran; the last line (3042)
+  was `RBXCRASH: FatalRuntimeError (Can't initialize the TaskScheduler before
+  flags have been loaded)`.  Run 15 never reached TLS/CA loading.
+
+Task 1 - DNS resolver (`2a6c853`):
+- `src/shims/net_shims.cpp` now resolves IPv4 names on Orbis through
+  libSceNet after network initialization: `sceSysmoduleLoadModuleInternal`
+  with internal Net module `0x8000001C`, `sceNetInit()`,
+  `sceNetPoolCreate("AxiomDns", 64*1024, 0)` once under a mutex,
+  `sceNetResolverCreate`, `sceNetResolverStartNtoa(..., 5*1000*1000, 2, 0)`,
+  then `sceNetResolverDestroy`.  The sequence was informed by ps4-kit's
+  `runtime/ps4_net.cpp` (pinned in `docs/PRIOR-ART.md`; no code copied).
+- `getaddrinfo`, `gethostbyname`, and `freeaddrinfo` synthesize Bionic
+  layouts/results with Bionic `EAI_*` errors.  A 32-entry cache keeps
+  successes 60 s and failures 5 s (lowercased names, trailing dots
+  stripped); `localhost` resolves locally.  Safe logs record hostname,
+  stage, error/native code, and the resolved address on success.  Host tests
+  inject a resolver backend; `Makefile`, `spikes/P1/Makefile` and
+  `spikes/P4/Makefile` link `-lSceNet -lSceSysmodule`.
+
+Task 2 - socket/cmsg/poll/ioctl ABI translation (`eb012bb`):
+- `bionic_abi.cpp` / `net_shims.cpp` explicitly translate guest Linux
+  `MSG_*` flags to PS4/FreeBSD kernel values (`MSG_NOSIGNAL` -> `0x20000`,
+  etc.) and poll bits in both directions; socket levels/options are mapped
+  only where the kernel ABI is evidenced (`SO_*` names, `TCP_NODELAY`,
+  `IPV6_V6ONLY` 26->27), with unsupported/unverified options returning a
+  logged safe error rather than passing raw numbers.  `SO_ERROR` gets guest
+  errno translation.
+- Guest-layout control messages are converted to/from kernel layout for
+  `sendmsg`/`recvmsg`; unsupported cmsg types log
+  `sendmsg/recvmsg stage=cmsg level=... type=... error=unsupported` and fail
+  instead of corrupting memory.  `MSG_CMSG_CLOEXEC` is handled in software.
+- `accept4` is emulated with accept + `fcntl`; `recvmmsg`/`sendmmsg` loop
+  over guest shims; `fcntl` translates `F_GETFL`/`F_SETFL` and emulates
+  `F_DUPFD_CLOEXEC`; `FIONBIO`/`FIONREAD` are translated on `ioctl`; `writev`,
+  `poll`/`select`/epoll translate guest errno and poll bits.  Host tests
+  cover the new paths; Orbis cross-compilation succeeded.
+
+TLS/CA path audit and fix (`a3d1a48`):
+- Static analysis of the guest APK/native engine found:
+  - Kotlin/Java startup (`classes.dex` `Lfi/f.invokeSuspend` ->
+    `Lzj/d.c(AssetManager, Path)`) copies asset `ssl/cacert.pem` to
+    `context.getFilesDir().resolve("exe/ssl/cacert.pem")` with
+    `REPLACE_EXISTING`.
+  - Native `nativeSetFilesDirectory` stores the files dir; its path builder
+    produces `<filesDir>/exe`, and the engine checks
+    `<filesDir>/exe/ssl/cacert.pem`, falling back to
+    `<filesDir>/exe/cacert.pem` when the first stat is not a regular file;
+    HTTP init passes that path to `CURLOPT_CAINFO`.
+  - `libroblox.so` contains a statically linked OpenSSL and embeds the exact
+    APK `assets/ssl/cacert.pem` (248,842 bytes, sha256
+    `869545a59e7cf5f7f8edb9e1dfd28ff4472d2e237948ef65507c7659be69fcc2`)
+    at file offset 6,876,388 (151 certificates), but the runtime path still
+    expects the Java-copied file.
+- Because Axiom does not execute ART/Kotlin, `src/asset_layout.h` adds
+  `install_ca_bundle()` and `spikes/P4/spike_p4.cpp` copies
+  `/data/axiom/assets/ssl/cacert.pem` to
+  `/data/axiom/files/exe/ssl/cacert.pem` at startup (creating
+  `files/exe/ssl`, writing a `.tmp` then renaming).  It logs
+  `P4 TLS CA bundle: installed <src> -> <dst>` or
+  `P4 TLS CA bundle: NOT installed (<reason>); source=<src> dest=<dst>`.
+  Certificate checking is never disabled.  Host tests cover install,
+  overwrite, missing-source failure and cleanup.  The console must contain
+  the source asset `/data/axiom/assets/ssl/cacert.pem`.
+
+Task 3 decision and `ANativeWindow` requirements:
+- No fake locale/theme settings were added.  Run 15 proves the calls
+  returned null/unimplemented yet startup continued through
+  `setEngineSettings`; there is no evidence they matter to the blocker, so
+  `getRobloxLocale`, `getGameLocale` and `getTheme` remain deferred.
+- `ANativeWindow` real implementation is deferred to the graphics phase.  Run
+  15 showed the current fake 1280x720 window did not block progress.  Guest
+  dynamic imports include `ANativeWindow_fromSurface`,
+  `ANativeWindow_acquire`, `ANativeWindow_release`,
+  `ANativeWindow_getWidth`, `ANativeWindow_getHeight`,
+  `AHardwareBuffer_acquire`, `AHardwareBuffer_release`,
+  `eglCreateWindowSurface`, `eglCreatePbufferSurface`; strings also reference
+  `ANativeWindow_setFrameRateWithChangeStrategy` (2) and
+  `AHardwareBuffer_describe` (1).  Current shims (`src/shims/android_shims.cpp`)
+  return one static fake window, no-op acquire/release, and lack those two
+  optional symbols; fake JNI only has `android/view/Surface`,
+  `SurfaceHolder`, `SurfaceTexture` placeholders.  Next graphics work needs a
+  per-`Surface` native-window handle wired to
+  `onSurfaceCreatedNative`/`onSurfaceChangedNative`/`onSurfaceDestroyedNative`,
+  dimensions from the lifecycle (`1920x1080` in run 15), refcounted thread-safe
+  acquire/release, `ANativeWindow_setFrameRateWithChangeStrategy` (no-op/logged
+  or frame pacing), and `AHardwareBuffer_acquire/describe/release` for the
+  RADV/VideoOut presentation path.
+
+CI and artifact for run 16:
+- CI run `52254602665` on `a3d1a48` is green (`build`, `s1v-vulkan`,
+  `s3-tls`); the `build` log confirms all host tests PASS on x86_64 including
+  `asset_layout_host_test: PASS` and `fake_jni_host_test: PASS
+  (unimplemented=0)`.
+- Artifact `Axiom` id `18033915653`, 24,927,621 bytes, downloaded under
+  `/data/data/com.termux/files/usr/tmp/opencode/run17`:
+  - `IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`, 6,619,136 bytes, sha256
+    `eba62c9c8ff20791d5c33c529cf569bd67948fd24ab22df17e2eabccb8f406bd`
+    (run-16 console package).
+  - `build/eboot.bin`, 970,896 bytes, sha256
+    `f4a16c49fa181ed542e006461744b6e520cd111d03051741c92a7a97dad4242a`.
+  - `spikes/P4/build/obj/spike_p4.elf`, 1,324,088 bytes, sha256
+    `ed4a10b73f6fcf6f4f818ae865a5703dbf751a9bc3023eaf8724f3b3e2f0ade2`
+    (use this exact ELF for symbolizing run 16).
+  - Other packages: `IV0000-AXIM00001_00-AXIOMPS400000000.pkg` sha256
+    `9953309037e0d858006f557b53f1abf7a131c1da42239f1b1f4ed7c09d84332e`;
+    `IV0000-AXIS00001_00-SPIKES1000000000.pkg` sha256
+    `683690d760c71a71b577551d5ecdaed288129f96a410dfcfb68366ef05d0274f`;
+    `IV0000-AXIS00004_00-ROBLOXLOAD000000.pkg` sha256
+    `ec9828edbb07e47f0bc1d2139740ad15e282ea911d1b9fe56603e441a7aa4afb`.
+- Console verification of the DNS, socket ABI and CA fixes is pending run 16.
+  Do not reuse the intermediate Task-2 artifact (`52252866079`, pkg sha256
+  `fdd126e1d866a1cc9e1a5643106e603a653922afcea9a25d5792d1ba71dfef69`) or
+  the run-15 pkg (`5aeda5de...`).

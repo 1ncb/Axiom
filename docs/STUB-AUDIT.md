@@ -1,10 +1,12 @@
 # OpenOrbis host stub and ABI audit
 
-Status: 2026-12-26, after P4 run 8 (`boost::filesystem::status: Function not
-implemented: "/"`). This document records what the OpenOrbis v0.5.4 host
+Status: 2026-12-28, after P4 run 15 (`HttpError: DnsResolve` on the old
+deferred shim). This document records what the OpenOrbis v0.5.4 host
 `libc.a` / `libkernel.so` actually does for the libc/syscall imports used by
 the guest `libroblox.so`, which mismatches were fixed in `src/shims/`, and
 which risks remain open. Console behaviour is not assumed unless stated.
+The run-16 DNS, socket/cmsg/poll/ioctl and CA-bundle changes (commits
+`2a6c853`, `eb012bb`, `a3d1a48`) are host/CI-verified only until run 16.
 
 ## Method and evidence
 
@@ -26,11 +28,14 @@ which risks remain open. Console behaviour is not assumed unless stated.
   `U _fstat`, `U _fstatfs`, `U sceKernelFutimes` and weak `fstatfs`.
 - Host tests: `make -C tests run` compiled all shim sources with
   `-Wl,--wrap=lstat -Wl,--wrap=readlink` so the host `lstat`/`readlink` calls
-  model the console's always-`ENOSYS` libc stubs. `shims_host_test` passes
-  (registry 620 symbols, coverage 505/505 P1 imports); `fake_jni_host_test`
-  and `loader_host_test` pass.
-- Private files `/data/axiom/logs/P4.log` (run 8) and `P4.heartbeat` are
-  evidence only, never committed.
+  model the console's always-`ENOSYS` libc stubs. All five host binaries pass
+  (`shims_host_test` with coverage 505/505 P1 imports, `fake_jni_host_test`,
+  `loader_host_test`, `asset_layout_host_test`, `signal_guard_host_test`);
+  the run-16 additions (`2a6c853`, `eb012bb`, `a3d1a48`) inject a resolver
+  backend and mock kernel ABI tables for deterministic tests.
+- Private files `/data/axiom/logs/P4.log` (run 8 and later runs; run 15 was
+  used for the 2026-12-28 update) and `P4.heartbeat` are evidence only, never
+  committed.
 
 ## Run 8 failure and fix
 
@@ -105,8 +110,8 @@ host tests/static evidence exist; the next console log must confirm it.
 | `ftruncate`, `fsync`, `fchmod` | `ftruncate.lo` tails to `ftruncate`; empty libc members resolve to `libkernel.so` exports for `fsync`/`fchmod` (real kernel wrappers) | Axiom wrappers call host and capture guest errno; no dedicated host test for success path beyond build |
 | `fchown` | `libc.a/fchown.lo` is an unconditional `ENOSYS` stub; no `libkernel.so` export (`chown` same) | Axiom wrapper captures guest `ENOSYS`, logs once; ownership changes remain unsupported (open risk) |
 | `mkdir`, `rmdir`, `unlink`, `rename`, `access`, `chdir`, `fchdir` | `mkdir/rmdir/unlink/rename/access/chdir` resolve to `libkernel.so` exports; `libc.a/fchdir.lo` is an `ENOSYS` stub with no `libkernel.so` export | Axiom resolves paths, captures errno; `chdir`/`fchdir` update guest cwd only and `fchdir` uses `fstat_fd` + recorded fd path (falls back to `/proc/self/fd`); host tests cover all and fchdir errors/success |
-| `fcntl` | `libc.a/fcntl.lo` calls libkernel `_fcntl` (real), with extra close handling | Axiom maps guest commands; `F_GETLK`/`F_SETLK`/`F_SETLKW` deferred with guest `ENOSYS`, logged once per command; unknown commands `EINVAL`, logged once per command; `F_SETFL` flags translated; errors captured |
-| `ioctl` | `libc.a/ioctl.lo` tails to libkernel `_ioctl` (real) | Axiom translates only `FIONBIO`, `FIONREAD`, `TIOCGWINSZ`, `TIOCSWINSZ`; others return guest `ENOTTY` and log once per request; non-socket terminal ioctls remain open |
+| `fcntl` | `libc.a/fcntl.lo` calls libkernel `_fcntl` (real), with extra close handling | Axiom maps guest commands; `F_GETLK`/`F_SETLK`/`F_SETLKW` deferred with guest `ENOSYS`, logged once per command; unknown commands `EINVAL`, logged once per command; `F_GETFL`/`F_SETFL` flags translated; `F_DUPFD_CLOEXEC` emulated via host `F_DUPFD` + `F_SETFD(FD_CLOEXEC)` (`eb012bb`); errors captured |
+| `ioctl` | `libc.a/ioctl.lo` tails to libkernel `_ioctl` (real); OpenOrbis headers declare Linux-shaped `FIONBIO`/`FIONREAD` values | Axiom handles guest `FIONBIO` via `fcntl(O_NONBLOCK)` and `FIONREAD` via the FreeBSD-shaped Orbis request `0x4004667f`; host builds keep `TIOCGWINSZ`/`TIOCSWINSZ`; Orbis `SIOCGIF*` and other requests return guest `ENOTTY` and log once per request (`eb012bb`); console values remain unverified |
 | `posix_fallocate` | `libc.a/posix_fallocate.lo` is an unconditional `-1`/`ENOSYS` stub; no `libkernel.so` export | New wrapper `axiom_posix_fallocate` returns a guest error number (Bionic/POSIX contract) and logs once on Orbis ENOSYS; actual block allocation remains unsupported (open risk); host test checks valid case returns 0 |
 
 ### Memory and mapping
@@ -136,8 +141,9 @@ host tests/static evidence exist; the next console log must confirm it.
 | `clock_gettime`, `clock`, `time`, `gettimeofday`, `nanosleep`, `sched_yield` | `clock_gettime`, `nanosleep`, `sched_yield` resolve to `libkernel.so`; `clock`/`time` use `clock_gettime`; `gettimeofday` libc uses `clock_gettime` | Axiom translates guest clock ids for `clock_gettime` and captures errno; `gettimeofday` is direct host mapping (real via clock_gettime); no errno capture on direct calls (open risk on failure) |
 | `eventfd`, `epoll_create*`, `epoll_ctl`, `epoll_wait`, `timerfd_*` | `libc.a/eventfd.lo` is an `ENOSYS` stub; no `libkernel.so` exports; no epoll/timerfd in Orbis | Axiom emulates `eventfd` on a pipe + side table, `epoll` on `poll`, and defers `timerfd` with guest `ENOSYS` + log once |
 | `getauxval` (Android) | not OpenOrbis libc; Axiom wrapper | Returns 0 for unknown types, logs once per type |
-| `accept4`, `recvmmsg`, `sendmmsg` | `accept4.lo` and `recvmmsg.lo` are unconditional `ENOSYS` stubs with no `libkernel.so` export; `sendmmsg.lo` loops `sendmsg` (libkernel real) | Axiom `net_shims.cpp` currently calls host `::accept4`/`::recvmmsg` directly for these two -> definite remaining net risk, not fixed in this file/path batch; `sendmmsg` uses real loop. Phase 5 network work should provide `accept`+`fcntl`/`recvmsg` loops |
-| `socket`, `socketpair`, `bind`, `connect`, `listen`, `accept`, `shutdown`, `getsockname`, `getpeername`, `getsockopt`, `setsockopt`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg` | `libkernel.so` exports all of these (except libc `socket.lo` also has `__sys_socketex`); host `recvmmsg`/`accept4` are the only stubs among this family | Axiom translates guest sockaddr/option layouts and captures errno; existing Phase 2 code; DNS is deferred (see below) |
+| `accept4`, `recvmmsg`, `sendmmsg` | `accept4.lo` and `recvmmsg.lo` are unconditional `ENOSYS` stubs with no `libkernel.so` export; `sendmmsg.lo` loops `sendmsg` (libkernel real) | Axiom emulates `accept4` with host `accept` + `fcntl` flags, and loops guest `sendmsg`/`recvmsg` for `sendmmsg`/`recvmmsg` with timeout/`MSG_WAITFORONE` / `MSG_DONTWAIT` handling (`eb012bb`); host-tested, console-unverified |
+| `socket`, `socketpair`, `bind`, `connect`, `listen`, `accept`, `shutdown`, `getsockname`, `getpeername`, `getsockopt`, `setsockopt`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg` | `libkernel.so` exports all of these (except libc `socket.lo` also has `__sys_socketex`); host `recvmmsg`/`accept4` are the only stubs among this family | Axiom translates guest sockaddr and explicitly maps guest Linux `MSG_*` flags, poll bits, `SO_*` names, `SO_ERROR` errno, and evidenced socket options to PS4/FreeBSD kernel values (`eb012bb`); unsupported/unverified options return a logged safe error; cmsgs are converted guest<->kernel or explicitly rejected; console-unverified |
+| `getaddrinfo`, `gethostbyname`, `freeaddrinfo`, `gai_strerror` | no usable Orbis libc DNS configuration; OpenOrbis resolver chain uses unavailable DNS info | Axiom resolves IPv4 through libSceNet's resolver after `sceSysmoduleLoadModuleInternal(0x8000001C)`, `sceNetInit()`, pool creation, `sceNetResolverCreate`/`StartNtoa`/`Destroy`, with a 32-entry cache (60 s success / 5 s failure), `localhost` local, Bionic `EAI_*` errors and safe `dns:` logs (`2a6c853`); host tests inject the backend; console-unverified until run 16 |
 
 ### Other import families (context for the 417-symbol guest set)
 
@@ -159,18 +165,35 @@ host tests/static evidence exist; the next console log must confirm it.
   fopen/fread/fwrite/fclose; console use was seen in run 8 logs without crash.
 - **Android/NDK (`__system_property_get`, `getauxval`, `AAsset*`,
   `ALooper*`, `ANativeWindow*`, `AHardwareBuffer*`)**:
-  in this 417-symbol import list only `__system_property_get`, `getauxval`,
+  in the P1 417-symbol import list only `__system_property_get`, `getauxval`,
   `android_set_abort_message` and logging appear; `__system_property_get`
   returns a fixed property table and logs a missing name once, and
   `getauxval` logs unknown types once. The shim layer also provides
-  AAsset/ALooper/ANativeWindow/AHardwareBuffer entries for later
-  `dlopen`/companion use; `ANativeWindow_fromSurface` logs once and returns a
-  fake 1280x720 window. Media (`AMediaCodec`/`AImageReader`/`AMediaFormat`)
-  is deferred/logged once per function; `timerfd`/GLES/EGL stubs log once per
-  entry. No OpenOrbis libc call is used for these.
-- **DNS/network deferred**: `getaddrinfo` numeric only, `gethostbyname`
-  returns NULL and logs once, `gethostbyname`/`getaddrinfo` logs once;
-  Phase 5 owns DNS/network stack; `gai_strerror`/freeaddrinfo implemented.
+  AAsset/ALooper/ANativeWindow/AHardwareBuffer entries; `ANativeWindow_fromSurface`
+  logs once and returns a fake 1280x720 window (run 15 surfaced it once and
+  continued). Guest `libroblox.so` dynamic imports also include
+  `ANativeWindow_fromSurface/acquire/release/getWidth/getHeight`,
+  `AHardwareBuffer_acquire/release`, `eglCreateWindowSurface` and
+  `eglCreatePbufferSurface`; `ANativeWindow_setFrameRateWithChangeStrategy`
+  and `AHardwareBuffer_describe` appear only as strings and the registry does
+  not yet define them. Real surface/window/buffer behavior is deferred to the
+  graphics phase (requirements in `HANDOFF.md`). Media
+  (`AMediaCodec`/`AImageReader`/`AMediaFormat`) is deferred/logged once per
+  function; `timerfd`/GLES/EGL stubs log once per entry. No OpenOrbis libc
+  call is used for these.
+- **Locale/theme Java methods**: run 15 called
+  `NativeLocaleJavaInterface.getRobloxLocale/getGameLocale` and
+  `NativeUserJavaInterface.getTheme` (plus `getLocale`) once, logged
+  `UNIMPLEMENTED Java method`, and startup continued through
+  `setEngineSettings`/`nativeInitClientSettings`. They remain intentionally
+  unimplemented rather than faked because no evidence shows they matter to the
+  current blocker (`HANDOFF.md`, Task 3).
+- **DNS/network (Task 1/2)**: Orbis resolves IPv4 through libSceNet after
+  internal Net module load/pool setup, with cache and Bionic errors; host
+  tests inject a resolver backend. Guest socket/cmsg/option/poll/ioctl ABI
+  translation is implemented as detailed in the network rows above and in
+  `docs/PHASE4-JNI.md` run-15 section. Console verification is pending run 16
+  because run 15 stopped before sockets/TLS.
 
 ## `log_once` changes
 
@@ -186,18 +209,22 @@ its exact name once instead of flooding the serial log:
   `__system_property_get` once per missing property; `getauxval` once per
   type; `ANativeWindow_fromSurface`; GLES/EGL stub once per function (each
   stub logs its own symbol name); media deferred functions once per name;
-  network DNS deferred messages once per host; `posix_fallocate`; `fchown`.
+  `posix_fallocate`; `fchown`; unsupported cmsg types / unmapped socket
+  options / unsupported `MSG_*` bits / Orbis ioctl requests.  New `dns:` lines
+  log each real lookup result or failure (not deferred); CA install logs once
+  at startup.
 - Unresolved trap stubs now log the exact symbol name only on first hit while
   still incrementing the hit counter; trap-pool exhaustion logs once.
 
 ## Remaining open risks (not fixed in this batch)
 
-1. **Console-only verification gaps**: all Orbis branches in this audit
-   (`sceKernelStat`/`_fstat` raw 120-byte layout, low-level `_fstatfs`/
-   `statvfs` field mapping, `sceKernelFutimes`, `_fstatfs` weak link) are
-   linked locally but not yet exercised on the PS4. `P4.log` from run 9 must
-   confirm `boost::filesystem::status("/")` passes and inspect any new
-   failure line.
+1. **Console-only verification gaps**: the earlier Orbis branches in this
+   audit (`sceKernelStat`/`_fstat` raw 120-byte layout, low-level
+   `_fstatfs`/`statvfs` field mapping, `sceKernelFutimes`, `_fstatfs` weak
+   link) were linked locally and exercised enough to reach NativeEngine
+   initialization by run 15, but every new run-16 network/TLS branch remains
+   unverified until its console log shows success or the exact failure line.
+   Do not claim a branch passed just because it was compiled or host-tested.
 2. **`lstat`/symlinks**: under `AXIOM_ORBIS`, `lstat` is `stat`; PS4
    filesystems ordinarily carry no symlinks, but a guest symlink or `/proc`
    link will resolve differently. `realpath` cannot follow console symlinks
@@ -216,21 +243,30 @@ its exact name once instead of flooding the serial log:
    stubs and no kernel export. `fchown` and `posix_fallocate` now fail with
    guest `ENOSYS` (and log once) rather than crashing; ownership changes and
    block preallocation are not implemented.
-6. **`accept4` / `recvmmsg`**: definite non-file network risk: Axiom calls
-   OpenOrbis libc stubs directly; the wrappers call `capture_errno`, so the
-   guest sees `ENOSYS`, but the operations cannot work. Phase 5 should
-   implement `accept` + `fcntl` and `recvmsg` loops.
-7. **Direct-mapped libc calls without guest-errno capture**: `msync`, `mlock`,
-   `pipe`, `poll`, `select`, `writev`, `nanosleep`, `sched_yield`,
-   `gettimeofday`, `inet_pton`, `inet_ntop`, `if_nametoindex`,
-   `if_indextoname`, plus direct `pthread_once`/loader helpers may leave
-   host errno in the host thread-local while guest `__errno` stays stale on
-   failure. Common success paths are fine; failure translation should be
-   added if a console log shows one of these failing.
+6. **Network ABI console verification (`2a6c853`, `eb012bb`, `a3d1a48`)**:
+   the libSceNet resolver sequence, timeout/error mapping, DNS cache, socket
+   option/flag translations, cmsg conversion, `accept4`/`mmsg` loops, poll
+   bit mapping, and CA bundle copy are host-tested and cross-compiled but not
+   console-verified. Run 16's `dns:`/`net:`/`P4 TLS CA bundle:` lines decide
+   the next concrete failure. The CA copy also requires the user's console to
+   have `/data/axiom/assets/ssl/cacert.pem`; otherwise startup logs
+   `P4 TLS CA bundle: NOT installed`.
+7. **Socket option / cmsg coverage limits**: only explicitly evidenced
+   mappings are applied (`SO_*` names, `SO_ERROR`, `TCP_NODELAY`,
+   `IPV6_V6ONLY` 26->27); unverified TCP/IP/IPv6 options and unsupported cmsg
+   types (`SCM_RIGHTS`, `UDP_SEGMENT`) return logged failures rather than
+   passing raw values. Orbis FreeBSD ioctl request numbers remain
+   kernel-unverified beyond the conservative `FIONBIO`/`FIONREAD` handling.
+   See run-15 section of `docs/PHASE4-JNI.md`.
 8. **`fcntl` locks and `ioctl` coverage**: POSIX record locks are deferred
-   with `ENOSYS`; only four ioctl requests are translated; terminal
-   attributes (`tcgetattr`/`tcsetattr`) are deferred. Terminal/console
-   ioctls will need Phase 5 work if Roblox queries them.
+   with `ENOSYS`; `F_GETFL`/`F_SETFL` flags and `F_DUPFD_CLOEXEC` are
+   translated/emulated; `ioctl` handles `FIONBIO`/`FIONREAD` and host
+   `TIOCGWINSZ`/`TIOCSWINSZ` plus host `SIOCGIF*`, while Orbis `SIOCGIF*` and
+   unknown requests return `ENOTTY` with a log; terminal attributes
+   (`tcgetattr`/`tcsetattr`) are deferred. Terminal/console ioctls will need
+   later work if Roblox queries them.
+   `writev`/`poll`/`select` now capture/translate guest errno and poll bits;
+   `epoll` emulation uses the same translated bits.
 9. **`syscall` / `sysconf`/`prctl` limits**: only five Linux syscall numbers
    are handled; unknown `sysconf` selectors return -1 without guest errno;
    `prctl` handles a small allowlist (THP/VMA naming options return EINVAL
@@ -241,10 +277,16 @@ its exact name once instead of flooding the serial log:
     socket/ioctl path and console behavior is unverified.
 11. **Android/media/net/GLES deferrals**: `AMediaCodec`/`AImageReader`/
     `AMediaFormat` (partly implemented), `AAsset`, `ALooper`, `ANativeWindow`
-    stub, `timerfd`, GLES/EGL all return stub/deferred results; these are
-    Phase 5/graphics work and are not expected to work yet. `AAsset` and
-    OpenSLES/OpenMAXAL not exposed by this run's import list are similarly
-    unimplemented.
+    stub (fake 1280x720; run 15 did not block on it), `AHardwareBuffer` no-op
+    acquire/release, `timerfd`, GLES/EGL all return stub/deferred results;
+    these are later-phase/graphics work and are not expected to work yet.
+    `ANativeWindow_setFrameRateWithChangeStrategy` and
+    `AHardwareBuffer_describe` are not yet in the shim registry. Real
+    `Surface`/window/buffer behavior and lifecycle wiring are documented in
+    `HANDOFF.md` for the graphics phase. Locale/theme Java methods are also
+    deliberately deferred (run-15 evidence shows startup continued past
+    them). `AAsset` and OpenSLES/OpenMAXAL not exposed by the P1 import list
+    are similarly unimplemented.
 12. **Math/pthread/stdio individual coverage**: only resolution/coverage and
     host tests exist; large families (especially the 65 math imports and pthread
     deadline paths) have not each been exercised on console.
@@ -261,9 +303,9 @@ its exact name once instead of flooding the serial log:
 ## Unverified console assumptions
 
 - PS4 kernel `sceKernelStat`/`_fstat` returns the same 120-byte raw layout and
-  `0x8002xxxx` error encoding assumed from orbis-compat; if it instead follows
-  OpenOrbis's declared 128-byte `struct stat`, host tests will not catch it
-  until run 9.
+  `0x8002xxxx` error encoding assumed from orbis-compat; host tests model the
+  raw translation, while run 15 only proves the earlier startup path got past
+  its file checks, not every stat variant.
 - `/data/axiom/files` exists and is writable for default cwd (fallback chain
   `/data/axiom/files` -> `/data/axiom/cache` -> `/data/axiom`); P4 creates
   `/data/axiom/files`/`cache` in setup per prior handoff.
