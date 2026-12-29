@@ -39,6 +39,7 @@ void *find_native(const char *name);
 void dump_natives();
 
 size_t unimplemented_count();
+size_t bootstrap_request_count();
 void dump_summary();
 
 // Every JNINativeInterface / JNIInvokeInterface entry is non-null.

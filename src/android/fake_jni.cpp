@@ -46,6 +46,7 @@ namespace {
 // ---------------------------------------------------------------------------
 void (*g_logger)(const char *) = nullptr;
 unsigned g_unimplemented = 0;
+size_t g_bootstrap_requests = 0;
 
 long jni_tid()
 {
@@ -303,6 +304,7 @@ ClassInfo *class_default_super(const char *name)
         { "android/hardware/input/InputManager", "java/lang/Object" },
         { "com/google/androidgamesdk/GameActivity", "android/app/Activity" },
         { "com/roblox/client/startup/MainGameActivity", "com/google/androidgamesdk/GameActivity" },
+        { "com/roblox/client/startup/NativeHelper", "java/lang/Object" },
         { "com/roblox/engine/jni/NativeGLInterface", "java/lang/Object" },
         { "com/roblox/engine/jni/NativeGLJavaInterface", "java/lang/Object" },
         { "com/roblox/engine/jni/NativeInputInterface", "java/lang/Object" },
@@ -461,6 +463,16 @@ Object *object_array_new(jsize len)
     return o;
 }
 
+Object *string_array_new(jsize len)
+{
+    Object *o = object_new(class_get("[Ljava/lang/String;"), K_ARRAY);
+    if (!o) return nullptr;
+    o->len = len;
+    o->elem_size = (int)sizeof(jobject);
+    o->objs = (jobject *)calloc((size_t)(len > 0 ? len : 1), sizeof(jobject));
+    return o;
+}
+
 Object *primitive_array_new(const char *cls, jsize len, int elem)
 {
     Object *o = object_new(class_get(cls), K_ARRAY);
@@ -472,6 +484,7 @@ Object *primitive_array_new(const char *cls, jsize len, int elem)
 }
 
 void populate_defaults(Object *o);
+jobject ensure_native_helper(Object *activity);
 
 // ---------------------------------------------------------------------------
 // argument marshalling
@@ -1182,6 +1195,90 @@ jvalue invoke_builtin(JNIEnv *e, jobject self, MethodInfo *m, const jvalue *a, i
             return r;
     }
 
+    // ---- Roblox startup: MainGameActivity / NativeHelper ---------------
+    if (o && o->cls && !strcmp(o->cls->name, "com/roblox/client/startup/MainGameActivity")) {
+        if (!strcmp(name, "getNativeHelper")) {
+            return val_l(ensure_native_helper(o));
+        }
+        if (!strcmp(name, "bootstrapTheApp")) {
+            ++g_bootstrap_requests;
+            // The real Java method logs "Unpack assets in a background thread.",
+            // submits Loj/k0 to a single-thread ExecutorService and returns
+            // immediately.  Axiom has no ART/Kotlin executor, so record the
+            // request and return without synchronously fabricating InitParams
+            // or invoking nativeAppBridgeSetInitParams.
+            slog("JNI: MainGameActivity.bootstrapTheApp: async asset unpack requested "
+                 "(executor not run; InitParams not fabricated)");
+            return r;
+        }
+    }
+    if (o && o->cls && !strcmp(o->cls->name, "com/roblox/client/startup/NativeHelper")) {
+        if (!strcmp(name, "<init>")) return r;
+        if (!strcmp(name, "gameActivity_getShellFlagKeys")) {
+            // Java builds this from the client flag map (Lnh/a.a).  No shell
+            // flags have been loaded at this layer, so the truthful result is
+            // an empty String[].
+            return val_l((jobject)string_array_new(0));
+        }
+        if (!strcmp(name, "gameActivity_onFlagsLoaded")) {
+            Object *buf = n > 0 ? as_object(a[0].l) : nullptr;
+            jlong bytes = 0;
+            if (buf && buf->kind == K_BUFFER) {
+                bytes = buf->capacity - buf->position;
+                if (bytes < 0) bytes = 0;
+                // CharsetDecoder.decode consumes the remaining buffer.  We do
+                // not parse the JSON or invent client flags here.
+                buf->position = buf->capacity;
+            }
+            slog("JNI: NativeHelper.gameActivity_onFlagsLoaded: received %lld byte(s) "
+                 "(no ART JSON/flag application in fake JNI)",
+                 (long long)bytes);
+            return r;
+        }
+        if (!strcmp(name, "gameActivity_onFlagsFailed")) {
+            slog("JNI: NativeHelper.gameActivity_onFlagsFailed: flag fetch reported failure");
+            return r;
+        }
+        if (!strcmp(name, "gameActivity_onEngineInitialized")) {
+            slog("JNI: NativeHelper.gameActivity_onEngineInitialized");
+            return r;
+        }
+        // NativeHelper's remaining native callbacks only log, parse UI data,
+        // update Kotlin observers or post work to the activity UI thread.  A
+        // fake JVM has no UI/dispatcher to drive; acknowledge them explicitly
+        // instead of falling into UNIMPLEMENTED.
+        static const char *const callbacks[] = {
+            "gameActivity_hideKeyboard",
+            "gameActivity_onAppReady",
+            "gameActivity_onDidLogInReceived",
+            "gameActivity_onDidLogOutReceived",
+            "gameActivity_onDidSignUp",
+            "gameActivity_onDidSwitchAccountReceived",
+            "gameActivity_onExperienceStart",
+            "gameActivity_onExperienceStop",
+            "gameActivity_onGameLoaded",
+            "gameActivity_onGameStreamingStatusChanged",
+            "gameActivity_onHomePageInteractive",
+            "gameActivity_onHomePageLoaded",
+            "gameActivity_onLandingPageMount",
+            "gameActivity_onLuaAppDidReturn",
+            "gameActivity_onLuaTextBoxChanged",
+            "gameActivity_onLuaTextBoxPropertyChanged",
+            "gameActivity_onMotionEventListening",
+            "gameActivity_onRestartLuaApp",
+            "gameActivity_onScanQrCode",
+            "gameActivity_onScreenOrientationChanged",
+            "gameActivity_onScreenshotReady",
+            "gameActivity_onSetStatusBarStyle",
+            "gameActivity_setAppUpgradeStatus",
+            "gameActivity_setBrowserTrackerId",
+            "gameActivity_showKeyboard",
+            "onCodeParsedFromSMS",
+        };
+        for (size_t i = 0; i < sizeof(callbacks) / sizeof(callbacks[0]); ++i)
+            if (!strcmp(name, callbacks[i])) return r;
+    }
+
     // ---- Android context/activity ---------------------------------------
     if (o && o->cls && (!strncmp(o->cls->name, "android/", 8) ||
                         !strncmp(o->cls->name, "com/google/androidgamesdk/", 26) ||
@@ -1370,6 +1467,28 @@ void set_named(Object *o, const char *name, jvalue v)
     if (f && f->slot >= 0 && f->slot < kMaxObjectFields) o->fields[f->slot] = v;
 }
 
+// MainGameActivity.<init> creates NativeHelper and stores it in field M;
+// getNativeHelper() is just `iget-object M`.  Constructors are not executed by
+// the fake JNI, so preserve the same object association here.  The helper's
+// field a back-references the activity as in NativeHelper.<init>.
+jobject ensure_native_helper(Object *activity)
+{
+    if (!activity || !activity->cls) return nullptr;
+    FieldInfo *f = field_get(activity->cls, "M",
+                             "Lcom/roblox/client/startup/NativeHelper;", false);
+    if (f && f->slot >= 0 && f->slot < kMaxObjectFields) {
+        Object *existing = as_object(activity->fields[f->slot].l);
+        if (existing) return (jobject)existing;
+    }
+    Object *h = object_new(class_get("com/roblox/client/startup/NativeHelper"), K_OBJECT);
+    if (!h) return nullptr;
+    populate_defaults(h);
+    set_named(h, "a", val_l((jobject)activity));
+    if (f && f->slot >= 0 && f->slot < kMaxObjectFields)
+        activity->fields[f->slot] = val_l((jobject)h);
+    return (jobject)h;
+}
+
 void populate_defaults(Object *o)
 {
     if (!o || !o->cls) return;
@@ -1393,6 +1512,8 @@ void populate_defaults(Object *o)
         set_named(o, "selectionEnd", val_i(0));
         set_named(o, "composingRegionStart", val_i(0));
         set_named(o, "composingRegionEnd", val_i(0));
+    } else if (!strcmp(c, "com/roblox/client/startup/MainGameActivity")) {
+        ensure_native_helper(o);
     } else if (!strcmp(c, "com/roblox/engine/jni/model/DeviceParams")) {
         set_named(o, "appBuildVariant", val_l(new_string_impl("GoogleAndroidApp")));
         set_named(o, "appVersion", val_l(new_string_impl("2.750.2046")));
@@ -2259,6 +2380,7 @@ void init()
     class_get("android/view/Surface");
     class_get("com/google/androidgamesdk/GameActivity");
     class_get("com/roblox/client/startup/MainGameActivity");
+    class_get("com/roblox/client/startup/NativeHelper");
     class_get("com/roblox/engine/jni/NativeGLInterface");
     class_get("com/roblox/engine/jni/NativeGLJavaInterface");
     class_get("com/roblox/engine/jni/NativeInputInterface");
@@ -2313,6 +2435,7 @@ void dump_natives()
 }
 
 size_t unimplemented_count() { return g_unimplemented; }
+size_t bootstrap_request_count() { return g_bootstrap_requests; }
 
 bool table_complete()
 {

@@ -278,6 +278,129 @@ int main()
     env->CallVoidMethod(ic, ic_restart);
     CHECK(unimplemented_count() == before_gti_unimplemented);
 
+    // Roblox startup JNI surface: MainGameActivity.getNativeHelper() returns a
+    // stable NativeHelper association, and bootstrapTheApp() records an async
+    // request without fabricating InitParams or calling nativeAppBridgeSetInitParams.
+    size_t before_startup_unimplemented = unimplemented_count();
+    jclass mga_cls = env->FindClass("com/roblox/client/startup/MainGameActivity");
+    CHECK(mga_cls != nullptr);
+    jobject activity = new_object("com/roblox/client/startup/MainGameActivity");
+    CHECK(activity != nullptr);
+    jmethodID get_helper = env->GetMethodID(
+        mga_cls, "getNativeHelper", "()Lcom/roblox/client/startup/NativeHelper;");
+    CHECK(get_helper != nullptr);
+    jobject helper1 = env->CallObjectMethod(activity, get_helper);
+    jobject helper2 = env->CallObjectMethod(activity, get_helper);
+    CHECK(helper1 != nullptr);
+    CHECK(helper1 == helper2);
+    jfieldID helper_field = env->GetFieldID(
+        mga_cls, "M", "Lcom/roblox/client/startup/NativeHelper;");
+    CHECK(helper_field != nullptr);
+    CHECK(env->GetObjectField(activity, helper_field) == helper1);
+
+    jmethodID bootstrap = env->GetMethodID(mga_cls, "bootstrapTheApp", "()V");
+    CHECK(bootstrap != nullptr);
+    size_t before_bootstrap = bootstrap_request_count();
+    env->CallVoidMethod(activity, bootstrap);
+    CHECK(bootstrap_request_count() == before_bootstrap + 1);
+
+    jclass helper_cls = env->FindClass("com/roblox/client/startup/NativeHelper");
+    CHECK(helper_cls != nullptr);
+    jmethodID shell_keys = env->GetMethodID(
+        helper_cls, "gameActivity_getShellFlagKeys", "()[Ljava/lang/String;");
+    CHECK(shell_keys != nullptr);
+    jobject keys = env->CallObjectMethod(helper1, shell_keys);
+    CHECK(keys != nullptr);
+    CHECK(env->GetArrayLength((jarray)keys) == 0);
+
+    jmethodID flags_loaded = env->GetMethodID(
+        helper_cls, "gameActivity_onFlagsLoaded", "(Ljava/nio/ByteBuffer;)V");
+    CHECK(flags_loaded != nullptr);
+    char flag_bytes[] = "{\"flags\":[]}";
+    jobject flag_buf = env->NewDirectByteBuffer(flag_bytes,
+                                                (jlong)(sizeof(flag_bytes) - 1));
+    CHECK(flag_buf != nullptr);
+    env->CallVoidMethod(helper1, flags_loaded, flag_buf);
+
+    static const char *const zero_arg_callbacks[] = {
+        "gameActivity_hideKeyboard",
+        "gameActivity_onDidLogOutReceived",
+        "gameActivity_onDidSwitchAccountReceived",
+        "gameActivity_onEngineInitialized",
+        "gameActivity_onExperienceStart",
+        "gameActivity_onFlagsFailed",
+        "gameActivity_onHomePageInteractive",
+        "gameActivity_onHomePageLoaded",
+        "gameActivity_onLandingPageMount",
+        "gameActivity_onLuaAppDidReturn",
+        "gameActivity_onLuaTextBoxPropertyChanged",
+        "gameActivity_onRestartLuaApp",
+        "gameActivity_onScanQrCode",
+    };
+    for (size_t i = 0; i < sizeof(zero_arg_callbacks) / sizeof(zero_arg_callbacks[0]); ++i) {
+        jmethodID cb = env->GetMethodID(helper_cls, zero_arg_callbacks[i], "()V");
+        CHECK(cb != nullptr);
+        env->CallVoidMethod(helper1, cb);
+    }
+
+    static const char *const string_callbacks[] = {
+        "gameActivity_onAppReady",
+        "gameActivity_onDidLogInReceived",
+        "gameActivity_onDidSignUp",
+        "gameActivity_onGameStreamingStatusChanged",
+        "gameActivity_onLuaTextBoxChanged",
+        "gameActivity_onMotionEventListening",
+        "gameActivity_onScreenshotReady",
+        "gameActivity_onSetStatusBarStyle",
+    };
+    jstring cb_str = env->NewStringUTF("test");
+    for (size_t i = 0; i < sizeof(string_callbacks) / sizeof(string_callbacks[0]); ++i) {
+        jmethodID cb = env->GetMethodID(
+            helper_cls, string_callbacks[i], "(Ljava/lang/String;)V");
+        CHECK(cb != nullptr);
+        env->CallVoidMethod(helper1, cb, cb_str);
+    }
+
+    jmethodID on_exp_stop = env->GetMethodID(
+        helper_cls, "gameActivity_onExperienceStop", "(D)V");
+    CHECK(on_exp_stop != nullptr);
+    env->CallVoidMethod(helper1, on_exp_stop, (jdouble)0.0);
+
+    jmethodID on_game_loaded = env->GetMethodID(
+        helper_cls, "gameActivity_onGameLoaded", "(J)V");
+    jmethodID set_tracker = env->GetMethodID(
+        helper_cls, "gameActivity_setBrowserTrackerId", "(J)V");
+    CHECK(on_game_loaded != nullptr && set_tracker != nullptr);
+    env->CallVoidMethod(helper1, on_game_loaded, (jlong)0);
+    env->CallVoidMethod(helper1, set_tracker, (jlong)0);
+
+    jmethodID orientation = env->GetMethodID(
+        helper_cls, "gameActivity_onScreenOrientationChanged", "(IZ)V");
+    CHECK(orientation != nullptr);
+    env->CallVoidMethod(helper1, orientation, (jint)0, (jboolean)0);
+
+    jmethodID upgrade = env->GetMethodID(
+        helper_cls, "gameActivity_setAppUpgradeStatus",
+        "(IILjava/lang/String;Ljava/lang/String;)V");
+    CHECK(upgrade != nullptr);
+    env->CallVoidMethod(helper1, upgrade, (jint)0, (jint)0, cb_str, cb_str);
+
+    jmethodID show_kb = env->GetMethodID(
+        helper_cls, "gameActivity_showKeyboard",
+        "(JZ[BLcom/roblox/engine/jni/model/NativeTextBoxInfo;)V");
+    CHECK(show_kb != nullptr);
+    jbyteArray kb_bytes = env->NewByteArray(0);
+    jobject text_info = new_object("com/roblox/engine/jni/model/NativeTextBoxInfo");
+    env->CallVoidMethod(helper1, show_kb, (jlong)0, (jboolean)0, kb_bytes, text_info);
+
+    jmethodID sms = env->GetMethodID(
+        helper_cls, "onCodeParsedFromSMS", "(Lih/j;)V");
+    CHECK(sms != nullptr);
+    jobject sms_arg = new_object("ih/j");
+    env->CallVoidMethod(helper1, sms, sms_arg);
+
+    CHECK(unimplemented_count() == before_startup_unimplemented);
+
     // Exceptions.
     CHECK(!env->ExceptionCheck());
     env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "boom");
