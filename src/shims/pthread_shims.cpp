@@ -48,7 +48,7 @@ bool is_slot_ptr(Pool<Host, N> &pool, uintptr_t raw)
 // `init` receives the extra integer stored in the guest object at creation
 // time (mutex type / cond clock).
 template <typename Host, size_t N, typename Init>
-Host *pool_get(Pool<Host, N> &pool, void *guest, Init init)
+Host *pool_get(Pool<Host, N> &pool, const char *name, void *guest, Init init)
 {
     for (;;) {
         uintptr_t raw = __atomic_load_n((uintptr_t *)guest, __ATOMIC_ACQUIRE);
@@ -58,15 +58,18 @@ Host *pool_get(Pool<Host, N> &pool, void *guest, Init init)
 
         pthread_mutex_lock(&g_table_lock);
         typename Pool<Host, N>::Slot *slot = nullptr;
+        size_t used = 0;
         for (size_t i = 0; i < N; ++i) {
-            if (!pool.slots[i].used) {
+            if (pool.slots[i].used) {
+                ++used;
+            } else if (!slot) {
                 slot = &pool.slots[i];
-                break;
             }
         }
         if (!slot) {
             pthread_mutex_unlock(&g_table_lock);
-            detail::logf("pthread side table full (%zu slots)", N);
+            detail::logf("pthread side table full pool=%s used=%zu capacity=%zu",
+                         name, used, N);
             return nullptr;
         }
         slot->used = true;
@@ -122,7 +125,7 @@ void init_mutex(pthread_mutex_t &m, int type)
 
 pthread_mutex_t *mutex_for(void *g)
 {
-    return pool_get(g_mutexes, g, [](pthread_mutex_t &m) { init_mutex(m, 0); });
+    return pool_get(g_mutexes, "mutex", g, [](pthread_mutex_t &m) { init_mutex(m, 0); });
 }
 
 int axiom_mutex_init(void *g, const void *attr)
@@ -131,7 +134,7 @@ int axiom_mutex_init(void *g, const void *attr)
     // Re-initialising a live mutex is undefined; bionic returns EBUSY for a
     // locked one. We keep it simple: destroy any existing host object.
     pool_put(g_mutexes, g, [](pthread_mutex_t &m) { pthread_mutex_destroy(&m); });
-    pthread_mutex_t *h = pool_get(g_mutexes, g,
+    pthread_mutex_t *h = pool_get(g_mutexes, "mutex", g,
                                  [type](pthread_mutex_t &m) { init_mutex(m, type); });
     return h ? 0 : ENOMEM;
 }
@@ -176,14 +179,14 @@ void init_cond(pthread_cond_t &c, int clock_id)
 
 pthread_cond_t *cond_for(void *g)
 {
-    return pool_get(g_conds, g, [](pthread_cond_t &c) { init_cond(c, AX_CLOCK_REALTIME); });
+    return pool_get(g_conds, "cond", g, [](pthread_cond_t &c) { init_cond(c, AX_CLOCK_REALTIME); });
 }
 
 int axiom_cond_init(void *g, const void *attr)
 {
     int clock_id = attr ? *(const int *)attr : AX_CLOCK_REALTIME;
     pool_put(g_conds, g, [](pthread_cond_t &c) { pthread_cond_destroy(&c); });
-    pthread_cond_t *h = pool_get(g_conds, g,
+    pthread_cond_t *h = pool_get(g_conds, "cond", g,
                                 [clock_id](pthread_cond_t &c) { init_cond(c, clock_id); });
     return h ? 0 : ENOMEM;
 }
@@ -220,7 +223,7 @@ int axiom_cond_broadcast(void *g)
 // ---- rwlock ------------------------------------------------------------
 pthread_rwlock_t *rwlock_for(void *g)
 {
-    return pool_get(g_rwlocks, g, [](pthread_rwlock_t &l) { pthread_rwlock_init(&l, nullptr); });
+    return pool_get(g_rwlocks, "rwlock", g, [](pthread_rwlock_t &l) { pthread_rwlock_init(&l, nullptr); });
 }
 int axiom_rwlock_init(void *g, const void *)
 {
@@ -251,12 +254,12 @@ int axiom_rwlock_unlock(void *g)
 // ---- sem ---------------------------------------------------------------
 sem_t *sem_for(void *g)
 {
-    return pool_get(g_sems, g, [](sem_t &s) { sem_init(&s, 0, 0); });
+    return pool_get(g_sems, "sem", g, [](sem_t &s) { sem_init(&s, 0, 0); });
 }
 int axiom_sem_init(void *g, int pshared, unsigned value)
 {
     pool_put(g_sems, g, [](sem_t &s) { sem_destroy(&s); });
-    sem_t *h = pool_get(g_sems, g, [pshared, value](sem_t &s) { sem_init(&s, pshared, value); });
+    sem_t *h = pool_get(g_sems, "sem", g, [pshared, value](sem_t &s) { sem_init(&s, pshared, value); });
     return h ? 0 : ENOMEM;
 }
 int axiom_sem_destroy(void *g)

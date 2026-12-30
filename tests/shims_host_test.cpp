@@ -155,6 +155,23 @@ struct TestGuestSockaddrIn6 {
 static_assert(sizeof(TestGuestSockaddrIn) == 16, "guest sockaddr_in");
 static_assert(sizeof(TestGuestSockaddrIn6) == 28, "guest sockaddr_in6");
 
+struct TestGuestMsgHdr {
+    void *msg_name;
+    uint32_t msg_namelen;
+    uint32_t pad1;
+    struct iovec *msg_iov;
+    size_t msg_iovlen;
+    void *msg_control;
+    size_t msg_controllen;
+    int msg_flags;
+    int pad2;
+};
+struct TestMmMsgHdr {
+    TestGuestMsgHdr msg_hdr;
+    unsigned msg_len;
+};
+static_assert(sizeof(TestGuestMsgHdr) == 56, "guest msghdr test layout");
+
 struct DnsMockState {
     int calls;
     int result;
@@ -852,6 +869,17 @@ static void capture_clear()
     pthread_mutex_unlock(&g_capture_lock);
 }
 
+static void capture_copy(char *out, size_t cap)
+{
+    pthread_mutex_lock(&g_capture_lock);
+    if (cap) {
+        size_t n = g_capture_len < cap - 1 ? g_capture_len : cap - 1;
+        memcpy(out, g_capture, n);
+        out[n] = '\0';
+    }
+    pthread_mutex_unlock(&g_capture_lock);
+}
+
 static size_t count_substr(const char *hay, const char *needle)
 {
     size_t n = 0, len = strlen(needle);
@@ -919,6 +947,58 @@ static void test_thread_start_log()
     CHECK(count_substr(log, "thread exit: tid=") == 1);
     CHECK(g_alt_installed_on_worker);
     CHECK(g_alt_released_on_worker);
+}
+
+static void test_pool_logging()
+{
+    auto rw_init = sym<int (*)(void *, const void *)>("pthread_rwlock_init");
+    auto rw_destroy = sym<int (*)(void *)>("pthread_rwlock_destroy");
+    auto sem_init_fn = sym<int (*)(void *, int, unsigned)>("sem_init");
+    auto sem_destroy_fn = sym<int (*)(void *)>("sem_destroy");
+    CHECK(rw_init && rw_destroy && sem_init_fn && sem_destroy_fn);
+    if (!rw_init || !rw_destroy || !sem_init_fn || !sem_destroy_fn) return;
+
+    char log[sizeof(g_capture)];
+    constexpr int kSlots = 256;
+    constexpr size_t kStride = 64;  // guest rwlock is 56 bytes; keep aligned
+    CHECK(kStride >= AX_SIZEOF_PTHREAD_RWLOCK_T);
+    void *locks = calloc(kSlots + 1, kStride);
+    void *sems = calloc(kSlots + 1, kStride);
+    CHECK(locks && sems);
+    if (!locks || !sems) {
+        free(locks);
+        free(sems);
+        return;
+    }
+
+    shim::set_logger(capture_logger);
+    for (int i = 0; i < kSlots; ++i) {
+        int r = rw_init((char *)locks + (size_t)i * kStride, nullptr);
+        CHECK(r == 0);
+    }
+    capture_clear();
+    CHECK(rw_init((char *)locks + (size_t)kSlots * kStride, nullptr) == ENOMEM);
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "pthread side table full pool=rwlock") != nullptr);
+    CHECK(strstr(log, "capacity=256") != nullptr);
+    for (int i = 0; i < kSlots; ++i)
+        rw_destroy((char *)locks + (size_t)i * kStride);
+
+    for (int i = 0; i < kSlots; ++i) {
+        int r = sem_init_fn((char *)sems + (size_t)i * kStride, 0, 0);
+        CHECK(r == 0);
+    }
+    capture_clear();
+    CHECK(sem_init_fn((char *)sems + (size_t)kSlots * kStride, 0, 0) == ENOMEM);
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "pthread side table full pool=sem") != nullptr);
+    CHECK(strstr(log, "capacity=256") != nullptr);
+    for (int i = 0; i < kSlots; ++i)
+        sem_destroy_fn((char *)sems + (size_t)i * kStride);
+
+    shim::set_logger(nullptr);
+    free(locks);
+    free(sems);
 }
 
 static bool read_temp_file(const char *path, char *buf, size_t cap)
@@ -2351,22 +2431,6 @@ static void test_task2_cmsg()
     CHECK(gh.len == 16 && gh.level == AX_SOL_SOCKET && gh.type == 1);
 }
 
-struct TestGuestMsgHdr {
-    void *msg_name;
-    uint32_t msg_namelen;
-    uint32_t pad1;
-    struct iovec *msg_iov;
-    size_t msg_iovlen;
-    void *msg_control;
-    size_t msg_controllen;
-    int msg_flags;
-    int pad2;
-};
-struct TestMmMsgHdr {
-    TestGuestMsgHdr msg_hdr;
-    unsigned msg_len;
-};
-static_assert(sizeof(TestGuestMsgHdr) == 56, "guest msghdr test layout");
 
 static void test_task2_socket_behavior()
 {
@@ -2673,6 +2737,7 @@ int main()
     test_pthread();
     test_process_wide_canary();
     test_thread_start_log();
+    test_pool_logging();
     test_exit_logging();
     test_signal_shim_logging();
     test_stack_chk_fail_log();
