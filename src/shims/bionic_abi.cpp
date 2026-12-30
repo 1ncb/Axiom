@@ -613,9 +613,12 @@ int socket_level_to_host(int g)
 // PS4/FreeBSD kernel socket option numbers.  OpenOrbis's <sys/socket.h>
 // already uses FreeBSD's SO_* numbers, but its <netinet/in.h> and
 // <netinet/tcp.h> carry Linux option numbers.  ps4-kit's overlay confirms
-// the SO_* set and IPV6_V6ONLY=27; only mappings backed by that evidence (or
-// the Linux-compatible TCP_NODELAY=1) are forwarded.  Unknown options return
-// -1 so the caller fails with a logged ENOPROTOOPT instead of passing a
+// the SO_* set and IPV6_V6ONLY=27.  The PS4 kernel's TCP keepalive numbers
+// are the FreeBSD 9.3 kernel numbers from sys/netinet/tcp.h (TCP_KEEPIDLE=256,
+// TCP_KEEPINTVL=512, TCP_KEEPCNT=1024); OpenOrbis/orbis-compat headers expose
+// Linux's 4/5/6 instead.  Only mappings backed by this evidence (or the
+// Linux-compatible TCP_NODELAY=1) are forwarded.  Unknown options return -1
+// so the caller fails with a logged ENOPROTOOPT instead of passing a raw
 // Linux option number to the FreeBSD-shaped kernel.
 int ps4_socket_optname_to_kernel(int guest_level, int guest_opt)
 {
@@ -643,8 +646,13 @@ int ps4_socket_optname_to_kernel(int guest_level, int guest_opt)
         }
     }
     if (guest_level == AX_IPPROTO_TCP) {
-        if (guest_opt == AX_TCP_NODELAY) return 1;
-        return -1;
+        switch (guest_opt) {
+        case AX_TCP_NODELAY: return 1;
+        case AX_TCP_KEEPIDLE: return 256;   // FreeBSD TCP_KEEPIDLE
+        case AX_TCP_KEEPINTVL: return 512;  // FreeBSD TCP_KEEPINTVL
+        case AX_TCP_KEEPCNT: return 1024;   // FreeBSD TCP_KEEPCNT
+        default: return -1;
+        }
     }
     if (guest_level == AX_IPPROTO_IPV6) {
         // PS4 kernel uses FreeBSD's IPV6_V6ONLY=27 (ps4-kit overlay); guest
@@ -726,6 +734,12 @@ int socket_optname_to_host(int guest_level, int g)
 #endif
 #ifdef TCP_KEEPIDLE
         if (g == AX_TCP_KEEPIDLE) return TCP_KEEPIDLE;
+#endif
+#ifdef TCP_KEEPINTVL
+        if (g == AX_TCP_KEEPINTVL) return TCP_KEEPINTVL;
+#endif
+#ifdef TCP_KEEPCNT
+        if (g == AX_TCP_KEEPCNT) return TCP_KEEPCNT;
 #endif
     }
     return -1;

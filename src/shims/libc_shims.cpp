@@ -810,10 +810,26 @@ int axiom_statvfs(const char *path, void *out)
 
 int axiom_fcntl(int fd, int cmd, ...)
 {
-    va_list ap;
-    va_start(ap, cmd);
-    long arg = va_arg(ap, long);
-    va_end(ap);
+    // Bionic/glibc declare fcntl variadic; callers omit the third argument for
+    // pure getter commands.  Do not read a register that was never passed.
+    long arg = 0;
+    switch (cmd) {
+    case AX_F_GETFD:
+    case AX_F_GETFL:
+    case AX_F_GETOWN:
+    case AX_F_GETSIG:
+    case AX_F_GETPIPE_SZ:
+    case AX_F_GET_SEALS:
+        break;
+    default: {
+        va_list ap;
+        va_start(ap, cmd);
+        arg = va_arg(ap, long);
+        va_end(ap);
+        break;
+    }
+    }
+    long guest_arg = arg;
 
 #if defined(F_DUPFD) && defined(F_SETFD)
     if (cmd == AX_F_DUPFD_CLOEXEC) {
@@ -822,14 +838,22 @@ int axiom_fcntl(int fd, int cmd, ...)
         int r = ::fcntl(fd, F_DUPFD, arg);
         if (r < 0) {
             detail::capture_errno();
+            int err = *detail::guest_errno();
+            detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=-1 errno=%d",
+                         fd, cmd, (unsigned long)guest_arg, err);
             return -1;
         }
         if (::fcntl(r, F_SETFD, FD_CLOEXEC) < 0) {
             int saved = errno;
             ::close(r);
             *detail::guest_errno() = detail::errno_to_guest(saved);
+            detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=-1 errno=%d",
+                         fd, cmd, (unsigned long)guest_arg,
+                         *detail::guest_errno());
             return -1;
         }
+        detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=%d errno=0",
+                     fd, cmd, (unsigned long)guest_arg, r);
         return r;
     }
 #endif
@@ -840,6 +864,8 @@ int axiom_fcntl(int fd, int cmd, ...)
         if (detail::log_once(key))
             detail::logf("fcntl: guest command %d not translated", cmd);
         *detail::guest_errno() = AX_EINVAL;
+        detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=-1 errno=%d",
+                     fd, cmd, (unsigned long)guest_arg, AX_EINVAL);
         return -1;
     }
 #ifdef F_GETLK
@@ -850,6 +876,8 @@ int axiom_fcntl(int fd, int cmd, ...)
             detail::logf("fcntl: file locks (guest cmd %d) deferred to Phase 5",
                          cmd);
         *detail::guest_errno() = AX_ENOSYS;
+        detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=-1 errno=%d",
+                     fd, cmd, (unsigned long)guest_arg, AX_ENOSYS);
         return -1;
     }
 #endif
@@ -859,11 +887,16 @@ int axiom_fcntl(int fd, int cmd, ...)
     int r = ::fcntl(fd, hcmd, arg);
     if (r < 0) {
         detail::capture_errno();
-        return r;
+        int err = *detail::guest_errno();
+        detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=-1 errno=%d",
+                     fd, cmd, (unsigned long)guest_arg, err);
+        return -1;
     }
 #ifdef F_GETFL
     if (hcmd == F_GETFL) r = detail::open_flags_to_guest(r);
 #endif
+    detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=%d errno=0",
+                 fd, cmd, (unsigned long)guest_arg, r);
     return r;
 }
 
@@ -879,19 +912,26 @@ int axiom_ioctl(int fd, unsigned long req, ...)
     if (req == AX_FIONBIO) {
         if (!arg) {
             *detail::guest_errno() = AX_EFAULT;
+            detail::logf("ioctl fd=%d req=0x%lx result=-1 errno=%d",
+                         fd, req, AX_EFAULT);
             return -1;
         }
         int on = *(const int *)arg != 0;
         int fl = ::fcntl(fd, F_GETFL, 0);
         if (fl < 0) {
             detail::capture_errno();
+            detail::logf("ioctl fd=%d req=0x%lx result=-1 errno=%d",
+                         fd, req, *detail::guest_errno());
             return -1;
         }
         int nr = on ? (fl | O_NONBLOCK) : (fl & ~O_NONBLOCK);
         if (::fcntl(fd, F_SETFL, nr) < 0) {
             detail::capture_errno();
+            detail::logf("ioctl fd=%d req=0x%lx result=-1 errno=%d",
+                         fd, req, *detail::guest_errno());
             return -1;
         }
+        detail::logf("ioctl fd=%d req=0x%lx result=0 errno=0", fd, req);
         return 0;
     }
 
@@ -925,6 +965,8 @@ int axiom_ioctl(int fd, unsigned long req, ...)
         if (detail::log_once(key))
             detail::logf("ioctl: request 0x%lx unsupported on Orbis", req);
         *detail::guest_errno() = AX_ENOTTY;
+        detail::logf("ioctl fd=%d req=0x%lx result=-1 errno=%d",
+                     fd, req, AX_ENOTTY);
         return -1;
     }
 #endif
@@ -934,10 +976,18 @@ int axiom_ioctl(int fd, unsigned long req, ...)
         if (detail::log_once(key))
             detail::logf("ioctl: request 0x%lx deferred to Phase 5", req);
         *detail::guest_errno() = AX_ENOTTY;
+        detail::logf("ioctl fd=%d req=0x%lx result=-1 errno=%d",
+                     fd, req, AX_ENOTTY);
         return -1;
     }
     int r = ::ioctl(fd, hreq, arg);
-    if (r < 0) detail::capture_errno();
+    if (r < 0) {
+        detail::capture_errno();
+        detail::logf("ioctl fd=%d req=0x%lx result=-1 errno=%d",
+                     fd, req, *detail::guest_errno());
+        return -1;
+    }
+    detail::logf("ioctl fd=%d req=0x%lx result=%d errno=0", fd, req, r);
     return r;
 }
 
@@ -950,8 +1000,12 @@ ssize_t axiom_writev(int fd, const struct iovec *iov, int iovcnt)
 
 int axiom_poll(struct pollfd *fds, nfds_t nfds, int timeout)
 {
+    int saved_guest = *detail::guest_errno();
+    int first_fd = (fds && nfds > 0) ? fds[0].fd : -1;
     if (nfds > 0 && !fds) {
         *detail::guest_errno() = AX_EFAULT;
+        detail::logf("poll nfds=%zu fd0=%d timeout=%d result=-1 errno=%d",
+                     (size_t)nfds, first_fd, timeout, AX_EFAULT);
         return -1;
     }
     short stack_req[64];
@@ -960,6 +1014,8 @@ int axiom_poll(struct pollfd *fds, nfds_t nfds, int timeout)
         req = (short *)malloc((size_t)nfds * sizeof(short));
         if (!req) {
             *detail::guest_errno() = AX_ENOMEM;
+            detail::logf("poll nfds=%zu fd0=%d timeout=%d result=-1 errno=%d",
+                         (size_t)nfds, first_fd, timeout, AX_ENOMEM);
             return -1;
         }
     }
@@ -972,7 +1028,10 @@ int axiom_poll(struct pollfd *fds, nfds_t nfds, int timeout)
         int saved = errno;
         for (nfds_t i = 0; i < nfds; ++i) fds[i].events = req[i];
         if (req != stack_req) free(req);
-        *detail::guest_errno() = detail::errno_to_guest(saved);
+        int guest_err = detail::errno_to_guest(saved);
+        *detail::guest_errno() = guest_err;
+        detail::logf("poll nfds=%zu fd0=%d timeout=%d result=-1 errno=%d",
+                     (size_t)nfds, first_fd, timeout, guest_err);
         return -1;
     }
     for (nfds_t i = 0; i < nfds; ++i) {
@@ -981,6 +1040,9 @@ int axiom_poll(struct pollfd *fds, nfds_t nfds, int timeout)
         fds[i].revents = detail::poll_events_to_guest(revents, req[i]);
     }
     if (req != stack_req) free(req);
+    detail::logf("poll nfds=%zu fd0=%d timeout=%d result=%d errno=0",
+                 (size_t)nfds, first_fd, timeout, r);
+    *detail::guest_errno() = saved_guest;
     return r;
 }
 

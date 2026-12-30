@@ -1370,6 +1370,127 @@ static void test_network_call_logging()
     if (tcp >= 0) close_fn(tcp);
 }
 
+static void test_libc_call_logging()
+{
+    int *ge = shim::detail::guest_errno();
+    auto pipe_fn = sym<int (*)(int *)>("pipe");
+    auto close_fn = sym<int (*)(int)>("close");
+    auto write_fn = sym<ssize_t (*)(int, const void *, size_t)>("write");
+    auto fcntl_fn = sym<int (*)(int, int, ...)>("fcntl");
+    auto ioctl_fn = sym<int (*)(int, unsigned long, ...)>("ioctl");
+    auto poll_fn = sym<int (*)(struct pollfd *, nfds_t, int)>("poll");
+    CHECK(pipe_fn && close_fn && write_fn && fcntl_fn && ioctl_fn && poll_fn);
+    if (!pipe_fn || !close_fn || !write_fn || !fcntl_fn || !ioctl_fn ||
+        !poll_fn)
+        return;
+
+    char log[sizeof(g_capture)];
+    char expect[256];
+    shim::set_logger(capture_logger);
+
+    int p[2] = {-1, -1};
+    CHECK(pipe_fn(p) == 0);
+    if (p[0] >= 0) {
+        // fcntl success and failure are logged per call.
+        capture_clear();
+        CHECK(fcntl_fn(p[0], AX_F_SETFL, AX_O_NONBLOCK) == 0);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "fcntl fd=%d cmd=%d arg=0x%lx result=0 errno=0",
+                 p[0], AX_F_SETFL, (unsigned long)AX_O_NONBLOCK);
+        CHECK(strstr(log, expect) != nullptr);
+
+        capture_clear();
+        CHECK(fcntl_fn(p[0], AX_F_SETFL, 0) == 0);
+        capture_clear();
+        *ge = 0;
+        CHECK(fcntl_fn(p[0], 0x7ffffff, 0) == -1);
+        CHECK(*ge == AX_EINVAL);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "fcntl fd=%d cmd=%d arg=0x0 result=-1 errno=%d",
+                 p[0], 0x7ffffff, AX_EINVAL);
+        CHECK(strstr(log, expect) != nullptr);
+
+        capture_clear();
+        CHECK(fcntl_fn(-1, AX_F_GETFL) == -1);
+        CHECK(*ge == AX_EBADF);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "fcntl fd=-1 cmd=%d arg=0x0 result=-1 errno=%d",
+                 AX_F_GETFL, AX_EBADF);
+        CHECK(strstr(log, expect) != nullptr);
+
+        // ioctl FIONBIO emulation (success and EFAULT) logs per call.
+        int on = 1;
+        capture_clear();
+        CHECK(ioctl_fn(p[0], AX_FIONBIO, &on) == 0);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "ioctl fd=%d req=0x%lx result=0 errno=0",
+                 p[0], (unsigned long)AX_FIONBIO);
+        CHECK(strstr(log, expect) != nullptr);
+        on = 0;
+        CHECK(ioctl_fn(p[0], AX_FIONBIO, &on) == 0);
+        capture_clear();
+        *ge = 0;
+        CHECK(ioctl_fn(p[0], AX_FIONBIO, nullptr) == -1);
+        CHECK(*ge == AX_EFAULT);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "ioctl fd=%d req=0x%lx result=-1 errno=%d",
+                 p[0], (unsigned long)AX_FIONBIO, AX_EFAULT);
+        CHECK(strstr(log, expect) != nullptr);
+
+        const char c = 'q';
+        CHECK(write_fn(p[1], &c, 1) == 1);
+        int avail = -1;
+        capture_clear();
+        CHECK(ioctl_fn(p[0], AX_FIONREAD, &avail) == 0);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "ioctl fd=%d req=0x%lx result=0 errno=0",
+                 p[0], (unsigned long)AX_FIONREAD);
+        CHECK(strstr(log, expect) != nullptr);
+        CHECK(avail == 1);
+
+        // poll translates events and logs every call, including errors.
+        struct pollfd pfd;
+        pfd.fd = p[0];
+        pfd.events = AX_POLLIN;
+        pfd.revents = 0;
+        capture_clear();
+        CHECK(poll_fn(&pfd, 1, 100) == 1);
+        CHECK((pfd.revents & AX_POLLIN) != 0);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "poll nfds=1 fd0=%d timeout=100 result=1 errno=0", p[0]);
+        CHECK(strstr(log, expect) != nullptr);
+
+        capture_clear();
+        *ge = 0;
+        CHECK(poll_fn(nullptr, 1, 0) == -1);
+        CHECK(*ge == AX_EFAULT);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "poll nfds=1 fd0=-1 timeout=0 result=-1 errno=%d", AX_EFAULT);
+        CHECK(strstr(log, expect) != nullptr);
+
+        capture_clear();
+        *ge = 0;
+        CHECK(poll_fn(&pfd, 0, 0) == 0);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "poll nfds=0 fd0=-1 timeout=0 result=0 errno=0");
+        CHECK(strstr(log, expect) != nullptr);
+
+        close_fn(p[0]);
+        close_fn(p[1]);
+    }
+
+    shim::set_logger(nullptr);
+}
+
 static void test_pool_logging()
 {
     auto rw_init = sym<int (*)(void *, const void *)>("pthread_rwlock_init");
@@ -2687,6 +2808,26 @@ static void test_task2_abi_helpers()
                                                      AX_SO_RCVTIMEO) == 0x1006);
     CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_TCP,
                                                      AX_TCP_NODELAY) == 1);
+    // Guest/Linux keepalive names 4/5/6 map to the FreeBSD-shaped PS4 kernel
+    // values from sys/netinet/tcp.h: 256/512/1024.
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_TCP,
+                                                     AX_TCP_KEEPIDLE) == 256);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_TCP,
+                                                     AX_TCP_KEEPINTVL) == 512);
+    CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_TCP,
+                                                     AX_TCP_KEEPCNT) == 1024);
+#ifdef TCP_KEEPIDLE
+    CHECK(shim::detail::socket_optname_to_host(AX_IPPROTO_TCP,
+                                               AX_TCP_KEEPIDLE) == TCP_KEEPIDLE);
+#endif
+#ifdef TCP_KEEPINTVL
+    CHECK(shim::detail::socket_optname_to_host(AX_IPPROTO_TCP,
+                                               AX_TCP_KEEPINTVL) == TCP_KEEPINTVL);
+#endif
+#ifdef TCP_KEEPCNT
+    CHECK(shim::detail::socket_optname_to_host(AX_IPPROTO_TCP,
+                                               AX_TCP_KEEPCNT) == TCP_KEEPCNT);
+#endif
     CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_IPV6, 26) == 27);
     CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_SOL_SOCKET, 16) == -1);
     CHECK(shim::detail::ps4_socket_optname_to_kernel(AX_IPPROTO_IP, AX_IP_TOS) ==
@@ -2968,6 +3109,25 @@ static void test_task2_socket_behavior()
     CHECK(writev_fn(-1, &iov, 1) == -1);
     CHECK(*ge == AX_EBADF);
 
+    // Keepalive options are translated to host/PS4 values and work on a TCP
+    // socket (never faked as success); unsupported options still fail.
+    int ktcp = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+    CHECK(ktcp >= 0);
+    if (ktcp >= 0) {
+        int kval = 10;
+        CHECK(setsockopt_fn(ktcp, AX_IPPROTO_TCP, AX_TCP_KEEPIDLE, &kval,
+                            sizeof(kval)) == 0);
+        CHECK(setsockopt_fn(ktcp, AX_IPPROTO_TCP, AX_TCP_KEEPINTVL, &kval,
+                            sizeof(kval)) == 0);
+        CHECK(setsockopt_fn(ktcp, AX_IPPROTO_TCP, AX_TCP_KEEPCNT, &kval,
+                            sizeof(kval)) == 0);
+        *ge = 0;
+        CHECK(setsockopt_fn(ktcp, AX_IPPROTO_TCP, 30, &kval,
+                            sizeof(kval)) == -1);
+        CHECK(*ge == AX_ENOPROTOOPT);
+        close_fn(ktcp);
+    }
+
     // Socket options: known options go through; unmapped/unsupported ones
     // fail with ENOPROTOOPT instead of passing Linux option numbers.
     int tcp = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
@@ -3159,6 +3319,7 @@ int main()
     test_process_wide_canary();
     test_thread_start_log();
     test_network_call_logging();
+    test_libc_call_logging();
     test_pool_logging();
     test_exit_logging();
     test_signal_shim_logging();
