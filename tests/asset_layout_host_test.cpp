@@ -159,6 +159,18 @@ int main()
             CHECK(strstr(err, "st_mode=0x") != nullptr);
             CHECK(strstr(err, "st_size=") != nullptr);
             CHECK(strstr(err, "isreg=0") != nullptr);
+            // Console diagnostics: ids, independent open() result, and each
+            // parent directory's stat/mode.  Never changes the failure policy.
+            CHECK(strstr(err, "uid=") != nullptr);
+            CHECK(strstr(err, "euid=") != nullptr);
+            CHECK(strstr(err, "gid=") != nullptr);
+            CHECK(strstr(err, "egid=") != nullptr);
+            CHECK(strstr(err, "open_rc=-1") != nullptr);
+            CHECK(strstr(err, "open_errno=") != nullptr);
+            CHECK(strstr(err, "parents=[.") != nullptr);
+            CHECK(strstr(err, "mode=0x") != nullptr);
+            CHECK(strstr(err, missing_assets) != nullptr);
+            CHECK(strstr(err, "; ") != nullptr);
             CHECK(read_text(dst, content, sizeof(content)));
             CHECK(strcmp(content, "KEEP") == 0);
             char tmp_path[560];
@@ -188,6 +200,35 @@ int main()
             CHECK(strstr(err, "isreg=0") != nullptr);
             CHECK(read_text(dst, content, sizeof(content)));
             CHECK(strcmp(content, "KEEP") == 0);
+
+            // Permission-denied parent: the diagnostic shows EACCES on the
+            // locked directory and open()'s independent errno.  Skip when the
+            // test happens to run as root, which bypasses directory modes.
+            if (geteuid() != 0) {
+                char deny_assets[512], deny_ssl[512], deny_src[512];
+                snprintf(deny_assets, sizeof(deny_assets), "%s/deny-assets",
+                         root);
+                snprintf(deny_ssl, sizeof(deny_ssl), "%s/ssl", deny_assets);
+                snprintf(deny_src, sizeof(deny_src), "%s/cacert.pem",
+                         deny_ssl);
+                CHECK(mkdir(deny_assets, 0700) == 0);
+                CHECK(mkdir(deny_ssl, 0700) == 0);
+                CHECK(write_text(deny_src, "CERT\n"));
+                CHECK(chmod(deny_ssl, 0000) == 0);
+                err[0] = '\0';
+                CHECK(!install_ca_bundle(deny_assets, files,
+                                         out_src, sizeof(out_src),
+                                         out_dst, sizeof(out_dst),
+                                         err, sizeof(err)));
+                CHECK(strstr(err, "stat_rc=-1 errno=") != nullptr);
+                CHECK(strstr(err, "open_rc=-1") != nullptr);
+                CHECK(strstr(err, deny_ssl) != nullptr);
+                CHECK(strstr(err, "mode=0x") != nullptr);
+                CHECK(chmod(deny_ssl, 0700) == 0);
+                unlink(deny_src);
+                rmdir(deny_ssl);
+                rmdir(deny_assets);
+            }
 
             unlink(dst);
             rmdir(dst_ssl);

@@ -468,7 +468,7 @@ int main(void)
         // <filesDir>/exe/ssl/cacert.pem; the native engine passes that path to
         // CURLOPT_CAINFO.  Axiom does not run ART/Kotlin, so mirror that copy
         // here before the engine initializes HTTP/TLS.
-        char ca_src[512], ca_dst[512], ca_err[512];
+        char ca_src[512], ca_dst[512], ca_err[1024];
         if (axiom::install_ca_bundle(assets.root, FILESDIR,
                                      ca_src, sizeof(ca_src),
                                      ca_dst, sizeof(ca_dst),

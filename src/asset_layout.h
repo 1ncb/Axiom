@@ -12,11 +12,13 @@
 #define AXIOM_ASSET_LAYOUT_H
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace axiom {
 
@@ -82,6 +84,74 @@ inline void set_ca_error(char *err, size_t err_size, const char *fmt, ...)
     va_end(ap);
 }
 
+inline void append_ca_error(char *err, size_t err_size, size_t *off,
+                             const char *fmt, ...)
+{
+    if (!err || err_size == 0 || !off || *off >= err_size - 1) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(err + *off, err_size - *off, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    size_t left = err_size - *off;
+    *off += (size_t)n < left ? (size_t)n : left - 1;
+}
+
+// Append the diagnostic context needed to tell why stat/open failed on the
+// console: effective uid, the mode/stat result of every parent directory,
+// and an independent open() attempt.  This never changes certificate policy;
+// install_ca_bundle() still fails loudly if the bundle cannot be read.
+inline void append_ca_source_context(char *err, size_t err_size, size_t *off,
+                                     const char *src, int open_rc,
+                                     int open_errno)
+{
+    append_ca_error(err, err_size, off,
+                    " uid=%u euid=%u gid=%u egid=%u open_rc=%d open_errno=%d",
+                    (unsigned)getuid(), (unsigned)geteuid(),
+                    (unsigned)getgid(), (unsigned)getegid(), open_rc,
+                    open_errno);
+
+    char parent[512];
+    snprintf(parent, sizeof(parent), "%s", src ? src : "");
+    const char *last_slash = strrchr(parent, '/');
+    if (!last_slash) return;
+    size_t last = (size_t)(last_slash - parent);
+    append_ca_error(err, err_size, off, " parents=[");
+
+    char prev[512];
+    prev[0] = '\0';
+    bool first = true;
+    auto add_dir = [&](const char *path, size_t len) {
+        char dir[512];
+        if (len >= sizeof(dir)) len = sizeof(dir) - 1;
+        memcpy(dir, path, len);
+        dir[len] = '\0';
+        if (strcmp(dir, prev) == 0) return;
+        snprintf(prev, sizeof(prev), "%s", dir);
+        struct stat pst;
+        memset(&pst, 0, sizeof(pst));
+        errno = 0;
+        int rc = stat(dir, &pst);
+        int perr = errno;
+        append_ca_error(err, err_size, off,
+                        "%s%s mode=0x%08x uid=%u gid=%u rc=%d errno=%d",
+                        first ? "" : "; ", dir, (unsigned int)pst.st_mode,
+                        (unsigned)pst.st_uid, (unsigned)pst.st_gid, rc, perr);
+        first = false;
+    };
+
+    if (parent[0] == '/') {
+        add_dir("/", 1);
+        for (size_t i = 1; i <= last; ++i)
+            if (parent[i] == '/') add_dir(parent, i);
+    } else {
+        add_dir(".", 1);
+        for (size_t i = 0; i <= last; ++i)
+            if (parent[i] == '/') add_dir(parent, i);
+    }
+    append_ca_error(err, err_size, off, "]");
+}
+
 inline bool ensure_dir(const char *path, char *err, size_t err_size)
 {
     struct stat st;
@@ -127,10 +197,22 @@ inline bool install_ca_bundle(const char *assets_root, const char *files_dir,
         set_ca_error(err_out, err_out_size,
                      "source %s missing or not a regular file "
                      "(stat_rc=%d errno=%d st_mode=0x%08x st_size=%lld "
-                     "isreg=%d)",
+                     "isreg=%d",
                      src, src_stat_rc, src_stat_errno,
                      (unsigned int)st.st_mode, (long long)st.st_size,
                      src_is_regular ? 1 : 0);
+        errno = 0;
+        int open_rc = open(src, O_RDONLY);
+        int open_errno = open_rc < 0 ? errno : 0;
+        if (open_rc >= 0) close(open_rc);
+        size_t off = err_out ? strlen(err_out) : 0;
+        if (off > 0 && off < err_out_size - 1 && err_out[off - 1] == ')') {
+            err_out[off - 1] = '\0';
+            --off;
+        }
+        append_ca_source_context(err_out, err_out_size, &off, src, open_rc,
+                                 open_errno);
+        append_ca_error(err_out, err_out_size, &off, ")");
         return false;
     }
 
