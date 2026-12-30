@@ -401,15 +401,22 @@ static void init_observer(axiom::Module *m, size_t index, size_t count, void *fn
 {
     (void)user;
     if (!fn) {
-        // After the loader fix this cannot happen; keep it visible if it does.
-        NOTE("ctor %s %zu/%zu SKIP (null slot)", axiom::module_name(m), index + 1,
-             count);
+        // After the loader fix this cannot happen; failures stay visible.
+        NOTE("ctor %s %zu/%zu FAILED (null slot)", axiom::module_name(m),
+             index + 1, count);
         return;
     }
     uintptr_t base = axiom::module_base(m);
-    NOTE("ctor %s %zu/%zu fn=%p %s+0x%llx", axiom::module_name(m), index + 1,
-         count, fn, axiom::module_name(m),
-         (unsigned long long)((uintptr_t)fn - base));
+    char b[180];
+    snprintf(b, sizeof(b), "ctor %s %zu/%zu fn=%p %s+0x%llx",
+             axiom::module_name(m), index + 1, count, fn,
+             axiom::module_name(m),
+             (unsigned long long)((uintptr_t)fn - base));
+    // Constructors are proven; do not emit one console log line each.  Keep
+    // the crash breadcrumb, heartbeat step and signal ring on the current one.
+    hb_step(b);
+    axiom::signal_guard_note(b);
+    axiom_log_breadcrumb(b);
 }
 
 static void *exported(axiom::Module *m, const char *name)
@@ -596,11 +603,15 @@ int main(void)
 
     NOTE("step 2: run all constructors");
     for (size_t i = 0; i < g_loaded_count; ++i) {
-        axiom_log("P4 initializers for %s", g_loaded_names[i]);
+        axiom_log("P4 initializers start %s", g_loaded_names[i]);
         axiom::InitStats st = {0, 0, 0};
-        axiom::run_initializers(g_loaded[i], init_observer, nullptr, &st);
+        bool ran = axiom::run_initializers(g_loaded[i], init_observer, nullptr,
+                                           &st);
         axiom_log("P4 initializers %s: entries=%zu called=%zu skipped=%zu",
                   g_loaded_names[i], st.entries, st.called, st.skipped);
+        if (!ran || st.skipped != 0)
+            axiom_log("P4 initializers %s FAILED: ran=%d skipped=%zu",
+                      g_loaded_names[i], ran ? 1 : 0, st.skipped);
         axiom::protect_relro(g_loaded[i]);
     }
 

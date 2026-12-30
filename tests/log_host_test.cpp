@@ -212,6 +212,11 @@ int main()
     g_screen_calls.store(0, std::memory_order_relaxed);
     axiom_log_set_screen(screen_cb);
     axiom_log_step("host step");
+    // Quiet breadcrumb updates last_step.txt only: no log line, no screen
+    // callback, no line counter change (used per constructor).
+    axiom_log_breadcrumb("quiet breadcrumb");
+    CHECK(axlog_lines == (unsigned)(kThreads * (kItersA + kItersB)) + 2);
+    CHECK(g_screen_calls.load() == 1);
     axiom_log_result("PASS", "key=value", nullptr);
     CHECK(g_screen_calls.load() == 6);
 

@@ -244,13 +244,9 @@ static void axiom_log_set_screen(axiom_log_screen_fn fn)
     pthread_mutex_unlock(&axlog_mutex);
 }
 
-/* Progress marker: one log line + last_step.txt (crash breadcrumb) + screen. */
-static void axiom_log_step(const char *step)
+/* Caller holds axlog_mutex.  Crash breadcrumb only; no log/UDP/screen. */
+static void axlog_write_last_step_locked(const char *step)
 {
-    char line[320];
-    snprintf(line, sizeof(line), "STEP: %s", step);
-
-    pthread_mutex_lock(&axlog_mutex);
     FILE *f = fopen("/data/axiom/logs/last_step.txt", "w");
     if (f) {
         fprintf(f, "%s\n", step);
@@ -258,7 +254,27 @@ static void axiom_log_step(const char *step)
         fsync(fileno(f)); /* best effort */
         fclose(f);
     }
+}
 
+/* Quiet progress breadcrumb: updates last_step.txt without emitting a P4.log
+ * line.  Used for high-frequency locations (every constructor) so a crash
+ * still has an exact lp64 offset without flooding the console log. */
+static void axiom_log_breadcrumb(const char *step)
+{
+    if (!step) return;
+    pthread_mutex_lock(&axlog_mutex);
+    axlog_write_last_step_locked(step);
+    pthread_mutex_unlock(&axlog_mutex);
+}
+
+/* Progress marker: one log line + last_step.txt (crash breadcrumb) + screen. */
+static void axiom_log_step(const char *step)
+{
+    char line[320];
+    snprintf(line, sizeof(line), "STEP: %s", step);
+
+    pthread_mutex_lock(&axlog_mutex);
+    axlog_write_last_step_locked(step);
     axlog_emit_locked(line, 0);
     axiom_log_screen_fn screen = axlog_screen;
     pthread_mutex_unlock(&axlog_mutex);
