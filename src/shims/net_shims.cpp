@@ -263,6 +263,84 @@ static void host_to_guest_addr(const struct sockaddr *h, socklen_t hlen,
 }
 
 // ----------------------------------------------------------------------
+// Bounded, payload-free call logging
+// ----------------------------------------------------------------------
+constexpr size_t kLogNameMax = 96;
+constexpr size_t kLogServiceMax = 32;
+
+void sanitize_log_text(char *out, size_t cap, const char *in, size_t max_chars)
+{
+    if (!out || cap == 0) return;
+    if (!in) {
+        snprintf(out, cap, "none");
+        return;
+    }
+    size_t limit = cap - 1;
+    if (limit > max_chars) limit = max_chars;
+    size_t i = 0;
+    for (; i < limit && in[i] != '\0'; ++i) {
+        unsigned char c = (unsigned char)in[i];
+        out[i] = (c >= 0x20 && c <= 0x7e) ? (char)c : '?';
+    }
+    out[i] = '\0';
+}
+
+void format_guest_addr(char *out, size_t cap, const void *addr, socklen_t len)
+{
+    if (!out || cap == 0) return;
+    if (!addr || len < (socklen_t)sizeof(uint16_t)) {
+        snprintf(out, cap, "none");
+        return;
+    }
+    uint16_t fam = 0;
+    memcpy(&fam, addr, sizeof(fam));
+    if (fam == AX_AF_INET && len >= (socklen_t)sizeof(GuestIn)) {
+        const GuestIn *in = (const GuestIn *)addr;
+        char ip[INET_ADDRSTRLEN];
+        if (::inet_ntop(AF_INET, &in->addr, ip, sizeof(ip)))
+            snprintf(out, cap, "v4=%s:%u", ip, (unsigned)ntohs(in->port));
+        else
+            snprintf(out, cap, "v4=?");
+        return;
+    }
+    if (fam == AX_AF_INET6 && len >= (socklen_t)sizeof(GuestIn6)) {
+        const GuestIn6 *in = (const GuestIn6 *)addr;
+        char ip[INET6_ADDRSTRLEN];
+        if (::inet_ntop(AF_INET6, in->addr, ip, sizeof(ip)))
+            snprintf(out, cap, "v6=[%s]:%u", ip, (unsigned)ntohs(in->port));
+        else
+            snprintf(out, cap, "v6=[?]");
+        return;
+    }
+    if (fam == AX_AF_UNIX && len >= 2) {
+        const GuestUn *un = (const GuestUn *)addr;
+        size_t n = (size_t)(len - 2);
+        if (n > sizeof(un->path)) n = sizeof(un->path);
+        char path[sizeof(un->path) + 1];
+        memcpy(path, un->path, n);
+        path[n] = '\0';
+        char safe[97];
+        sanitize_log_text(safe, sizeof(safe), path, 96);
+        snprintf(out, cap, "unix=%s", safe);
+        return;
+    }
+    snprintf(out, cap, "family=%u", (unsigned)fam);
+}
+
+size_t iov_total_len(const struct iovec *iov, size_t cnt)
+{
+    if (!iov) return 0;
+    size_t limit = cnt > 1024 ? 1024 : cnt;
+    size_t total = 0;
+    for (size_t i = 0; i < limit; ++i) {
+        size_t n = iov[i].iov_len;
+        if (total > (size_t)-1 - n) return (size_t)-1;
+        total += n;
+    }
+    return total;
+}
+
+// ----------------------------------------------------------------------
 // socket(2) wrappers
 // ----------------------------------------------------------------------
 int host_socket(int domain, int type, int protocol)
@@ -273,67 +351,110 @@ int host_socket(int domain, int type, int protocol)
 
 int axiom_socket(int domain, int type, int protocol)
 {
+    int saved = *detail::guest_errno();
     int r = host_socket(domain, type, protocol);
     if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    detail::logf("net: socket domain=%d type=%d proto=%d result=%d errno=%d",
+                 domain, type, protocol, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
 int axiom_socketpair(int domain, int type, int protocol, int sv[2])
 {
+    int saved = *detail::guest_errno();
     int r = ::socketpair(detail::socket_family_to_host(domain),
                          detail::socket_type_to_host(type), protocol, sv);
     if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    char fds[48];
+    if (r == 0 && sv)
+        snprintf(fds, sizeof(fds), "%d,%d", sv[0], sv[1]);
+    else
+        snprintf(fds, sizeof(fds), "none");
+    detail::logf("net: socketpair domain=%d type=%d proto=%d result=%d errno=%d "
+                 "fds=%s",
+                 domain, type, protocol, r, err, fds);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
 int axiom_bind(int fd, const struct sockaddr *addr, socklen_t len)
 {
+    char a[128];
+    format_guest_addr(a, sizeof(a), addr, len);
+    int saved = *detail::guest_errno();
     struct sockaddr_storage ss;
     socklen_t sl = 0;
     guest_to_host_addr(addr, len, &ss, &sl);
     int r = ::bind(fd, (struct sockaddr *)&ss, sl);
     if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    detail::logf("net: bind fd=%d addr=%s result=%d errno=%d", fd, a, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
 int axiom_connect(int fd, const struct sockaddr *addr, socklen_t len)
 {
+    char a[128];
+    format_guest_addr(a, sizeof(a), addr, len);
+    int saved = *detail::guest_errno();
     struct sockaddr_storage ss;
     socklen_t sl = 0;
     guest_to_host_addr(addr, len, &ss, &sl);
     int r = ::connect(fd, (struct sockaddr *)&ss, sl);
     if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    detail::logf("net: connect fd=%d addr=%s result=%d errno=%d", fd, a, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
 int axiom_listen(int fd, int backlog)
 {
+    int saved = *detail::guest_errno();
     int r = ::listen(fd, backlog);
     if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    detail::logf("net: listen fd=%d backlog=%d result=%d errno=%d",
+                 fd, backlog, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
 int axiom_accept(int fd, struct sockaddr *addr, socklen_t *len)
 {
+    int saved = *detail::guest_errno();
     struct sockaddr_storage ss;
     socklen_t sl = sizeof(ss);
     int r = ::accept(fd, addr ? (struct sockaddr *)&ss : nullptr,
                      addr ? &sl : nullptr);
-    if (r < 0) {
-        detail::capture_errno();
-        return r;
-    }
-    if (addr && len) host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
+    if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    if (r >= 0 && addr && len) host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
+    char a[128];
+    if (r >= 0 && addr && len)
+        format_guest_addr(a, sizeof(a), addr, *len);
+    else
+        snprintf(a, sizeof(a), "none");
+    detail::logf("net: accept fd=%d result=%d errno=%d addr=%s", fd, r, err, a);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
 int axiom_accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
 {
     const int allowed = AX_SOCK_NONBLOCK | AX_SOCK_CLOEXEC;
+    int saved = *detail::guest_errno();
     if (flags & ~allowed) {
         if (detail::log_once("accept4-flags"))
             detail::logf("accept4: unsupported guest flags 0x%x",
                          (unsigned)(flags & ~allowed));
+        *detail::guest_errno() = AX_EINVAL;
+        detail::logf("net: accept4 fd=%d flags=%d result=-1 errno=%d addr=none",
+                     fd, flags, AX_EINVAL);
         *detail::guest_errno() = AX_EINVAL;
         return -1;
     }
@@ -345,59 +466,98 @@ int axiom_accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
                      addr ? &sl : nullptr);
     if (r < 0) {
         detail::capture_errno();
-        return r;
+        int err = *detail::guest_errno();
+        detail::logf("net: accept4 fd=%d flags=%d result=-1 errno=%d addr=none",
+                     fd, flags, err);
+        *detail::guest_errno() = err;
+        return -1;
     }
     if (flags & AX_SOCK_NONBLOCK) {
         int fl = ::fcntl(r, F_GETFL, 0);
         if (fl < 0 || ::fcntl(r, F_SETFL, fl | O_NONBLOCK) < 0) {
-            int saved = errno;
+            int saved_host = errno;
             ::close(r);
-            *detail::guest_errno() = detail::errno_to_guest(saved);
+            int err = detail::errno_to_guest(saved_host);
+            *detail::guest_errno() = err;
+            detail::logf("net: accept4 fd=%d flags=%d result=-1 errno=%d addr=none",
+                         fd, flags, err);
+            *detail::guest_errno() = err;
             return -1;
         }
     }
     if (flags & AX_SOCK_CLOEXEC) {
         if (::fcntl(r, F_SETFD, FD_CLOEXEC) < 0) {
-            int saved = errno;
+            int saved_host = errno;
             ::close(r);
-            *detail::guest_errno() = detail::errno_to_guest(saved);
+            int err = detail::errno_to_guest(saved_host);
+            *detail::guest_errno() = err;
+            detail::logf("net: accept4 fd=%d flags=%d result=-1 errno=%d addr=none",
+                         fd, flags, err);
+            *detail::guest_errno() = err;
             return -1;
         }
     }
     if (addr && len) host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
+    char a[128];
+    if (addr && len)
+        format_guest_addr(a, sizeof(a), addr, *len);
+    else
+        snprintf(a, sizeof(a), "none");
+    detail::logf("net: accept4 fd=%d flags=%d result=%d errno=0 addr=%s",
+                 fd, flags, r, a);
+    *detail::guest_errno() = saved;
     return r;
 }
 
 int axiom_shutdown(int fd, int how)
 {
+    int saved = *detail::guest_errno();
     int r = ::shutdown(fd, how);
     if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    detail::logf("net: shutdown fd=%d how=%d result=%d errno=%d",
+                 fd, how, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
 int axiom_getsockname(int fd, struct sockaddr *addr, socklen_t *len)
 {
+    int saved = *detail::guest_errno();
     struct sockaddr_storage ss;
     socklen_t sl = sizeof(ss);
     int r = ::getsockname(fd, (struct sockaddr *)&ss, &sl);
-    if (r < 0) {
-        detail::capture_errno();
-        return r;
-    }
-    host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
+    if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    if (r >= 0) host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
+    char a[128];
+    if (r >= 0 && addr && len)
+        format_guest_addr(a, sizeof(a), addr, *len);
+    else
+        snprintf(a, sizeof(a), "none");
+    detail::logf("net: getsockname fd=%d addr=%s result=%d errno=%d",
+                 fd, a, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
 int axiom_getpeername(int fd, struct sockaddr *addr, socklen_t *len)
 {
+    int saved = *detail::guest_errno();
     struct sockaddr_storage ss;
     socklen_t sl = sizeof(ss);
     int r = ::getpeername(fd, (struct sockaddr *)&ss, &sl);
-    if (r < 0) {
-        detail::capture_errno();
-        return r;
-    }
-    host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
+    if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    if (r >= 0) host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
+    char a[128];
+    if (r >= 0 && addr && len)
+        format_guest_addr(a, sizeof(a), addr, *len);
+    else
+        snprintf(a, sizeof(a), "none");
+    detail::logf("net: getpeername fd=%d addr=%s result=%d errno=%d",
+                 fd, a, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
@@ -412,39 +572,55 @@ void log_unmapped_sockopt(const char *fn, int level, int opt)
 
 int axiom_getsockopt(int fd, int level, int opt, void *val, socklen_t *len)
 {
+    int saved = *detail::guest_errno();
+    socklen_t inlen = len ? *len : 0;
     int hl = detail::socket_level_to_host(level);
     int ho = detail::socket_optname_to_host(level, opt);
     if (ho < 0) {
         log_unmapped_sockopt("getsockopt", level, opt);
         *detail::guest_errno() = AX_ENOPROTOOPT;
+        detail::logf("net: getsockopt fd=%d level=%d opt=%d len=%zu "
+                     "result=-1 errno=%d",
+                     fd, level, opt, (size_t)inlen, AX_ENOPROTOOPT);
+        *detail::guest_errno() = AX_ENOPROTOOPT;
         return -1;
     }
     int r = ::getsockopt(fd, hl, ho, val, len);
-    if (r < 0) {
-        detail::capture_errno();
-        return r;
-    }
-    if (level == AX_SOL_SOCKET && opt == AX_SO_ERROR && val && len &&
+    if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    if (r >= 0 && level == AX_SOL_SOCKET && opt == AX_SO_ERROR && val && len &&
         *len >= (socklen_t)sizeof(int)) {
-        int err = 0;
-        memcpy(&err, val, sizeof(err));
-        int guest_err = detail::errno_to_guest(err);
+        int h_err = 0;
+        memcpy(&h_err, val, sizeof(h_err));
+        int guest_err = detail::errno_to_guest(h_err);
         memcpy(val, &guest_err, sizeof(guest_err));
     }
+    detail::logf("net: getsockopt fd=%d level=%d opt=%d len=%zu result=%d errno=%d",
+                 fd, level, opt, (size_t)inlen, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
 int axiom_setsockopt(int fd, int level, int opt, const void *val, socklen_t len)
 {
+    int saved = *detail::guest_errno();
     int hl = detail::socket_level_to_host(level);
     int ho = detail::socket_optname_to_host(level, opt);
     if (ho < 0) {
         log_unmapped_sockopt("setsockopt", level, opt);
         *detail::guest_errno() = AX_ENOPROTOOPT;
+        detail::logf("net: setsockopt fd=%d level=%d opt=%d len=%zu "
+                     "result=-1 errno=%d",
+                     fd, level, opt, (size_t)len, AX_ENOPROTOOPT);
+        *detail::guest_errno() = AX_ENOPROTOOPT;
         return -1;
     }
     int r = ::setsockopt(fd, hl, ho, val, len);
     if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    detail::logf("net: setsockopt fd=%d level=%d opt=%d len=%zu result=%d errno=%d",
+                 fd, level, opt, (size_t)len, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
@@ -457,17 +633,24 @@ ssize_t axiom_sendto(int fd, const void *buf, size_t n, int flags,
 ssize_t axiom_recvfrom(int fd, void *buf, size_t n, int flags,
                        struct sockaddr *addr, socklen_t *len)
 {
+    int saved = *detail::guest_errno();
     struct sockaddr_storage ss;
     socklen_t sl = sizeof(ss);
     int hflags = detail::msg_flags_to_host(flags);
     ssize_t r = ::recvfrom(fd, buf, n, hflags,
                           addr ? (struct sockaddr *)&ss : nullptr,
                           addr ? &sl : nullptr);
-    if (r < 0) {
-        detail::capture_errno();
-        return r;
-    }
-    if (addr && len) host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
+    if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    if (r >= 0 && addr && len) host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
+    char a[128];
+    if (r >= 0 && addr && len)
+        format_guest_addr(a, sizeof(a), addr, *len);
+    else
+        snprintf(a, sizeof(a), "none");
+    detail::logf("net: recvfrom fd=%d len=%zu flags=%d addr=%s result=%zd errno=%d",
+                 fd, n, flags, a, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
 
@@ -521,6 +704,17 @@ void host_msg_to_guest(const struct msghdr *h, GuestMsgHdr *g)
 
 ssize_t axiom_sendmsg(int fd, const GuestMsgHdr *g, int flags)
 {
+    int saved_ge = *detail::guest_errno();
+    if (!g) {
+        *detail::guest_errno() = AX_EFAULT;
+        detail::logf("net: sendmsg fd=%d iovcnt=0 len=0 flags=%d ctrl=0 "
+                     "result=-1 errno=%d",
+                     fd, flags, AX_EFAULT);
+        return -1;
+    }
+    size_t iovcnt = (size_t)g->msg_iovlen;
+    size_t iovlen = iov_total_len(g->msg_iov, iovcnt);
+    size_t ctrl = (size_t)g->msg_controllen;
     struct msghdr h;
     struct sockaddr_storage ss;
     socklen_t sl = 0;
@@ -529,6 +723,9 @@ ssize_t axiom_sendmsg(int fd, const GuestMsgHdr *g, int flags)
     if (g->msg_controllen) {
         if (!g->msg_control || g->msg_controllen > 0x7fffffff) {
             *detail::guest_errno() = AX_EINVAL;
+            detail::logf("net: sendmsg fd=%d iovcnt=%zu len=%zu flags=%d "
+                         "ctrl=%zu result=-1 errno=%d",
+                         fd, iovcnt, iovlen, flags, ctrl, AX_EINVAL);
             return -1;
         }
 #ifdef AXIOM_ORBIS
@@ -536,6 +733,9 @@ ssize_t axiom_sendmsg(int fd, const GuestMsgHdr *g, int flags)
         kctrl = malloc(cap);
         if (!kctrl) {
             *detail::guest_errno() = AX_ENOMEM;
+            detail::logf("net: sendmsg fd=%d iovcnt=%zu len=%zu flags=%d "
+                         "ctrl=%zu result=-1 errno=%d",
+                         fd, iovcnt, iovlen, flags, ctrl, AX_ENOMEM);
             return -1;
         }
         ssize_t conv = detail::guest_cmsgs_to_kernel(g->msg_control, cap,
@@ -545,6 +745,9 @@ ssize_t axiom_sendmsg(int fd, const GuestMsgHdr *g, int flags)
             if (detail::log_once("cmsg-send-unsupported"))
                 detail::logf("net: sendmsg stage=cmsg error=unsupported");
             *detail::guest_errno() = AX_EINVAL;
+            detail::logf("net: sendmsg fd=%d iovcnt=%zu len=%zu flags=%d "
+                         "ctrl=%zu result=-1 errno=%d",
+                         fd, iovcnt, iovlen, flags, ctrl, AX_EINVAL);
             return -1;
         }
         h.msg_control = kctrl;
@@ -555,15 +758,28 @@ ssize_t axiom_sendmsg(int fd, const GuestMsgHdr *g, int flags)
     ssize_t r = ::sendmsg(fd, &h, hflags);
     int saved = r < 0 ? errno : 0;
     free(kctrl);
-    if (r < 0) {
-        *detail::guest_errno() = detail::errno_to_guest(saved);
-        return r;
-    }
+    int err = r < 0 ? detail::errno_to_guest(saved) : 0;
+    if (r < 0) *detail::guest_errno() = err;
+    detail::logf("net: sendmsg fd=%d iovcnt=%zu len=%zu flags=%d ctrl=%zu "
+                 "result=%zd errno=%d",
+                 fd, iovcnt, iovlen, flags, ctrl, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved_ge;
     return r;
 }
 
 ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
 {
+    int saved_ge = *detail::guest_errno();
+    if (!g) {
+        *detail::guest_errno() = AX_EFAULT;
+        detail::logf("net: recvmsg fd=%d iovcnt=0 len=0 flags=%d ctrl=0 "
+                     "result=-1 errno=%d",
+                     fd, flags, AX_EFAULT);
+        return -1;
+    }
+    size_t iovcnt = (size_t)g->msg_iovlen;
+    size_t iovlen = iov_total_len(g->msg_iov, iovcnt);
+    size_t ctrl = (size_t)g->msg_controllen;
     struct msghdr h;
     struct sockaddr_storage ss;
     socklen_t sl = 0;
@@ -576,6 +792,9 @@ ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
     if (g->msg_controllen) {
         if (!g->msg_control || g->msg_controllen > 0x7fffffff) {
             *detail::guest_errno() = AX_EINVAL;
+            detail::logf("net: recvmsg fd=%d iovcnt=%zu len=%zu flags=%d "
+                         "ctrl=%zu result=-1 errno=%d",
+                         fd, iovcnt, iovlen, flags, ctrl, AX_EINVAL);
             return -1;
         }
 #ifdef AXIOM_ORBIS
@@ -584,6 +803,9 @@ ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
         kctrl = malloc(gcap);
         if (!kctrl) {
             *detail::guest_errno() = AX_ENOMEM;
+            detail::logf("net: recvmsg fd=%d iovcnt=%zu len=%zu flags=%d "
+                         "ctrl=%zu result=-1 errno=%d",
+                         fd, iovcnt, iovlen, flags, ctrl, AX_ENOMEM);
             return -1;
         }
         memset(kctrl, 0, gcap);
@@ -596,7 +818,12 @@ ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
     int saved = r < 0 ? errno : 0;
     if (r < 0) {
         free(kctrl);
-        *detail::guest_errno() = detail::errno_to_guest(saved);
+        int err = detail::errno_to_guest(saved);
+        *detail::guest_errno() = err;
+        detail::logf("net: recvmsg fd=%d iovcnt=%zu len=%zu flags=%d ctrl=%zu "
+                     "result=%zd errno=%d",
+                     fd, iovcnt, iovlen, flags, ctrl, r, err);
+        *detail::guest_errno() = err;
         return r;
     }
     host_msg_to_guest(&h, g);
@@ -643,10 +870,14 @@ ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
     }
 #endif
     free(kctrl);
+    detail::logf("net: recvmsg fd=%d iovcnt=%zu len=%zu flags=%d ctrl=%zu "
+                 "result=%zd errno=0",
+                 fd, iovcnt, iovlen, flags, ctrl, r);
+    *detail::guest_errno() = saved_ge;
     return r;
 }
 
-int axiom_sendmmsg(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags)
+int sendmmsg_guest(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags)
 {
     if (vlen == 0) return 0;
     if (!vec) {
@@ -666,7 +897,18 @@ int axiom_sendmmsg(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags)
     return (int)sent;
 }
 
-int axiom_recvmmsg(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags,
+int axiom_sendmmsg(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags)
+{
+    int saved_ge = *detail::guest_errno();
+    int r = sendmmsg_guest(fd, vec, vlen, flags);
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    detail::logf("net: sendmmsg fd=%d vlen=%u flags=%u result=%d errno=%d",
+                 fd, vlen, flags, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved_ge;
+    return r;
+}
+
+int recvmmsg_guest(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags,
                    struct timespec *timeout)
 {
     if (vlen == 0) return 0;
@@ -732,6 +974,18 @@ int axiom_recvmmsg(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags,
         ++received;
     }
     return received;
+}
+
+int axiom_recvmmsg(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags,
+                   struct timespec *timeout)
+{
+    int saved_ge = *detail::guest_errno();
+    int r = recvmmsg_guest(fd, vec, vlen, flags, timeout);
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    detail::logf("net: recvmmsg fd=%d vlen=%u flags=%u result=%d errno=%d",
+                 fd, vlen, flags, r, err);
+    *detail::guest_errno() = r < 0 ? err : saved_ge;
+    return r;
 }
 
 // ----------------------------------------------------------------------
@@ -942,6 +1196,9 @@ int orbis_resolve_ipv4(const char *name, uint32_t *address)
 
 int resolve_ipv4(const char *name, uint32_t *address)
 {
+    int saved_ge = *detail::guest_errno();
+    char safe_name[kLogNameMax + 1];
+    sanitize_log_text(safe_name, sizeof(safe_name), name, kLogNameMax);
     char key[256];
     bool cacheable = make_dns_key(name, key, sizeof(key));
     uint64_t now = monotonic_ms();
@@ -953,7 +1210,18 @@ int resolve_ipv4(const char *name, uint32_t *address)
                 int err = e.error;
                 uint32_t addr = e.address;
                 pthread_mutex_unlock(&g_dns_lock);
-                if (err == 0 && address) *address = addr;
+                if (err == 0) {
+                    detail::logf("dns: %s stage=cache address=%u.%u.%u.%u "
+                                 "result=0 errno=0",
+                                 safe_name, addr & 0xff, (addr >> 8) & 0xff,
+                                 (addr >> 16) & 0xff, (addr >> 24) & 0xff);
+                    if (address) *address = addr;
+                } else {
+                    detail::logf("dns: %s stage=cache error=%s(%d) "
+                                 "result=%d errno=0",
+                                 safe_name, eai_name(err), err, err);
+                }
+                *detail::guest_errno() = saved_ge;
                 return err;
             }
         }
@@ -981,8 +1249,8 @@ int resolve_ipv4(const char *name, uint32_t *address)
 
     const char *stage = g_dns_stage[0] ? g_dns_stage : "resolve";
     if (err == 0) {
-        detail::logf("dns: %.255s stage=%s address=%u.%u.%u.%u",
-                     name, stage, addr & 0xff, (addr >> 8) & 0xff,
+        detail::logf("dns: %s stage=%s address=%u.%u.%u.%u result=0 errno=0",
+                     safe_name, stage, addr & 0xff, (addr >> 8) & 0xff,
                      (addr >> 16) & 0xff, (addr >> 24) & 0xff);
     } else {
         char native[40];
@@ -990,9 +1258,10 @@ int resolve_ipv4(const char *name, uint32_t *address)
         if (g_dns_native_error)
             snprintf(native, sizeof(native), " native=0x%08x",
                      g_dns_native_error);
-        detail::logf("dns: %.255s stage=%s error=%s(%d)%s",
-                     name, stage, eai_name(err), err, native);
+        detail::logf("dns: %s stage=%s error=%s(%d) result=%d errno=0%s",
+                     safe_name, stage, eai_name(err), err, err, native);
     }
+    *detail::guest_errno() = saved_ge;
 
     if (err == 0 && address) *address = addr;
     if (cacheable) {
@@ -1124,7 +1393,7 @@ bionic::AddrInfo *new_guest_ai(int family, int socktype, int protocol,
     return n;
 }
 
-int axiom_getaddrinfo(const char *node, const char *service,
+int getaddrinfo_guest(const char *node, const char *service,
                       const bionic::AddrInfo *ghints, bionic::AddrInfo **res)
 {
     if (!res) return AX_EAI_FAIL;
@@ -1294,6 +1563,22 @@ int axiom_getaddrinfo(const char *node, const char *service,
     return 0;
 }
 
+int axiom_getaddrinfo(const char *node, const char *service,
+                      const bionic::AddrInfo *ghints, bionic::AddrInfo **res)
+{
+    int saved_ge = *detail::guest_errno();
+    char node_s[kLogNameMax + 1];
+    char service_s[kLogServiceMax + 1];
+    sanitize_log_text(node_s, sizeof(node_s), node, kLogNameMax);
+    sanitize_log_text(service_s, sizeof(service_s), service, kLogServiceMax);
+    int r = getaddrinfo_guest(node, service, ghints, res);
+    int err = r == 0 ? 0 : *detail::guest_errno();
+    detail::logf("net: getaddrinfo node=%s service=%s result=%d errno=%d",
+                 node_s, service_s, r, err);
+    *detail::guest_errno() = saved_ge;
+    return r;
+}
+
 void axiom_freeaddrinfo(bionic::AddrInfo *p) { detail::free_guest_addrinfo(p); }
 
 const char *axiom_gai_strerror(int e)
@@ -1317,7 +1602,7 @@ const char *axiom_gai_strerror(int e)
     }
 }
 
-int axiom_getnameinfo(const struct sockaddr *addr, socklen_t len, char *host,
+int getnameinfo_guest(const struct sockaddr *addr, socklen_t len, char *host,
                       socklen_t hostlen, char *serv, socklen_t servlen, int flags)
 {
     struct sockaddr_storage ss;
@@ -1342,7 +1627,21 @@ int axiom_getnameinfo(const struct sockaddr *addr, socklen_t len, char *host,
     return 0;
 }
 
-struct hostent *axiom_gethostbyname(const char *name)
+int axiom_getnameinfo(const struct sockaddr *addr, socklen_t len, char *host,
+                      socklen_t hostlen, char *serv, socklen_t servlen, int flags)
+{
+    int saved_ge = *detail::guest_errno();
+    char a[128];
+    format_guest_addr(a, sizeof(a), addr, len);
+    int r = getnameinfo_guest(addr, len, host, hostlen, serv, servlen, flags);
+    int err = r == 0 ? 0 : *detail::guest_errno();
+    detail::logf("net: getnameinfo addr=%s flags=%d result=%d errno=%d",
+                 a, flags, r, err);
+    *detail::guest_errno() = saved_ge;
+    return r;
+}
+
+struct hostent *gethostbyname_guest(const char *name)
 {
     static char s_name[256];
     static uint32_t s_address;
@@ -1374,6 +1673,20 @@ struct hostent *axiom_gethostbyname(const char *name)
     s_host.h_length = sizeof(s_address);
     s_host.h_addr_list = s_addresses;
     return &s_host;
+}
+
+struct hostent *axiom_gethostbyname(const char *name)
+{
+    int saved_ge = *detail::guest_errno();
+    char name_s[kLogNameMax + 1];
+    sanitize_log_text(name_s, sizeof(name_s), name, kLogNameMax);
+    struct hostent *h = gethostbyname_guest(name);
+    int result = h ? 0 : -1;
+    int err = h ? 0 : *detail::guest_errno();
+    detail::logf("net: gethostbyname name=%s result=%d errno=%d",
+                 name_s, result, err);
+    *detail::guest_errno() = h ? saved_ge : err;
+    return h;
 }
 
 const Symbol kNetSymbols[] = {
@@ -1408,6 +1721,9 @@ namespace detail {
 ssize_t sendto_guest(int fd, const void *buf, size_t n, int flags,
                      const struct sockaddr *addr, socklen_t len)
 {
+    int saved_ge = *guest_errno();
+    char a[128];
+    format_guest_addr(a, sizeof(a), addr, len);
     struct sockaddr_storage ss;
     socklen_t sl = 0;
     if (addr) guest_to_host_addr(addr, len, &ss, &sl);
@@ -1415,6 +1731,10 @@ ssize_t sendto_guest(int fd, const void *buf, size_t n, int flags,
     ssize_t r = ::sendto(fd, buf, n, hflags,
                          addr ? (struct sockaddr *)&ss : nullptr, sl);
     if (r < 0) capture_errno();
+    int err = r < 0 ? *guest_errno() : 0;
+    logf("net: sendto fd=%d len=%zu flags=%d addr=%s result=%zd errno=%d",
+         fd, n, flags, a, r, err);
+    *guest_errno() = r < 0 ? err : saved_ge;
     return r;
 }
 

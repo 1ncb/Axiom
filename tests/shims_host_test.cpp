@@ -949,6 +949,427 @@ static void test_thread_start_log()
     CHECK(g_alt_released_on_worker);
 }
 
+static void test_network_call_logging()
+{
+    int *ge = shim::detail::guest_errno();
+    auto socket_fn = sym<int (*)(int, int, int)>("socket");
+    auto socketpair_fn = sym<int (*)(int, int, int, int *)>("socketpair");
+    auto close_fn = sym<int (*)(int)>("close");
+    auto bind_fn = sym<int (*)(int, const struct sockaddr *, socklen_t)>("bind");
+    auto listen_fn = sym<int (*)(int, int)>("listen");
+    auto accept_fn = sym<int (*)(int, struct sockaddr *, socklen_t *)>("accept");
+    auto accept4_fn = sym<int (*)(int, struct sockaddr *, socklen_t *, int)>("accept4");
+    auto connect_fn = sym<int (*)(int, const struct sockaddr *, socklen_t)>("connect");
+    auto shutdown_fn = sym<int (*)(int, int)>("shutdown");
+    auto getsockname_fn = sym<int (*)(int, struct sockaddr *, socklen_t *)>("getsockname");
+    auto getpeername_fn = sym<int (*)(int, struct sockaddr *, socklen_t *)>("getpeername");
+    auto getsockopt_fn = sym<int (*)(int, int, int, void *, socklen_t *)>("getsockopt");
+    auto setsockopt_fn = sym<int (*)(int, int, int, const void *, socklen_t)>("setsockopt");
+    auto sendto_fn = sym<ssize_t (*)(int, const void *, size_t, int,
+                                     const struct sockaddr *, socklen_t)>("sendto");
+    auto recvfrom_fn = sym<ssize_t (*)(int, void *, size_t, int,
+                                       struct sockaddr *, socklen_t *)>("recvfrom");
+    auto sendmsg_fn = sym<ssize_t (*)(int, const TestGuestMsgHdr *, int)>("sendmsg");
+    auto recvmsg_fn = sym<ssize_t (*)(int, TestGuestMsgHdr *, int)>("recvmsg");
+    auto sendmmsg_fn = sym<int (*)(int, TestMmMsgHdr *, unsigned, unsigned)>("sendmmsg");
+    auto recvmmsg_fn = sym<int (*)(int, TestMmMsgHdr *, unsigned, unsigned,
+                                   struct timespec *)>("recvmmsg");
+    auto getaddr_fn = sym<int (*)(const char *, const char *, const bionic::AddrInfo *,
+                                  bionic::AddrInfo **)>("getaddrinfo");
+    auto freeaddr_fn = sym<void (*)(bionic::AddrInfo *)>("freeaddrinfo");
+    auto getnameinfo_fn = sym<int (*)(const struct sockaddr *, socklen_t, char *,
+                                      socklen_t, char *, socklen_t, int)>("getnameinfo");
+    auto gethost_fn = sym<struct hostent *(*)(const char *)>("gethostbyname");
+    auto sendto_chk_fn = sym<ssize_t (*)(int, const void *, size_t, int,
+                                         const struct sockaddr *, socklen_t,
+                                         size_t)>("__sendto_chk");
+    CHECK(socket_fn && socketpair_fn && close_fn && bind_fn && listen_fn &&
+          accept_fn && accept4_fn && connect_fn && shutdown_fn &&
+          getsockname_fn && getpeername_fn && getsockopt_fn && setsockopt_fn &&
+          sendto_fn && recvfrom_fn && sendmsg_fn && recvmsg_fn &&
+          sendmmsg_fn && recvmmsg_fn && getaddr_fn && freeaddr_fn &&
+          getnameinfo_fn && gethost_fn && sendto_chk_fn);
+    if (!socket_fn || !socketpair_fn || !close_fn || !bind_fn || !listen_fn ||
+        !accept_fn || !accept4_fn || !connect_fn || !shutdown_fn ||
+        !getsockname_fn || !getpeername_fn || !getsockopt_fn || !setsockopt_fn ||
+        !sendto_fn || !recvfrom_fn || !sendmsg_fn || !recvmsg_fn ||
+        !sendmmsg_fn || !recvmmsg_fn || !getaddr_fn || !freeaddr_fn ||
+        !getnameinfo_fn || !gethost_fn || !sendto_chk_fn)
+        return;
+
+    char log[sizeof(g_capture)];
+    char expect[256];
+    shim::detail::set_dns_resolver_backend(dns_mock_backend);
+    shim::detail::dns_cache_clear_for_tests();
+    shim::set_logger(capture_logger);
+
+    // socket() logs the guest arguments, result and errno; success preserves
+    // any pre-existing guest errno while reporting errno=0 for the call.
+    capture_clear();
+    *ge = 77;
+    int tcp = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+    CHECK(tcp >= 0);
+    CHECK(*ge == 77);
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "net: socket domain=%d type=%d proto=0 result=%d errno=0",
+             AX_AF_INET, AX_SOCK_STREAM, tcp);
+    CHECK(strstr(log, expect) != nullptr);
+
+    int one = 1;
+    capture_clear();
+    CHECK(setsockopt_fn(tcp, AX_SOL_SOCKET, AX_SO_REUSEADDR, &one,
+                        sizeof(one)) == 0);
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "net: setsockopt fd=%d level=%d opt=%d len=%zu result=0 errno=0",
+             tcp, AX_SOL_SOCKET, AX_SO_REUSEADDR, sizeof(one));
+    CHECK(strstr(log, expect) != nullptr);
+
+    capture_clear();
+    *ge = 0;
+    CHECK(setsockopt_fn(tcp, AX_SOL_SOCKET, 16, &one, sizeof(one)) == -1);
+    CHECK(*ge == AX_ENOPROTOOPT);
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "net: setsockopt fd=%d level=%d opt=16 len=%zu result=-1 errno=%d",
+             tcp, AX_SOL_SOCKET, sizeof(one), AX_ENOPROTOOPT);
+    CHECK(strstr(log, expect) != nullptr);
+
+    int v = -1;
+    socklen_t vl = sizeof(v);
+    capture_clear();
+    CHECK(getsockopt_fn(tcp, AX_SOL_SOCKET, AX_SO_ERROR, &v, &vl) == 0);
+    CHECK(v == 0);
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "net: getsockopt fd=%d level=%d opt=%d len=%zu result=0 errno=0",
+             tcp, AX_SOL_SOCKET, AX_SO_ERROR, sizeof(v));
+    CHECK(strstr(log, expect) != nullptr);
+
+    capture_clear();
+    vl = sizeof(v);
+    *ge = 0;
+    CHECK(getsockopt_fn(tcp, AX_SOL_SOCKET, 16, &v, &vl) == -1);
+    CHECK(*ge == AX_ENOPROTOOPT);
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "net: getsockopt fd=") != nullptr);
+    CHECK(strstr(log, "opt=16") != nullptr);
+    CHECK(strstr(log, "result=-1 errno=") != nullptr);
+
+    // bind / getsockname / listen / connect / accept / accept4 /
+    // getpeername / shutdown logs.
+    int lfd = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+    CHECK(lfd >= 0);
+    if (lfd >= 0) {
+        setsockopt_fn(lfd, AX_SOL_SOCKET, AX_SO_REUSEADDR, &one, sizeof(one));
+        TestGuestSockaddrIn addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.family = AX_AF_INET;
+        addr.addr = htonl(INADDR_LOOPBACK);
+        addr.port = 0;
+        capture_clear();
+        CHECK(bind_fn(lfd, (const struct sockaddr *)&addr, sizeof(addr)) == 0);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "net: bind fd=") != nullptr);
+        CHECK(strstr(log, "addr=v4=127.0.0.1:0 result=0 errno=0") != nullptr);
+
+        socklen_t alen = sizeof(addr);
+        capture_clear();
+        CHECK(getsockname_fn(lfd, (struct sockaddr *)&addr, &alen) == 0);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "net: getsockname fd=") != nullptr);
+        CHECK(strstr(log, "addr=v4=127.0.0.1:") != nullptr);
+        CHECK(strstr(log, "result=0 errno=0") != nullptr);
+        CHECK(addr.port != 0);
+
+        capture_clear();
+        CHECK(listen_fn(lfd, 4) == 0);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "net: listen fd=%d backlog=4 result=0 errno=0", lfd);
+        CHECK(strstr(log, expect) != nullptr);
+
+        capture_clear();
+        *ge = 0;
+        CHECK(accept4_fn(lfd, nullptr, nullptr, 0x1) == -1);
+        CHECK(*ge == AX_EINVAL);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "net: accept4 fd=%d flags=1 result=-1 errno=%d addr=none",
+                 lfd, AX_EINVAL);
+        CHECK(strstr(log, expect) != nullptr);
+
+        int cfd = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+        CHECK(cfd >= 0);
+        if (cfd >= 0) {
+            capture_clear();
+            CHECK(connect_fn(cfd, (const struct sockaddr *)&addr,
+                             sizeof(addr)) == 0);
+            capture_copy(log, sizeof(log));
+            snprintf(expect, sizeof(expect),
+                     "net: connect fd=%d addr=v4=127.0.0.1:%u result=0 errno=0",
+                     cfd, (unsigned)ntohs(addr.port));
+            CHECK(strstr(log, expect) != nullptr);
+
+            capture_clear();
+            int afd = accept_fn(lfd, nullptr, nullptr);
+            CHECK(afd >= 0);
+            capture_copy(log, sizeof(log));
+            snprintf(expect, sizeof(expect),
+                     "net: accept fd=%d result=%d errno=0 addr=none", lfd, afd);
+            CHECK(strstr(log, expect) != nullptr);
+            if (afd >= 0) close_fn(afd);
+
+            // Put another connection in the backlog before accept4 so the
+            // test cannot block forever if the connect or accept fails.
+            int cfd2 = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+            CHECK(cfd2 >= 0);
+            if (cfd2 >= 0) {
+                capture_clear();
+                CHECK(connect_fn(cfd2, (const struct sockaddr *)&addr,
+                                 sizeof(addr)) == 0);
+                capture_clear();
+                int afd4 = accept4_fn(lfd, nullptr, nullptr, 0);
+                CHECK(afd4 >= 0);
+                capture_copy(log, sizeof(log));
+                snprintf(expect, sizeof(expect),
+                         "net: accept4 fd=%d flags=0 result=%d errno=0 addr=none",
+                         lfd, afd4);
+                CHECK(strstr(log, expect) != nullptr);
+                if (afd4 >= 0) close_fn(afd4);
+                close_fn(cfd2);
+            }
+
+            TestGuestSockaddrIn peer;
+            memset(&peer, 0, sizeof(peer));
+            socklen_t plen = sizeof(peer);
+            capture_clear();
+            CHECK(getpeername_fn(cfd, (struct sockaddr *)&peer, &plen) == 0);
+            capture_copy(log, sizeof(log));
+            CHECK(strstr(log, "net: getpeername fd=") != nullptr);
+            CHECK(strstr(log, "addr=v4=127.0.0.1:") != nullptr);
+            CHECK(strstr(log, "result=0 errno=0") != nullptr);
+
+            capture_clear();
+            CHECK(shutdown_fn(cfd, 1) == 0);
+            capture_copy(log, sizeof(log));
+            snprintf(expect, sizeof(expect),
+                     "net: shutdown fd=%d how=1 result=0 errno=0", cfd);
+            CHECK(strstr(log, expect) != nullptr);
+
+            close_fn(cfd);
+        }
+        close_fn(lfd);
+    }
+
+    // Failed connect logs result and guest errno.
+    TestGuestSockaddrIn dead_addr;
+    memset(&dead_addr, 0, sizeof(dead_addr));
+    dead_addr.family = AX_AF_INET;
+    dead_addr.addr = htonl(INADDR_LOOPBACK);
+    dead_addr.port = htons(9);
+    capture_clear();
+    *ge = 0;
+    CHECK(connect_fn(-1, (const struct sockaddr *)&dead_addr,
+                     sizeof(dead_addr)) == -1);
+    CHECK(*ge == AX_EBADF);
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "net: connect fd=-1 addr=v4=127.0.0.1:9 result=-1 errno=%d",
+             AX_EBADF);
+    CHECK(strstr(log, expect) != nullptr);
+
+    // Payload bytes are never logged: only lengths/flags/addresses.
+    int sv[2] = {-1, -1};
+    capture_clear();
+    CHECK(socketpair_fn(AX_AF_UNIX, AX_SOCK_DGRAM, 0, sv) == 0);
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "net: socketpair domain=") != nullptr);
+    CHECK(strstr(log, "result=0 errno=0 fds=") != nullptr);
+    if (sv[0] >= 0) {
+        const char secret[] = "SECRET_TOKEN=abc123";
+        const size_t secret_len = sizeof(secret) - 1;
+        capture_clear();
+        ssize_t sn = sendto_fn(sv[0], secret, secret_len, 0, nullptr, 0);
+        CHECK(sn == (ssize_t)secret_len);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "net: sendto fd=%d len=%zu flags=0 addr=none result=%zd errno=0",
+                 sv[0], secret_len, sn);
+        CHECK(strstr(log, expect) != nullptr);
+        CHECK(strstr(log, "SECRET_TOKEN") == nullptr);
+        CHECK(strstr(log, "abc123") == nullptr);
+
+        char rbuf[64];
+        memset(rbuf, 0, sizeof(rbuf));
+        capture_clear();
+        ssize_t rn = recvfrom_fn(sv[1], rbuf, sizeof(rbuf), 0, nullptr, nullptr);
+        CHECK(rn == (ssize_t)secret_len);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "net: recvfrom fd=%d len=%zu flags=0 addr=none result=%zd errno=0",
+                 sv[1], sizeof(rbuf), rn);
+        CHECK(strstr(log, expect) != nullptr);
+        CHECK(strstr(log, "SECRET_TOKEN") == nullptr);
+
+        // __sendto_chk routes through the same logging helper.
+        capture_clear();
+        ssize_t csn = sendto_chk_fn(sv[0], secret, secret_len, 0, nullptr, 0,
+                                    secret_len);
+        CHECK(csn == (ssize_t)secret_len);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "net: sendto fd=") != nullptr);
+        CHECK(strstr(log, "len=") != nullptr);
+        CHECK(strstr(log, "result=") != nullptr);
+        CHECK(strstr(log, "errno=0") != nullptr);
+        CHECK(strstr(log, "SECRET_TOKEN") == nullptr);
+
+        // Drain the fortified send before testing sendmsg so the datagrams
+        // line up with the recvmsg/recvmmsg checks below.
+        char drain[32];
+        memset(drain, 0, sizeof(drain));
+        CHECK(recvfrom_fn(sv[1], drain, sizeof(drain), 0, nullptr, nullptr) ==
+              (ssize_t)secret_len);
+        CHECK(memcmp(drain, secret, secret_len) == 0);
+
+        // sendmsg/recvmsg/sendmmsg/recvmmsg log only aggregate lengths.
+        const char msecret[] = "PAYLOAD_SECRET_XYZ";
+        const size_t msecret_len = sizeof(msecret) - 1;
+        struct iovec siov;
+        siov.iov_base = (void *)msecret;
+        siov.iov_len = msecret_len;
+        TestGuestMsgHdr smsg;
+        memset(&smsg, 0, sizeof(smsg));
+        smsg.msg_iov = &siov;
+        smsg.msg_iovlen = 1;
+        capture_clear();
+        ssize_t msr = sendmsg_fn(sv[0], &smsg, 0);
+        CHECK(msr == (ssize_t)msecret_len);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "net: sendmsg fd=%d iovcnt=1 len=%zu flags=0 ctrl=0 result=%zd errno=0",
+                 sv[0], msecret_len, msr);
+        CHECK(strstr(log, expect) != nullptr);
+        CHECK(strstr(log, "PAYLOAD_SECRET_XYZ") == nullptr);
+
+        char mbuf[64];
+        memset(mbuf, 0, sizeof(mbuf));
+        struct iovec riov;
+        riov.iov_base = mbuf;
+        riov.iov_len = sizeof(mbuf);
+        TestGuestMsgHdr rmsg;
+        memset(&rmsg, 0, sizeof(rmsg));
+        rmsg.msg_iov = &riov;
+        rmsg.msg_iovlen = 1;
+        capture_clear();
+        ssize_t mrr = recvmsg_fn(sv[1], &rmsg, 0);
+        CHECK(mrr == (ssize_t)msecret_len);
+        capture_copy(log, sizeof(log));
+        snprintf(expect, sizeof(expect),
+                 "net: recvmsg fd=%d iovcnt=1 len=%zu flags=0 ctrl=0 result=%zd errno=0",
+                 sv[1], sizeof(mbuf), mrr);
+        CHECK(strstr(log, expect) != nullptr);
+        CHECK(strstr(log, "PAYLOAD_SECRET_XYZ") == nullptr);
+
+        TestMmMsgHdr smm;
+        memset(&smm, 0, sizeof(smm));
+        smm.msg_hdr = smsg;
+        capture_clear();
+        int smr = sendmmsg_fn(sv[0], &smm, 1, 0);
+        CHECK(smr == 1);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "net: sendmmsg fd=") != nullptr);
+        CHECK(strstr(log, "vlen=1") != nullptr);
+        CHECK(strstr(log, "result=1 errno=0") != nullptr);
+        CHECK(strstr(log, "PAYLOAD_SECRET_XYZ") == nullptr);
+
+        TestMmMsgHdr rmm;
+        memset(&rmm, 0, sizeof(rmm));
+        rmm.msg_hdr = rmsg;
+        capture_clear();
+        int rmr = recvmmsg_fn(sv[1], &rmm, 1, 0, nullptr);
+        CHECK(rmr == 1);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "net: recvmmsg fd=") != nullptr);
+        CHECK(strstr(log, "vlen=1") != nullptr);
+        CHECK(strstr(log, "result=1 errno=0") != nullptr);
+        CHECK(strstr(log, "PAYLOAD_SECRET_XYZ") == nullptr);
+
+        close_fn(sv[0]);
+        close_fn(sv[1]);
+    }
+
+    // getaddrinfo logs bounded/sanitized names; DNS cache hits are logged too.
+    dns_mock_reset(0, "203.0.113.7");
+    bionic::AddrInfo *res = nullptr;
+    capture_clear();
+    CHECK(getaddr_fn("cache.example", "443", nullptr, &res) == 0);
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "net: getaddrinfo node=cache.example service=443 "
+                      "result=0 errno=0") != nullptr);
+    CHECK(strstr(log, "dns: cache.example stage=") != nullptr);
+    if (res) freeaddr_fn(res);
+
+    capture_clear();
+    res = nullptr;
+    CHECK(getaddr_fn("cache.example", "443", nullptr, &res) == 0);
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "dns: cache.example stage=cache address=203.0.113.7 "
+                      "result=0 errno=0") != nullptr);
+    CHECK(strstr(log, "net: getaddrinfo node=cache.example service=443 "
+                      "result=0 errno=0") != nullptr);
+    CHECK(g_dns_mock.calls == 1);
+    if (res) freeaddr_fn(res);
+
+    char longname[360];
+    memset(longname, 'a', sizeof(longname) - 1);
+    memcpy(longname, "evil\nINJECTED.", 14);
+    longname[sizeof(longname) - 1] = '\0';
+    char needle[201];
+    memset(needle, 'a', sizeof(needle) - 1);
+    needle[sizeof(needle) - 1] = '\0';
+    capture_clear();
+    res = nullptr;
+    CHECK(getaddr_fn(longname, "443", nullptr, &res) == 0);
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "evil?INJECTED.") != nullptr);
+    CHECK(strstr(log, "\nINJECTED") == nullptr);
+    CHECK(strstr(log, needle) == nullptr);
+    CHECK(count_substr(log, "\n") == 2);  // getaddrinfo + dns miss
+    CHECK(strlen(log) < 1024);
+    if (res) freeaddr_fn(res);
+
+    TestGuestSockaddrIn naddr;
+    memset(&naddr, 0, sizeof(naddr));
+    naddr.family = AX_AF_INET;
+    naddr.addr = htonl(INADDR_LOOPBACK);
+    naddr.port = htons(443);
+    char host[64], serv[16];
+    memset(host, 0, sizeof(host));
+    memset(serv, 0, sizeof(serv));
+    capture_clear();
+    CHECK(getnameinfo_fn((const struct sockaddr *)&naddr, sizeof(naddr),
+                         host, sizeof(host), serv, sizeof(serv), 0) == 0);
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "net: getnameinfo addr=v4=127.0.0.1:443 flags=0 "
+                      "result=0 errno=0") != nullptr);
+    CHECK(strcmp(host, "127.0.0.1") == 0);
+    CHECK(strcmp(serv, "443") == 0);
+
+    dns_mock_reset(0, "203.0.113.7");
+    capture_clear();
+    CHECK(gethost_fn("host.example") != nullptr);
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "net: gethostbyname name=host.example result=0 errno=0") !=
+          nullptr);
+
+    shim::set_logger(nullptr);
+    shim::detail::set_dns_resolver_backend(nullptr);
+    shim::detail::dns_cache_clear_for_tests();
+    if (tcp >= 0) close_fn(tcp);
+}
+
 static void test_pool_logging()
 {
     auto rw_init = sym<int (*)(void *, const void *)>("pthread_rwlock_init");
@@ -2737,6 +3158,7 @@ int main()
     test_pthread();
     test_process_wide_canary();
     test_thread_start_log();
+    test_network_call_logging();
     test_pool_logging();
     test_exit_logging();
     test_signal_shim_logging();
