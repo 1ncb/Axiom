@@ -1411,3 +1411,125 @@ CI and artifact for run 16:
   Do not reuse the intermediate Task-2 artifact (`52252866079`, pkg sha256
   `fdd126e1d866a1cc9e1a5643106e603a653922afcea9a25d5792d1ba71dfef69`) or
   the run-15 pkg (`5aeda5de...`).
+
+### Run 17 (console, 2026-12-29) - DNS resolves; `HttpError: InvalidUrl` blocks flags; CA still inaccessible; side-table diagnostic added
+
+Provenance: `~/P4.log` 3,040 lines, sha256
+`f569309bbf85eed729a9ebfa88da56bd4fe440ea68b2f4ddacda04c9d8b5812a`;
+`~/P4.heartbeat` 19 lines, sha256
+`35609c9a8bc95ace266c1a7974f069b6a08f7daea8a1d41c9a824196f64cb514`
+(no `last_step.txt`).  The guest binary used for static analysis is
+`libroblox.so` sha256
+`606787840e852fcaf8d5707cb1c882246d66036a776ed616841c75f75233343d`.
+
+Verified from run 17:
+- All 2,378/2,378 constructors ran; `P4 JNI_OnLoad -> 0x10006`,
+  `P4 initializeNativeCode -> 0x200f55800`, and startup steps 1-8 ran.
+  There was no `SIGNAL:` block: the run-16 logger crash did not recur.
+- `MainGameActivity.getNativeHelper()` and `bootstrapTheApp()` no longer
+  logged `UNIMPLEMENTED`; the async bootstrap request line appeared and the
+  callback chain proceeded to `nativePostClientSettingsLoadedInitialization3`.
+- The Zstd client-settings dictionary warnings remained:
+  `Dictionary file does not exist or is empty: a2efd5754a08f408724fb4ddddc139a9ece835ccb7fd620517255ab955187eee.dict`
+  and `Dictionary not found at /data/axiom/assets/android/, disabling for
+  client settings`.
+- The CA bundle is still **NOT installed** (line 6):
+  `P4 TLS CA bundle: NOT installed (source
+  /data/axiom/assets/ssl/cacert.pem missing or not a regular file
+  (stat_rc=-1 errno=13 st_mode=0x00000000 st_size=0 isreg=0));
+  source=/data/axiom/assets/ssl/cacert.pem
+  dest=/data/axiom/files/exe/ssl/cacert.pem`.
+  `errno=13` is `EACCES`; the reason for the inaccessible expected source
+  path is unproven.  Certificate verification remains enabled.
+- DNS now works on console: `dns: clientsettingscdn.roblox.com
+  stage=sce-resolver address=143.204.4.82` (line 2994), then the resolver
+  thread exited.
+- Both the startup flag fetch and `nativeInitClientSettings` failed with
+  `HttpError: InvalidUrl`.
+  - Flag worker `tid=36523272512` logged `settingsUrl:
+    https://clientsettingscdn.roblox.com/v2/settings/application/GoogleAndroidApp`
+    at 18.002438 and `fetch flag exception: HttpError: InvalidUrl` at
+    18.195229.
+  - Curl/network worker `tid=36523273664` logged
+    `pthread side table full (256 slots)` (line 2945), then keepalive
+    `setsockopt level=6 opt=4/5/6` failures (`ENOPROTOOPT`, lines
+    2998/3000/3002), so the request reached connection setup before
+    `InvalidUrl`; the raw curl completion code was not logged.
+  - Main thread `tid=36523263296` logged `getFlags: success = false`,
+    `NativeHelper.gameActivity_onFlagsFailed: flag fetch reported
+    failure`, a second `settingsUrl` at 18.207237 and `InvalidUrl` at
+    18.208635 (no DNS line, consistent with a DNS cache hit), then
+    `P4 nativeInitClientSettings -> 1`; at 18.225210 startup logged
+    `RBXCRASH: FatalRuntimeError (Can't initialize the TaskScheduler
+    before flags have been loaded)`.
+- Static analysis of `libroblox.so` proved the normal curl completion path
+  maps raw curl result 1/3 to engine enum 1 (`InvalidUrl`), while raw 77
+  (CA bundle problem) maps to 12, not `InvalidUrl`.  Alternate direct
+  paths remain: URL validation failure at `0x2090ae0` and HTTP
+  method/header/newline validation failure at `0x2091370`.  The root cause
+  of `InvalidUrl` is therefore **unproven** until run 18 exposes the
+  per-call network sequence and errors; do not alter HTTP behavior yet.
+
+Task 1 (`e7669f0`) - identify exhausted pthread side-table pool:
+- `pool_get` now receives the pool name and logs
+  `pthread side table full pool=%s used=%zu capacity=%zu` for
+  `mutex`/`cond`/`rwlock`/`sem`.  Run 17's `pthread side table full
+  (256 slots)` did not say which pool; run 18 will.  Host tests cover the
+  diagnostic and pool behavior.
+
+Task 2 (`f61bf12`) - per-call bounded network logging with errno preserved:
+- `src/shims/net_shims.cpp` logs bounded, sanitized `net:`/`dns:` lines
+  for socket/connect/bind/listen/accept/accept4/shutdown, sockname/peername,
+  sockopt, sendto/recvfrom, sendmsg/recvmsg, sendmmsg/recvmmsg,
+  getaddrinfo/getnameinfo/gethostbyname, and `__sendto_chk`, recording
+  safe lengths/flags/addresses/sanitized hostnames/services/results and
+  guest errno across success and failure.
+- Payloads, cookies, tokens, raw headers, and control characters are not
+  logged; hostnames are bounded to 96 chars and services to 32 chars; the
+  shim logger is bounded to 512 bytes per line.
+- Added failing-first host tests in `tests/shims_host_test.cpp` covering
+  every wrapper, errno preservation, payload non-leakage, and bounds.
+
+Java/fake-JNI behavior after `bootstrapTheApp`:
+- Real Java `MainGameActivity.bootstrapTheApp()` submits async unpack task
+  `Loj/k0` and returns.  Fake JNI logs `MainGameActivity.bootstrapTheApp:
+  async asset unpack requested (executor not run; InitParams not
+  fabricated)` and returns; it does not run asset unpack, fabricate
+  settings/flags/InitParams, or synchronously call
+  `nativeAppBridgeSetInitParams`.
+- Run 17 showed the later `InitParams` getters remained unimplemented and
+  returned defaults, but did not block immediate progression to step 8 and
+  `nativeInitClientSettings`; `InvalidUrl` was the observed blocker there.
+  Graphics work remains deferred.
+
+Local host tests for run 18:
+- `make -C tests run` PASS on Termux aarch64: `shims` `RESULT: PASS`
+  (`coverage: 505/505`, `previously resolved: 24/24 still provided`),
+  `fake_jni_host_test: PASS (unimplemented=0)`, `loader_host_test: PASS`,
+  `asset_layout_host_test: PASS`, `log_host_test: PASS`.
+
+CI/artifact for run 18:
+- CI run `52712806485` on `f61bf125c814a228e0ad132cd54f0e0bd305e1a8`
+  is green (`build`, `s1v-vulkan`, `s3-tls`); the build log confirms all
+  host tests PASS on x86_64, including the coverage and `unimplemented=0`
+  output above.
+- Artifact `Axiom` id `18224408264`, 24,941,981 bytes, downloaded under
+  `/data/data/com.termux/files/usr/tmp/opencode/run18-ci-f61bf12`:
+  - `build/IV0000-AXIS00005_00-JNIBRINGUP000000.pkg`, 6,619,136 bytes,
+    sha256
+    `e82c88202844eb762dd37da6a04d7c17c8fa9c372418ab811102bdf7c19f0503`
+    (run-18 console package).
+  - `build/eboot.bin`, 987,920 bytes, sha256
+    `fa700baae3bc88ed6800029db1f06e3cc7e94d26d9e3a32a49098bc872099677`.
+  - `spikes/P4/build/obj/spike_p4.elf`, 1,342,168 bytes, sha256
+    `91018454730363c916ab52e146e5fdec44ade830eb108fabc775a929808da383`
+    (use this exact ELF for symbolizing run 18).
+  - Other packages:
+    `IV0000-AXIM00001_00-AXIOMPS400000000.pkg` sha256
+    `56672cba15151829dcbc849cb0406d3520277bf060a3555eb73bd37b656ff081`;
+    `IV0000-AXIS00001_00-SPIKES1000000000.pkg` sha256
+    `f11ad00c11fe07b14b770d24ccc0be0c1766f85d4665b73a16a6c9c86e3cbab5`;
+    `IV0000-AXIS00004_00-ROBLOXLOAD000000.pkg` sha256
+    `a4d11f3fb9713d6ecfcfd55fd1deafb2255f9d7bd658b2b4fc66b307d0facbd5`.
+- Console verification is pending run 18.  Do not reuse the run-17 pkg
+  (`ccfcd9f138c3da74980c24ec94837d18d58e15be8d07693ebbaf0bc1b5313f5f`).
