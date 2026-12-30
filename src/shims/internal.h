@@ -99,6 +99,10 @@ int clock_to_host(int guest_clock);
 // guest open(2) flags -> host flags and the inverse for F_GETFL
 int open_flags_to_host(int guest_flags);
 int open_flags_to_guest(int host_flags);
+// Translate the third argument of fcntl(F_SETFL). F_SETFL changes file
+// status flags only: strip the immutable access-mode bits (and open-only
+// flags) that the FreeBSD-shaped PS4 kernel rejects with EACCES.
+int fcntl_setfl_arg_to_host(int guest_flags);
 // guest fcntl command -> host command; *needs_arg tells the caller whether
 // the third argument is an integer or a pointer.
 int fcntl_cmd_to_host(int guest_cmd);

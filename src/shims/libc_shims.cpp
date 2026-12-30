@@ -882,7 +882,7 @@ int axiom_fcntl(int fd, int cmd, ...)
     }
 #endif
 #ifdef F_SETFL
-    if (hcmd == F_SETFL) arg = detail::open_flags_to_host((int)arg);
+    if (hcmd == F_SETFL) arg = detail::fcntl_setfl_arg_to_host((int)arg);
 #endif
     int r = ::fcntl(fd, hcmd, arg);
     if (r < 0) {

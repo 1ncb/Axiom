@@ -541,6 +541,19 @@ int open_flags_to_guest(int h)
     return g;
 }
 
+int fcntl_setfl_arg_to_host(int g)
+{
+    // F_SETFL only accepts file status flags.  Linux callers commonly pass
+    // the current open flags (e.g. O_RDWR | O_NONBLOCK) rather than masking
+    // out the access mode; Linux ignores those bits, but the PS4/FreeBSD
+    // kernel rejects an access-mode bit with EACCES.  Keep only the settable
+    // status bits and translate those to host values.
+    const int status_mask = AX_O_APPEND | AX_O_NONBLOCK | AX_O_DSYNC |
+                            AX_O_ASYNC | AX_O_DIRECT | AX_O_NOATIME |
+                            AX_O_SYNC;
+    return open_flags_to_host(g & status_mask);
+}
+
 int fcntl_cmd_to_host(int g)
 {
 #ifdef F_DUPFD

@@ -2844,6 +2844,18 @@ static void test_task2_abi_helpers()
         AX_O_NONBLOCK | AX_O_APPEND | AX_O_CLOEXEC));
     CHECK((rt & (AX_O_NONBLOCK | AX_O_APPEND | AX_O_CLOEXEC)) ==
           (AX_O_NONBLOCK | AX_O_APPEND | AX_O_CLOEXEC));
+    // F_SETFL arguments may carry the open access mode (run 19: guest
+    // passed 0x802 = AX_O_RDWR | AX_O_NONBLOCK). The access mode is not
+    // settable and the PS4 kernel rejects it with EACCES; only status bits
+    // may reach the kernel.
+    int setfl = shim::detail::fcntl_setfl_arg_to_host(AX_O_RDWR | AX_O_NONBLOCK);
+    CHECK(setfl == shim::detail::open_flags_to_host(AX_O_NONBLOCK));
+    CHECK((setfl & O_ACCMODE) == 0);
+    CHECK((setfl & O_NONBLOCK) != 0);
+    CHECK(shim::detail::fcntl_setfl_arg_to_host(AX_O_RDWR) == 0);
+    CHECK(shim::detail::fcntl_setfl_arg_to_host(
+              AX_O_WRONLY | AX_O_APPEND | AX_O_NONBLOCK) ==
+          shim::detail::open_flags_to_host(AX_O_APPEND | AX_O_NONBLOCK));
     CHECK(shim::detail::fcntl_cmd_to_host(AX_F_DUPFD_CLOEXEC) == -1);
 }
 
@@ -3028,6 +3040,11 @@ static void test_task2_socket_behavior()
     if (p[0] >= 0) {
         CHECK(fcntl_fn(p[0], AX_F_SETFL, AX_O_NONBLOCK) == 0);
         int fl = fcntl_fn(p[0], AX_F_GETFL);
+        CHECK(fl >= 0 && (fl & AX_O_NONBLOCK));
+        // Run-19 libcurl passed O_RDWR | O_NONBLOCK (0x802) to F_SETFL.
+        // Access mode bits must be stripped so PS4 does not return EACCES.
+        CHECK(fcntl_fn(p[0], AX_F_SETFL, AX_O_RDWR | AX_O_NONBLOCK) == 0);
+        fl = fcntl_fn(p[0], AX_F_GETFL);
         CHECK(fl >= 0 && (fl & AX_O_NONBLOCK));
         CHECK(fcntl_fn(p[0], AX_F_SETFL, 0) == 0);
         fl = fcntl_fn(p[0], AX_F_GETFL);
