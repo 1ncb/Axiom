@@ -110,7 +110,7 @@ host tests/static evidence exist; the next console log must confirm it.
 | `ftruncate`, `fsync`, `fchmod` | `ftruncate.lo` tails to `ftruncate`; empty libc members resolve to `libkernel.so` exports for `fsync`/`fchmod` (real kernel wrappers) | Axiom wrappers call host and capture guest errno; no dedicated host test for success path beyond build |
 | `fchown` | `libc.a/fchown.lo` is an unconditional `ENOSYS` stub; no `libkernel.so` export (`chown` same) | Axiom wrapper captures guest `ENOSYS`, logs once; ownership changes remain unsupported (open risk) |
 | `mkdir`, `rmdir`, `unlink`, `rename`, `access`, `chdir`, `fchdir` | `mkdir/rmdir/unlink/rename/access/chdir` resolve to `libkernel.so` exports; `libc.a/fchdir.lo` is an `ENOSYS` stub with no `libkernel.so` export | Axiom resolves paths, captures errno; `chdir`/`fchdir` update guest cwd only and `fchdir` uses `fstat_fd` + recorded fd path (falls back to `/proc/self/fd`); host tests cover all and fchdir errors/success |
-| `fcntl` | `libc.a/fcntl.lo` calls libkernel `_fcntl` (real), with extra close handling | Axiom maps guest commands; `F_GETLK`/`F_SETLK`/`F_SETLKW` deferred with guest `ENOSYS`, logged once per command; unknown commands `EINVAL`, logged once per command; `F_GETFL`/`F_SETFL` flags translated; `F_DUPFD_CLOEXEC` emulated via host `F_DUPFD` + `F_SETFD(FD_CLOEXEC)` (`eb012bb`); errors captured |
+| `fcntl` | `libc.a/fcntl.lo` calls libkernel `_fcntl` (real), with extra close handling | Axiom maps guest commands; `F_GETLK`/`F_SETLK`/`F_SETLKW` deferred with guest `ENOSYS`, logged once per command; unknown commands `EINVAL`, logged once per command; `F_GETFL`/`F_SETFL` flags translated; `F_SETFL` now strips access mode and non-settable open flags before translating (`4589166`, run 19 passed `O_RDWR|O_NONBLOCK=0x802` and PS4 rejected it with `EACCES`); `F_DUPFD_CLOEXEC` emulated via host `F_DUPFD` + `F_SETFD(FD_CLOEXEC)` (`eb012bb`); errors captured |
 | `ioctl` | `libc.a/ioctl.lo` tails to libkernel `_ioctl` (real); OpenOrbis headers declare Linux-shaped `FIONBIO`/`FIONREAD` values | Axiom handles guest `FIONBIO` via `fcntl(O_NONBLOCK)` and `FIONREAD` via the FreeBSD-shaped Orbis request `0x4004667f`; host builds keep `TIOCGWINSZ`/`TIOCSWINSZ`; Orbis `SIOCGIF*` and other requests return guest `ENOTTY` and log once per request (`eb012bb`); console values remain unverified |
 | `posix_fallocate` | `libc.a/posix_fallocate.lo` is an unconditional `-1`/`ENOSYS` stub; no `libkernel.so` export | New wrapper `axiom_posix_fallocate` returns a guest error number (Bionic/POSIX contract) and logs once on Orbis ENOSYS; actual block allocation remains unsupported (open risk); host test checks valid case returns 0 |
 
@@ -150,6 +150,9 @@ host tests/static evidence exist; the next console log must confirm it.
 - **`pthread_*` / `sem_*`**: Bionic objects are fixed-size opaque structs;
   `libkernel.so` exports pthread implementation symbols and Axiom keeps
   side-table mappings for `pthread_mutex_t`/`cond`/`rwlock`/attrs/keys.
+  Run 19 exhausted the 256-slot rwlock table; `3f65566` raises it to 1024
+  slots (matching mutex capacity) while keeping bounded `ENOMEM` + diagnostic
+  behavior on overflow.
   These were exercised by constructors/`JNI_OnLoad` in P4 runs 7/8; no libc
   `ENOSYS` stub found in the imported pthread wrappers.
 - **`dlopen`/`dlsym`/`dlclose`/`dlerror`/`dladdr`/`dl_iterate_phdr`**:

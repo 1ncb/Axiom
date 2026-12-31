@@ -1533,3 +1533,39 @@ CI/artifact for run 18:
     `a4d11f3fb9713d6ecfcfd55fd1deafb2255f9d7bd658b2b4fc66b307d0facbd5`.
 - Console verification is pending run 18.  Do not reuse the run-17 pkg
   (`ccfcd9f138c3da74980c24ec94837d18d58e15be8d07693ebbaf0bc1b5313f5f`).
+
+### Run 19 (console, 2026-12-30) - F_SETFL aborted connect; CA directory was 0700 root-owned; flag failure guard
+
+Run 19 facts (`~/P4.log` 668 lines sha256 `d0f67cfb...6215`; `~/P4.heartbeat`
+8 lines sha256 `70c201d2...78e5`; guest ELF sha256 `60678784...343d`):
+
+- Line 6: CA source still failed `stat_rc=-1 errno=13`, uid/euid/gid/egid=1,
+  and `/data/axiom/assets/ssl mode=0x000041c0 uid=0 gid=0` (0700 root-owned).
+- Line 469: `pthread side table full pool=rwlock used=256 capacity=256`.
+- Lines 619-639: DNS resolved two addresses, each attempt created socket fd 31,
+  set `TCP_NODELAY`/`SO_KEEPALIVE` successfully, got `ENOPROTOOPT` (92) for
+  keepalive options 4/5/6 even after mapping to 256/512/1024, then logged
+  `fcntl fd=31 cmd=3 arg=0x0 result=2` and `fcntl fd=31 cmd=4 arg=0x802
+  result=-1 errno=13`.  No `net: connect` occurred.
+- Lines 642-668: `HttpError: InvalidUrl`, `nativeInitClientSettings -> 1`,
+  `gameActivity_onFlagsFailed`, then the harness still called
+  `nativeSetAppPreviousExitReasons`/`nativePostClientSettingsLoadedInitialization3`,
+  ending in `RBXCRASH: FatalRuntimeError (Can't initialize the TaskScheduler
+  before flags have been loaded)`.
+
+Fixes for run 20:
+
+- `4589166`: `fcntl_setfl_arg_to_host` strips access mode and non-settable
+  open flags before translating `F_SETFL`; host tests cover exact `0x802`.
+- `00d9bd0`: `install_ca_bundle` creates dirs `0755` and bundle `0644`
+  regardless of umask; CA diagnostic prefixes a `chmod 755/644` fix hint;
+  `tools/stage_assets.sh` stages assets with uid=1-readable modes; README
+  documents it.  Console source path owned by uid 0 still needs a one-time
+  permission fix (or staged re-upload) because uid 1 cannot chmod it.
+- `3f65566`: fake JNI records `flags_failed()`; after
+  `nativeInitClientSettings` the harness logs a FAIL result and shuts down
+  cleanly before post-settings/TaskScheduler if flags failed.  rwlock side
+  table enlarged 256 -> 1024 slots.
+
+Host tests pass (`make -C tests run`), Orbis target compiles/links locally,
+and CI run `52922892161` on `3f65566` is green.
