@@ -33,7 +33,9 @@ struct Pool {
 
 Pool<pthread_mutex_t, 1024> g_mutexes;
 Pool<pthread_cond_t, 512> g_conds;
-Pool<pthread_rwlock_t, 256> g_rwlocks;
+// Run 19 exhausted the old 256-slot rwlock table during startup; guest
+// libraries keep many long-lived rwlocks, so match the mutex pool capacity.
+Pool<pthread_rwlock_t, 1024> g_rwlocks;
 Pool<sem_t, 256> g_sems;
 
 template <typename Host, size_t N>

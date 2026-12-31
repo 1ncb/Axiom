@@ -313,6 +313,7 @@ int main()
     CHECK(keys != nullptr);
     CHECK(env->GetArrayLength((jarray)keys) == 0);
 
+    CHECK(!flags_failed());
     jmethodID flags_loaded = env->GetMethodID(
         helper_cls, "gameActivity_onFlagsLoaded", "(Ljava/nio/ByteBuffer;)V");
     CHECK(flags_loaded != nullptr);
@@ -321,6 +322,7 @@ int main()
                                                 (jlong)(sizeof(flag_bytes) - 1));
     CHECK(flag_buf != nullptr);
     env->CallVoidMethod(helper1, flags_loaded, flag_buf);
+    CHECK(!flags_failed());
 
     static const char *const zero_arg_callbacks[] = {
         "gameActivity_hideKeyboard",
@@ -342,6 +344,7 @@ int main()
         CHECK(cb != nullptr);
         env->CallVoidMethod(helper1, cb);
     }
+    CHECK(flags_failed());
 
     static const char *const string_callbacks[] = {
         "gameActivity_onAppReady",

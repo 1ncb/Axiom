@@ -1501,11 +1501,12 @@ static void test_pool_logging()
     if (!rw_init || !rw_destroy || !sem_init_fn || !sem_destroy_fn) return;
 
     char log[sizeof(g_capture)];
-    constexpr int kSlots = 256;
+    constexpr int kRwSlots = 1024;
+    constexpr int kSemSlots = 256;
     constexpr size_t kStride = 64;  // guest rwlock is 56 bytes; keep aligned
     CHECK(kStride >= AX_SIZEOF_PTHREAD_RWLOCK_T);
-    void *locks = calloc(kSlots + 1, kStride);
-    void *sems = calloc(kSlots + 1, kStride);
+    void *locks = calloc(kRwSlots + 1, kStride);
+    void *sems = calloc(kSemSlots + 1, kStride);
     CHECK(locks && sems);
     if (!locks || !sems) {
         free(locks);
@@ -1514,28 +1515,28 @@ static void test_pool_logging()
     }
 
     shim::set_logger(capture_logger);
-    for (int i = 0; i < kSlots; ++i) {
+    for (int i = 0; i < kRwSlots; ++i) {
         int r = rw_init((char *)locks + (size_t)i * kStride, nullptr);
         CHECK(r == 0);
     }
     capture_clear();
-    CHECK(rw_init((char *)locks + (size_t)kSlots * kStride, nullptr) == ENOMEM);
+    CHECK(rw_init((char *)locks + (size_t)kRwSlots * kStride, nullptr) == ENOMEM);
     capture_copy(log, sizeof(log));
     CHECK(strstr(log, "pthread side table full pool=rwlock") != nullptr);
-    CHECK(strstr(log, "capacity=256") != nullptr);
-    for (int i = 0; i < kSlots; ++i)
+    CHECK(strstr(log, "capacity=1024") != nullptr);
+    for (int i = 0; i < kRwSlots; ++i)
         rw_destroy((char *)locks + (size_t)i * kStride);
 
-    for (int i = 0; i < kSlots; ++i) {
+    for (int i = 0; i < kSemSlots; ++i) {
         int r = sem_init_fn((char *)sems + (size_t)i * kStride, 0, 0);
         CHECK(r == 0);
     }
     capture_clear();
-    CHECK(sem_init_fn((char *)sems + (size_t)kSlots * kStride, 0, 0) == ENOMEM);
+    CHECK(sem_init_fn((char *)sems + (size_t)kSemSlots * kStride, 0, 0) == ENOMEM);
     capture_copy(log, sizeof(log));
     CHECK(strstr(log, "pthread side table full pool=sem") != nullptr);
     CHECK(strstr(log, "capacity=256") != nullptr);
-    for (int i = 0; i < kSlots; ++i)
+    for (int i = 0; i < kSemSlots; ++i)
         sem_destroy_fn((char *)sems + (size_t)i * kStride);
 
     shim::set_logger(nullptr);

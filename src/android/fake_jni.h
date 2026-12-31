@@ -40,6 +40,9 @@ void dump_natives();
 
 size_t unimplemented_count();
 size_t bootstrap_request_count();
+// True after the guest invokes NativeHelper.gameActivity_onFlagsFailed().
+// The harness must not continue to post-client-settings initialization then.
+bool flags_failed();
 void dump_summary();
 
 // Every JNINativeInterface / JNIInvokeInterface entry is non-null.

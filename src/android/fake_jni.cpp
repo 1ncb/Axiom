@@ -47,6 +47,7 @@ namespace {
 void (*g_logger)(const char *) = nullptr;
 unsigned g_unimplemented = 0;
 size_t g_bootstrap_requests = 0;
+int g_flags_failed = 0;
 
 long jni_tid()
 {
@@ -1236,6 +1237,7 @@ jvalue invoke_builtin(JNIEnv *e, jobject self, MethodInfo *m, const jvalue *a, i
             return r;
         }
         if (!strcmp(name, "gameActivity_onFlagsFailed")) {
+            __atomic_store_n(&g_flags_failed, 1, __ATOMIC_RELEASE);
             slog("JNI: NativeHelper.gameActivity_onFlagsFailed: flag fetch reported failure");
             return r;
         }
@@ -2368,6 +2370,7 @@ void init()
     static bool done = false;
     if (done) return;
     done = true;
+    __atomic_store_n(&g_flags_failed, 0, __ATOMIC_RELEASE);
     init_tables();
     g_env_key_ok = pthread_key_create(&g_env_key, env_key_destroy) == 0;
     // Make sure the fundamental classes exist before any caller.
@@ -2436,6 +2439,10 @@ void dump_natives()
 
 size_t unimplemented_count() { return g_unimplemented; }
 size_t bootstrap_request_count() { return g_bootstrap_requests; }
+bool flags_failed()
+{
+    return __atomic_load_n(&g_flags_failed, __ATOMIC_ACQUIRE) != 0;
+}
 
 bool table_complete()
 {

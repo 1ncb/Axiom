@@ -777,10 +777,36 @@ int main(void)
         if (set_init) { NOTE("call MainGameActivity.nativeAppBridgeSetInitParams"); set_init(env, activity, init_params); }
 
         i3s_fn init_settings = (i3s_fn)exported(rbx, "Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettings");
+        jint settings_rc = -1;
         if (init_settings) {
             NOTE("call nativeInitClientSettings");
-            jint r = init_settings(env, gl_cls, jstr(""), jstr(""), jstr("GoogleAndroidApp"));
-            axiom_log("P4 nativeInitClientSettings -> %d", r);
+            settings_rc = init_settings(env, gl_cls, jstr(""), jstr(""), jstr("GoogleAndroidApp"));
+            axiom_log("P4 nativeInitClientSettings -> %d", settings_rc);
+        }
+        if (axiom::jni::flags_failed()) {
+            NOTE("step 8 aborted: gameActivity_onFlagsFailed (nativeInitClientSettings -> %d)",
+                 (int)settings_rc);
+            axiom_log("P4: gameActivity_onFlagsFailed observed (nativeInitClientSettings -> %d); "
+                      "skipping nativeSetAppPreviousExitReasons and "
+                      "nativePostClientSettingsLoadedInitialization3 because client flags "
+                      "did not load",
+                      (int)settings_rc);
+            char kv[256];
+            snprintf(kv, sizeof(kv),
+                     "modules=%zu unresolved_names=%zu jni_unimplemented=%zu "
+                     "settings_rc=%d flags_failed=yes",
+                     g_loaded_count, axiom::shim::unresolved_count(),
+                     axiom::jni::unimplemented_count(), (int)settings_rc);
+            axiom_log_result("FAIL", kv,
+                             "client flag fetch failed; startup aborted before "
+                             "post-settings initialization");
+            axiom::jni::dump_summary();
+            axiom_log("P4 main: stopped after step 8 (client flags failed)");
+            watchdog_stop();
+            heartbeat_stop();
+            axiom::shim::thread_fini();
+            axiom_log_shutdown();
+            return 0;
         }
         v1_fn prev_exit = (v1_fn)exported(rbx, "Java_com_roblox_engine_jni_NativeGLInterface_nativeSetAppPreviousExitReasons");
         if (prev_exit) { NOTE("call nativeSetAppPreviousExitReasons"); prev_exit(env, gl_cls, empty); }
