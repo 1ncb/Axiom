@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -341,6 +342,382 @@ size_t iov_total_len(const struct iovec *iov, size_t cnt)
 }
 
 // ----------------------------------------------------------------------
+// Per-fd non-blocking state and background non-blocking connect
+//
+// Console evidence (ProsperoBlox net_shim.c, GPL-3.0, behavioral reference
+// only): PS4 denies fcntl(F_SETFL) on sockets with EACCES, F_GETFL/F_SETFL
+// pairs lose O_NONBLOCK, and FIONBIO is refused on some socket types.  The
+// working emulation keeps a per-fd shadow state, tries the kernel's
+// FreeBSD-shaped FIONBIO (0x8004667e, ps4-kit/orbis-compat), then adds
+// MSG_DONTWAIT (0x80 on Orbis) to every send/recv when the kernel refuses.
+// ----------------------------------------------------------------------
+constexpr int kNetFdMax = 4096;
+#ifndef AXIOM_ORBIS
+#ifndef FIONBIO
+#define FIONBIO 0x5421
+#endif
+#endif
+
+struct NetFdSlot {
+    bool is_socket;
+    bool nonblock;
+    int connect_state;  // 0 none, 1 in progress, 2 completed pending
+    int connect_err;    // guest errno from the background connect
+    unsigned connect_gen;
+};
+
+NetFdSlot g_net_fds[kNetFdMax];
+pthread_mutex_t g_net_fd_lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t g_net_fd_cond = PTHREAD_COND_INITIALIZER;
+
+bool net_fd_in_range(int fd)
+{
+    return fd >= 0 && fd < kNetFdMax;
+}
+
+unsigned long kernel_fionbio_request()
+{
+#ifdef AXIOM_ORBIS
+    return 0x8004667eUL;  // FreeBSD/PS4 _IOW('f', 126, int)
+#else
+    return (unsigned long)FIONBIO;
+#endif
+}
+
+bool host_fd_is_socket(int fd)
+{
+    int type = 0;
+    socklen_t len = sizeof(type);
+    return ::getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) == 0;
+}
+
+void nb_register_socket(int fd)
+{
+    if (!net_fd_in_range(fd)) return;
+    pthread_mutex_lock(&g_net_fd_lock);
+    NetFdSlot &s = g_net_fds[fd];
+    unsigned gen = s.connect_gen + 1;
+    s = NetFdSlot();
+    s.is_socket = true;
+    s.connect_gen = gen;
+    pthread_mutex_unlock(&g_net_fd_lock);
+}
+
+void nb_forget_fd(int fd)
+{
+    if (!net_fd_in_range(fd)) return;
+    pthread_mutex_lock(&g_net_fd_lock);
+    NetFdSlot &s = g_net_fds[fd];
+    unsigned gen = s.connect_gen + 1;
+    s = NetFdSlot();
+    s.connect_gen = gen;
+    pthread_mutex_unlock(&g_net_fd_lock);
+}
+
+bool nb_is_socket(int fd)
+{
+    if (!net_fd_in_range(fd)) return false;
+    pthread_mutex_lock(&g_net_fd_lock);
+    bool v = g_net_fds[fd].is_socket;
+    pthread_mutex_unlock(&g_net_fd_lock);
+    return v;
+}
+
+bool nb_is_nonblock(int fd)
+{
+    if (!net_fd_in_range(fd)) return false;
+    pthread_mutex_lock(&g_net_fd_lock);
+    const NetFdSlot &s = g_net_fds[fd];
+    bool v = s.is_socket && s.nonblock;
+    pthread_mutex_unlock(&g_net_fd_lock);
+    return v;
+}
+
+void nb_note_nonblock(int fd, bool on)
+{
+    if (!net_fd_in_range(fd)) return;
+    pthread_mutex_lock(&g_net_fd_lock);
+    NetFdSlot &s = g_net_fds[fd];
+    if (s.is_socket) s.nonblock = on;
+    pthread_mutex_unlock(&g_net_fd_lock);
+}
+
+int nb_effective_msg_flags(int fd, int guest_flags)
+{
+    if (nb_is_nonblock(fd)) return guest_flags | AX_MSG_DONTWAIT;
+    return guest_flags;
+}
+
+int nb_set_nonblock_fd(int fd, bool on, const char **method,
+                       int *fallback_guest_errno)
+{
+    if (method) *method = "none";
+    if (fallback_guest_errno) *fallback_guest_errno = 0;
+
+    bool tracked_socket = nb_is_socket(fd);
+    int fcntl_err = 0;
+
+    int fl = ::fcntl(fd, F_GETFL, 0);
+    if (fl >= 0) {
+        // F_SETFL changes status flags only.  Strip access-mode bits and
+        // rebuild the requested non-blocking bit so FreeBSD/PS4 does not
+        // reject the call with EACCES.
+        int hset = (fl & ~3 & ~O_NONBLOCK) | (on ? O_NONBLOCK : 0);
+        if (::fcntl(fd, F_SETFL, hset) == 0) {
+            if (tracked_socket) nb_note_nonblock(fd, on);
+            if (method) *method = "fcntl";
+            return 0;
+        }
+        fcntl_err = errno;
+    } else {
+        fcntl_err = errno;
+    }
+
+    bool is_sock = tracked_socket || host_fd_is_socket(fd);
+    if (is_sock) {
+        int v = on ? 1 : 0;
+        if (::ioctl(fd, kernel_fionbio_request(), &v) == 0) {
+            if (!net_fd_in_range(fd)) {
+                // Out-of-range fd cannot be tracked; treat as failure.
+            } else {
+                pthread_mutex_lock(&g_net_fd_lock);
+                g_net_fds[fd].is_socket = true;
+                g_net_fds[fd].nonblock = on;
+                pthread_mutex_unlock(&g_net_fd_lock);
+            }
+            if (method) *method = "fionbio";
+            if (fallback_guest_errno && fcntl_err)
+                *fallback_guest_errno = detail::errno_to_guest(fcntl_err);
+            return 0;
+        }
+        int ioctl_err = errno;
+        if (net_fd_in_range(fd)) {
+            pthread_mutex_lock(&g_net_fd_lock);
+            g_net_fds[fd].is_socket = true;
+            g_net_fds[fd].nonblock = on;
+            pthread_mutex_unlock(&g_net_fd_lock);
+            if (method) *method = "shadow";
+            if (fallback_guest_errno) {
+                int e = ioctl_err ? ioctl_err : fcntl_err;
+                *fallback_guest_errno = detail::errno_to_guest(e);
+            }
+            return 0;
+        }
+        if (fallback_guest_errno)
+            *fallback_guest_errno = detail::errno_to_guest(ioctl_err);
+    }
+
+    int e = fcntl_err ? fcntl_err : errno;
+    *detail::guest_errno() = detail::errno_to_guest(e);
+    if (fallback_guest_errno)
+        *fallback_guest_errno = detail::errno_to_guest(e);
+    return -1;
+}
+
+struct ConnectJob {
+    int orig_fd;
+    int io_fd;
+    unsigned gen;
+    struct sockaddr_storage addr;
+    socklen_t len;
+};
+
+void *connect_bg_thread(void *arg)
+{
+    ConnectJob *j = (ConnectJob *)arg;
+    struct timespec t0, t1;
+    ::clock_gettime(CLOCK_MONOTONIC, &t0);
+    int rc = ::connect(j->io_fd, (struct sockaddr *)&j->addr, j->len);
+    int e = rc == 0 ? 0 : errno;
+    if (rc < 0 && (e == EINTR || e == EINPROGRESS || e == EALREADY)) {
+        struct pollfd w;
+        w.fd = j->io_fd;
+        w.events = POLLOUT;
+        w.revents = 0;
+        bool done = false;
+        for (int k = 0; k < 750; ++k) {  // ~75 s, matching console connect
+            w.revents = 0;
+            int pr = ::poll(&w, 1, 100);
+            if (pr > 0) {
+                done = true;
+                break;
+            }
+            if (pr < 0 && errno != EINTR) break;
+        }
+        if (!done) {
+            e = ETIMEDOUT;
+        } else {
+            int soerr = 0;
+            socklen_t el = sizeof(soerr);
+            if (::getsockopt(j->io_fd, SOL_SOCKET, SO_ERROR, &soerr, &el) != 0)
+                e = errno;
+            else if (soerr)
+                e = soerr;
+            else if (!(w.revents & POLLOUT))
+                e = ETIMEDOUT;
+            else
+                e = 0;
+        }
+    }
+    if (e == EISCONN) e = 0;
+    int guest_err = e ? detail::errno_to_guest(e) : 0;
+
+    pthread_mutex_lock(&g_net_fd_lock);
+    if (net_fd_in_range(j->orig_fd) &&
+        g_net_fds[j->orig_fd].connect_gen == j->gen) {
+        g_net_fds[j->orig_fd].connect_state = 2;
+        g_net_fds[j->orig_fd].connect_err = guest_err;
+        pthread_cond_broadcast(&g_net_fd_cond);
+    }
+    pthread_mutex_unlock(&g_net_fd_lock);
+
+    ::clock_gettime(CLOCK_MONOTONIC, &t1);
+    long long ms = (long long)(t1.tv_sec - t0.tv_sec) * 1000 +
+                   (long long)(t1.tv_nsec - t0.tv_nsec) / 1000000;
+    static int s_bg_connect_told;
+    int n = __atomic_fetch_add(&s_bg_connect_told, 1, __ATOMIC_RELAXED);
+    if (guest_err || ms >= 100 || n < 16) {
+        detail::logf("net: connect-bg fd=%d result=%d errno=%d elapsed_ms=%lld",
+                     j->orig_fd, guest_err ? -1 : 0, guest_err, ms);
+    }
+    ::close(j->io_fd);
+    free(j);
+    return nullptr;
+}
+
+bool async_connect_try(int fd, const struct sockaddr_storage *sa,
+                       socklen_t sl, int *out_rc, int *out_guest_err,
+                       const char **out_method)
+{
+    pthread_mutex_lock(&g_net_fd_lock);
+    if (!net_fd_in_range(fd) || !g_net_fds[fd].is_socket ||
+        !g_net_fds[fd].nonblock) {
+        pthread_mutex_unlock(&g_net_fd_lock);
+        return false;
+    }
+    NetFdSlot &s = g_net_fds[fd];
+    if (s.connect_state == 1) {
+        pthread_mutex_unlock(&g_net_fd_lock);
+        *out_rc = -1;
+        *out_guest_err = AX_EALREADY;
+        *out_method = "background-in-progress";
+        return true;
+    }
+    if (s.connect_state == 2) {
+        int e = s.connect_err;
+        s.connect_state = 0;
+        s.connect_err = 0;
+        pthread_mutex_unlock(&g_net_fd_lock);
+        *out_rc = -1;
+        *out_guest_err = e ? e : AX_EISCONN;
+        *out_method = "background-completed";
+        return true;
+    }
+    int dupfd = ::dup(fd);
+    if (dupfd < 0) {
+        pthread_mutex_unlock(&g_net_fd_lock);
+        return false;
+    }
+    ConnectJob *j = (ConnectJob *)calloc(1, sizeof(*j));
+    if (!j) {
+        pthread_mutex_unlock(&g_net_fd_lock);
+        ::close(dupfd);
+        return false;
+    }
+    j->orig_fd = fd;
+    j->io_fd = dupfd;
+    j->gen = ++s.connect_gen;
+    j->addr = *sa;
+    j->len = sl;
+    s.connect_state = 1;
+    s.connect_err = 0;
+    unsigned gen = j->gen;
+    pthread_mutex_unlock(&g_net_fd_lock);
+
+    pthread_t t;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 64 << 10);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    int pe = pthread_create(&t, &at, connect_bg_thread, j);
+    pthread_attr_destroy(&at);
+    if (pe != 0) {
+        ::close(dupfd);
+        free(j);
+        pthread_mutex_lock(&g_net_fd_lock);
+        if (net_fd_in_range(fd) && g_net_fds[fd].connect_gen == gen) {
+            g_net_fds[fd].connect_state = 0;
+            g_net_fds[fd].connect_err = 0;
+        }
+        pthread_mutex_unlock(&g_net_fd_lock);
+        return false;
+    }
+    *out_rc = -1;
+    *out_guest_err = AX_EINPROGRESS;
+    *out_method = "background";
+    return true;
+}
+
+int async_connect_take_error(int fd, int *guest_err)
+{
+    if (!net_fd_in_range(fd)) return 0;
+    pthread_mutex_lock(&g_net_fd_lock);
+    NetFdSlot &s = g_net_fds[fd];
+    int had = 0;
+    if (s.connect_state == 2) {
+        *guest_err = s.connect_err;
+        s.connect_state = 0;
+        s.connect_err = 0;
+        had = 1;
+    }
+    pthread_mutex_unlock(&g_net_fd_lock);
+    return had;
+}
+
+int async_connect_poll_state(int fd, int *guest_err)
+{
+    if (!net_fd_in_range(fd)) return 0;
+    pthread_mutex_lock(&g_net_fd_lock);
+    const NetFdSlot &s = g_net_fds[fd];
+    int ready = 0;
+    if (s.is_socket && s.connect_state == 2) {
+        if (guest_err) *guest_err = s.connect_err;
+        ready = 1;
+    }
+    pthread_mutex_unlock(&g_net_fd_lock);
+    return ready;
+}
+
+bool async_connect_pending(int fd)
+{
+    if (!net_fd_in_range(fd)) return false;
+    pthread_mutex_lock(&g_net_fd_lock);
+    bool pending = g_net_fds[fd].is_socket &&
+                   g_net_fds[fd].connect_state == 1;
+    pthread_mutex_unlock(&g_net_fd_lock);
+    return pending;
+}
+
+void async_connect_wait_pending(int fd, int timeout_ms)
+{
+    if (!net_fd_in_range(fd)) return;
+    struct timespec ts;
+    ::clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += timeout_ms / 1000;
+    ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec += 1;
+        ts.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&g_net_fd_lock);
+    while (g_net_fds[fd].is_socket && g_net_fds[fd].connect_state == 1) {
+        if (pthread_cond_timedwait(&g_net_fd_cond, &g_net_fd_lock, &ts) != 0)
+            break;
+    }
+    pthread_mutex_unlock(&g_net_fd_lock);
+}
+
+// ----------------------------------------------------------------------
 // socket(2) wrappers
 // ----------------------------------------------------------------------
 int host_socket(int domain, int type, int protocol)
@@ -352,31 +729,90 @@ int host_socket(int domain, int type, int protocol)
 int axiom_socket(int domain, int type, int protocol)
 {
     int saved = *detail::guest_errno();
+    bool want_nb = (type & AX_SOCK_NONBLOCK) != 0;
     int r = host_socket(domain, type, protocol);
-    if (r < 0) detail::capture_errno();
-    int err = r < 0 ? *detail::guest_errno() : 0;
-    detail::logf("net: socket domain=%d type=%d proto=%d result=%d errno=%d",
-                 domain, type, protocol, r, err);
-    *detail::guest_errno() = r < 0 ? err : saved;
+    if (r < 0) {
+        detail::capture_errno();
+        int err = *detail::guest_errno();
+        detail::logf("net: socket domain=%d type=%d proto=%d result=%d errno=%d",
+                     domain, type, protocol, r, err);
+        *detail::guest_errno() = err;
+        return r;
+    }
+    nb_register_socket(r);
+    if (want_nb) {
+        const char *method = "none";
+        int fallback = 0;
+        if (nb_set_nonblock_fd(r, true, &method, &fallback) != 0) {
+            int err = *detail::guest_errno();
+            ::close(r);
+            nb_forget_fd(r);
+            detail::logf("net: socket domain=%d type=%d proto=%d result=-1 "
+                         "errno=%d method=%s",
+                         domain, type, protocol, err, method);
+            *detail::guest_errno() = err;
+            return -1;
+        }
+        detail::logf("net: socket domain=%d type=%d proto=%d result=%d errno=0 "
+                     "method=%s fallback_errno=%d",
+                     domain, type, protocol, r, method, fallback);
+    } else {
+        detail::logf("net: socket domain=%d type=%d proto=%d result=%d errno=0",
+                     domain, type, protocol, r);
+    }
+    *detail::guest_errno() = saved;
     return r;
 }
 
 int axiom_socketpair(int domain, int type, int protocol, int sv[2])
 {
     int saved = *detail::guest_errno();
+    bool want_nb = (type & AX_SOCK_NONBLOCK) != 0;
     int r = ::socketpair(detail::socket_family_to_host(domain),
                          detail::socket_type_to_host(type), protocol, sv);
-    if (r < 0) detail::capture_errno();
-    int err = r < 0 ? *detail::guest_errno() : 0;
+    if (r < 0) {
+        detail::capture_errno();
+        int err = *detail::guest_errno();
+        detail::logf("net: socketpair domain=%d type=%d proto=%d result=%d "
+                     "errno=%d fds=none",
+                     domain, type, protocol, r, err);
+        *detail::guest_errno() = err;
+        return r;
+    }
+    nb_register_socket(sv[0]);
+    nb_register_socket(sv[1]);
+    const char *method0 = "none";
+    const char *method1 = "none";
+    int fallback0 = 0, fallback1 = 0;
+    if (want_nb) {
+        if (nb_set_nonblock_fd(sv[0], true, &method0, &fallback0) != 0 ||
+            nb_set_nonblock_fd(sv[1], true, &method1, &fallback1) != 0) {
+            int err = *detail::guest_errno();
+            ::close(sv[0]);
+            ::close(sv[1]);
+            nb_forget_fd(sv[0]);
+            nb_forget_fd(sv[1]);
+            sv[0] = sv[1] = -1;
+            detail::logf("net: socketpair domain=%d type=%d proto=%d result=-1 "
+                         "errno=%d fds=none",
+                         domain, type, protocol, err);
+            *detail::guest_errno() = err;
+            return -1;
+        }
+    }
     char fds[48];
-    if (r == 0 && sv)
-        snprintf(fds, sizeof(fds), "%d,%d", sv[0], sv[1]);
-    else
-        snprintf(fds, sizeof(fds), "none");
-    detail::logf("net: socketpair domain=%d type=%d proto=%d result=%d errno=%d "
-                 "fds=%s",
-                 domain, type, protocol, r, err, fds);
-    *detail::guest_errno() = r < 0 ? err : saved;
+    snprintf(fds, sizeof(fds), "%d,%d", sv[0], sv[1]);
+    if (want_nb) {
+        detail::logf("net: socketpair domain=%d type=%d proto=%d result=0 "
+                     "errno=0 fds=%s method=%s/%s fallback_errno=%d/%d",
+                     domain, type, protocol, fds, method0, method1,
+                     fallback0, fallback1);
+    } else {
+        detail::logf("net: socketpair domain=%d type=%d proto=%d result=0 "
+                     "errno=0 fds=%s",
+                     domain, type, protocol, fds);
+    }
+    *detail::guest_errno() = saved;
     return r;
 }
 
@@ -404,10 +840,30 @@ int axiom_connect(int fd, const struct sockaddr *addr, socklen_t len)
     struct sockaddr_storage ss;
     socklen_t sl = 0;
     guest_to_host_addr(addr, len, &ss, &sl);
+
+    if (nb_is_nonblock(fd)) {
+        int stype = 0;
+        socklen_t tl = sizeof(stype);
+        if (::getsockopt(fd, SOL_SOCKET, SO_TYPE, &stype, &tl) == 0 &&
+            stype == SOCK_STREAM) {
+            int out_rc = -1;
+            int out_err = 0;
+            const char *method = "background";
+            if (async_connect_try(fd, &ss, sl, &out_rc, &out_err, &method)) {
+                detail::logf("net: connect fd=%d addr=%s result=%d errno=%d "
+                             "method=%s",
+                             fd, a, out_rc, out_rc < 0 ? out_err : 0, method);
+                *detail::guest_errno() = out_rc < 0 ? out_err : saved;
+                return out_rc;
+            }
+        }
+    }
+
     int r = ::connect(fd, (struct sockaddr *)&ss, sl);
     if (r < 0) detail::capture_errno();
     int err = r < 0 ? *detail::guest_errno() : 0;
-    detail::logf("net: connect fd=%d addr=%s result=%d errno=%d", fd, a, r, err);
+    detail::logf("net: connect fd=%d addr=%s result=%d errno=%d method=sync",
+                 fd, a, r, err);
     *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
@@ -433,6 +889,7 @@ int axiom_accept(int fd, struct sockaddr *addr, socklen_t *len)
                      addr ? &sl : nullptr);
     if (r < 0) detail::capture_errno();
     int err = r < 0 ? *detail::guest_errno() : 0;
+    if (r >= 0) nb_register_socket(r);
     if (r >= 0 && addr && len) host_to_guest_addr((struct sockaddr *)&ss, sl, addr, len);
     char a[128];
     if (r >= 0 && addr && len)
@@ -472,16 +929,18 @@ int axiom_accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
         *detail::guest_errno() = err;
         return -1;
     }
+    nb_register_socket(r);
+    const char *method = "none";
+    int fallback = 0;
     if (flags & AX_SOCK_NONBLOCK) {
-        int fl = ::fcntl(r, F_GETFL, 0);
-        if (fl < 0 || ::fcntl(r, F_SETFL, fl | O_NONBLOCK) < 0) {
-            int saved_host = errno;
+        if (nb_set_nonblock_fd(r, true, &method, &fallback) != 0) {
+            int err = *detail::guest_errno();
             ::close(r);
-            int err = detail::errno_to_guest(saved_host);
+            nb_forget_fd(r);
             *detail::guest_errno() = err;
-            detail::logf("net: accept4 fd=%d flags=%d result=-1 errno=%d addr=none",
-                         fd, flags, err);
-            *detail::guest_errno() = err;
+            detail::logf("net: accept4 fd=%d flags=%d result=-1 errno=%d "
+                         "addr=none method=%s",
+                         fd, flags, err, method);
             return -1;
         }
     }
@@ -489,6 +948,7 @@ int axiom_accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
         if (::fcntl(r, F_SETFD, FD_CLOEXEC) < 0) {
             int saved_host = errno;
             ::close(r);
+            nb_forget_fd(r);
             int err = detail::errno_to_guest(saved_host);
             *detail::guest_errno() = err;
             detail::logf("net: accept4 fd=%d flags=%d result=-1 errno=%d addr=none",
@@ -503,8 +963,14 @@ int axiom_accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
         format_guest_addr(a, sizeof(a), addr, *len);
     else
         snprintf(a, sizeof(a), "none");
-    detail::logf("net: accept4 fd=%d flags=%d result=%d errno=0 addr=%s",
-                 fd, flags, r, a);
+    if (flags & AX_SOCK_NONBLOCK) {
+        detail::logf("net: accept4 fd=%d flags=%d result=%d errno=0 addr=%s "
+                     "method=%s fallback_errno=%d",
+                     fd, flags, r, a, method, fallback);
+    } else {
+        detail::logf("net: accept4 fd=%d flags=%d result=%d errno=0 addr=%s",
+                     fd, flags, r, a);
+    }
     *detail::guest_errno() = saved;
     return r;
 }
@@ -585,18 +1051,40 @@ int axiom_getsockopt(int fd, int level, int opt, void *val, socklen_t *len)
         *detail::guest_errno() = AX_ENOPROTOOPT;
         return -1;
     }
+    bool want_so_error = (level == AX_SOL_SOCKET && opt == AX_SO_ERROR &&
+                          val && len && *len >= (socklen_t)sizeof(int));
+    if (want_so_error) {
+        int async_err = 0;
+        if (async_connect_take_error(fd, &async_err)) {
+            if (len) *len = sizeof(int);
+            memcpy(val, &async_err, sizeof(async_err));
+            detail::logf("net: getsockopt fd=%d level=%d opt=%d len=%zu "
+                         "result=0 errno=0 so_error=%d method=background",
+                         fd, level, opt, (size_t)inlen, async_err);
+            *detail::guest_errno() = saved;
+            return 0;
+        }
+    }
     int r = ::getsockopt(fd, hl, ho, val, len);
     if (r < 0) detail::capture_errno();
     int err = r < 0 ? *detail::guest_errno() : 0;
-    if (r >= 0 && level == AX_SOL_SOCKET && opt == AX_SO_ERROR && val && len &&
-        *len >= (socklen_t)sizeof(int)) {
+    int so_error = 0;
+    if (r >= 0 && want_so_error) {
         int h_err = 0;
         memcpy(&h_err, val, sizeof(h_err));
         int guest_err = detail::errno_to_guest(h_err);
         memcpy(val, &guest_err, sizeof(guest_err));
+        so_error = guest_err;
     }
-    detail::logf("net: getsockopt fd=%d level=%d opt=%d len=%zu result=%d errno=%d",
-                 fd, level, opt, (size_t)inlen, r, err);
+    if (r >= 0 && want_so_error) {
+        detail::logf("net: getsockopt fd=%d level=%d opt=%d len=%zu "
+                     "result=%d errno=%d so_error=%d",
+                     fd, level, opt, (size_t)inlen, r, err, so_error);
+    } else {
+        detail::logf("net: getsockopt fd=%d level=%d opt=%d len=%zu "
+                     "result=%d errno=%d",
+                     fd, level, opt, (size_t)inlen, r, err);
+    }
     *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
@@ -624,19 +1112,44 @@ int axiom_setsockopt(int fd, int level, int opt, const void *val, socklen_t len)
     return r;
 }
 
-ssize_t axiom_sendto(int fd, const void *buf, size_t n, int flags,
-                     const struct sockaddr *addr, socklen_t len)
+ssize_t send_guest_impl(int fd, const void *buf, size_t n, int flags,
+                        const struct sockaddr *addr, socklen_t len,
+                        const char *op)
 {
-    return detail::sendto_guest(fd, buf, n, flags, addr, len);
+    int saved_ge = *detail::guest_errno();
+    char a[128];
+    format_guest_addr(a, sizeof(a), addr, len);
+    struct sockaddr_storage ss;
+    socklen_t sl = 0;
+    if (addr) guest_to_host_addr(addr, len, &ss, &sl);
+    int guest_flags = nb_effective_msg_flags(fd, flags);
+    int hflags = detail::msg_flags_to_host(guest_flags);
+    ssize_t r = ::sendto(fd, buf, n, hflags,
+                         addr ? (struct sockaddr *)&ss : nullptr, sl);
+    if (r < 0) detail::capture_errno();
+    int err = r < 0 ? *detail::guest_errno() : 0;
+    if (strcmp(op, "sendto") == 0) {
+        detail::logf("net: sendto fd=%d len=%zu flags=%d addr=%s "
+                     "result=%zd errno=%d hflags=0x%x",
+                     fd, n, flags, a, r, err, hflags);
+    } else {
+        detail::logf("net: send fd=%d len=%zu flags=%d result=%zd "
+                     "errno=%d hflags=0x%x",
+                     fd, n, flags, r, err, hflags);
+    }
+    *detail::guest_errno() = r < 0 ? err : saved_ge;
+    return r;
 }
 
-ssize_t axiom_recvfrom(int fd, void *buf, size_t n, int flags,
-                       struct sockaddr *addr, socklen_t *len)
+ssize_t recv_guest_impl(int fd, void *buf, size_t n, int flags,
+                        struct sockaddr *addr, socklen_t *len,
+                        const char *op)
 {
     int saved = *detail::guest_errno();
     struct sockaddr_storage ss;
     socklen_t sl = sizeof(ss);
-    int hflags = detail::msg_flags_to_host(flags);
+    int guest_flags = nb_effective_msg_flags(fd, flags);
+    int hflags = detail::msg_flags_to_host(guest_flags);
     ssize_t r = ::recvfrom(fd, buf, n, hflags,
                           addr ? (struct sockaddr *)&ss : nullptr,
                           addr ? &sl : nullptr);
@@ -648,10 +1161,39 @@ ssize_t axiom_recvfrom(int fd, void *buf, size_t n, int flags,
         format_guest_addr(a, sizeof(a), addr, *len);
     else
         snprintf(a, sizeof(a), "none");
-    detail::logf("net: recvfrom fd=%d len=%zu flags=%d addr=%s result=%zd errno=%d",
-                 fd, n, flags, a, r, err);
+    if (strcmp(op, "recvfrom") == 0) {
+        detail::logf("net: recvfrom fd=%d len=%zu flags=%d addr=%s "
+                     "result=%zd errno=%d hflags=0x%x",
+                     fd, n, flags, a, r, err, hflags);
+    } else {
+        detail::logf("net: recv fd=%d len=%zu flags=%d result=%zd "
+                     "errno=%d hflags=0x%x",
+                     fd, n, flags, r, err, hflags);
+    }
     *detail::guest_errno() = r < 0 ? err : saved;
     return r;
+}
+
+ssize_t axiom_sendto(int fd, const void *buf, size_t n, int flags,
+                     const struct sockaddr *addr, socklen_t len)
+{
+    return send_guest_impl(fd, buf, n, flags, addr, len, "sendto");
+}
+
+ssize_t axiom_send(int fd, const void *buf, size_t n, int flags)
+{
+    return send_guest_impl(fd, buf, n, flags, nullptr, 0, "send");
+}
+
+ssize_t axiom_recvfrom(int fd, void *buf, size_t n, int flags,
+                       struct sockaddr *addr, socklen_t *len)
+{
+    return recv_guest_impl(fd, buf, n, flags, addr, len, "recvfrom");
+}
+
+ssize_t axiom_recv(int fd, void *buf, size_t n, int flags)
+{
+    return recv_guest_impl(fd, buf, n, flags, nullptr, nullptr, "recv");
 }
 
 // ----------------------------------------------------------------------
@@ -754,15 +1296,16 @@ ssize_t axiom_sendmsg(int fd, const GuestMsgHdr *g, int flags)
         h.msg_controllen = (socklen_t)conv;
 #endif
     }
-    int hflags = detail::msg_flags_to_host(flags);
+    int guest_flags = detail::net_effective_msg_flags(fd, flags);
+    int hflags = detail::msg_flags_to_host(guest_flags);
     ssize_t r = ::sendmsg(fd, &h, hflags);
     int saved = r < 0 ? errno : 0;
     free(kctrl);
     int err = r < 0 ? detail::errno_to_guest(saved) : 0;
     if (r < 0) *detail::guest_errno() = err;
     detail::logf("net: sendmsg fd=%d iovcnt=%zu len=%zu flags=%d ctrl=%zu "
-                 "result=%zd errno=%d",
-                 fd, iovcnt, iovlen, flags, ctrl, r, err);
+                 "result=%zd errno=%d hflags=0x%x",
+                 fd, iovcnt, iovlen, flags, ctrl, r, err, hflags);
     *detail::guest_errno() = r < 0 ? err : saved_ge;
     return r;
 }
@@ -813,7 +1356,8 @@ ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
         h.msg_controllen = (socklen_t)gcap;
 #endif
     }
-    int hflags = detail::msg_flags_to_host(flags);
+    int guest_flags = detail::net_effective_msg_flags(fd, flags);
+    int hflags = detail::msg_flags_to_host(guest_flags);
     ssize_t r = ::recvmsg(fd, &h, hflags);
     int saved = r < 0 ? errno : 0;
     if (r < 0) {
@@ -821,8 +1365,8 @@ ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
         int err = detail::errno_to_guest(saved);
         *detail::guest_errno() = err;
         detail::logf("net: recvmsg fd=%d iovcnt=%zu len=%zu flags=%d ctrl=%zu "
-                     "result=%zd errno=%d",
-                     fd, iovcnt, iovlen, flags, ctrl, r, err);
+                     "result=%zd errno=%d hflags=0x%x",
+                     fd, iovcnt, iovlen, flags, ctrl, r, err, hflags);
         *detail::guest_errno() = err;
         return r;
     }
@@ -871,8 +1415,8 @@ ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
 #endif
     free(kctrl);
     detail::logf("net: recvmsg fd=%d iovcnt=%zu len=%zu flags=%d ctrl=%zu "
-                 "result=%zd errno=0",
-                 fd, iovcnt, iovlen, flags, ctrl, r);
+                 "result=%zd errno=0 hflags=0x%x",
+                 fd, iovcnt, iovlen, flags, ctrl, r, hflags);
     *detail::guest_errno() = saved_ge;
     return r;
 }
@@ -919,7 +1463,8 @@ int recvmmsg_guest(int fd, GuestMmMsgHdr *vec, unsigned vlen, unsigned flags,
     if (vlen > 1024) vlen = 1024;
 
     bool wait_for_one = (flags & AX_MSG_WAITFORONE) != 0;
-    int base_flags = (int)(flags & ~(unsigned)AX_MSG_WAITFORONE);
+    int base_flags = detail::net_effective_msg_flags(
+        fd, (int)(flags & ~(unsigned)AX_MSG_WAITFORONE));
     uint64_t deadline_ms = 0;
     bool have_deadline = false;
     if (timeout) {
@@ -1702,6 +2247,8 @@ const Symbol kNetSymbols[] = {
     AXIOM_SHIM("getpeername", axiom_getpeername),
     AXIOM_SHIM("getsockopt", axiom_getsockopt),
     AXIOM_SHIM("setsockopt", axiom_setsockopt),
+    AXIOM_SHIM("send", axiom_send),
+    AXIOM_SHIM("recv", axiom_recv),
     AXIOM_SHIM("sendto", axiom_sendto),
     AXIOM_SHIM("recvfrom", axiom_recvfrom),
     AXIOM_SHIM("sendmsg", axiom_sendmsg),
@@ -1718,24 +2265,37 @@ const Symbol kNetSymbols[] = {
 }  // namespace
 
 namespace detail {
+void net_register_socket(int fd) { nb_register_socket(fd); }
+void net_forget_fd(int fd) { nb_forget_fd(fd); }
+bool net_is_socket(int fd) { return nb_is_socket(fd); }
+bool net_is_nonblock(int fd) { return nb_is_nonblock(fd); }
+void net_note_nonblock(int fd, bool on) { nb_note_nonblock(fd, on); }
+int net_effective_msg_flags(int fd, int guest_flags)
+{
+    return nb_effective_msg_flags(fd, guest_flags);
+}
+int net_set_nonblock_fd(int fd, bool on, const char **method,
+                        int *fallback_guest_errno)
+{
+    return nb_set_nonblock_fd(fd, on, method, fallback_guest_errno);
+}
+int net_async_connect_poll_state(int fd, int *guest_error)
+{
+    return async_connect_poll_state(fd, guest_error);
+}
+bool net_async_connect_pending(int fd)
+{
+    return async_connect_pending(fd);
+}
+void net_async_connect_wait_pending(int fd, int timeout_ms)
+{
+    async_connect_wait_pending(fd, timeout_ms);
+}
+
 ssize_t sendto_guest(int fd, const void *buf, size_t n, int flags,
                      const struct sockaddr *addr, socklen_t len)
 {
-    int saved_ge = *guest_errno();
-    char a[128];
-    format_guest_addr(a, sizeof(a), addr, len);
-    struct sockaddr_storage ss;
-    socklen_t sl = 0;
-    if (addr) guest_to_host_addr(addr, len, &ss, &sl);
-    int hflags = msg_flags_to_host(flags);
-    ssize_t r = ::sendto(fd, buf, n, hflags,
-                         addr ? (struct sockaddr *)&ss : nullptr, sl);
-    if (r < 0) capture_errno();
-    int err = r < 0 ? *guest_errno() : 0;
-    logf("net: sendto fd=%d len=%zu flags=%d addr=%s result=%zd errno=%d",
-         fd, n, flags, a, r, err);
-    *guest_errno() = r < 0 ? err : saved_ge;
-    return r;
+    return send_guest_impl(fd, buf, n, flags, addr, len, "sendto");
 }
 
 ssize_t guest_cmsgs_to_kernel(const void *src, size_t srclen,

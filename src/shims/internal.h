@@ -177,6 +177,30 @@ size_t futex_waiter_count(uintptr_t uaddr);
 ssize_t sendto_guest(int fd, const void *buf, size_t n, int flags,
                      const struct sockaddr *addr, socklen_t len);
 
+// ---- per-fd non-blocking socket state (net_shims.cpp) -------------------
+// The PS4 kernel rejects fcntl(F_SETFL) on sockets with EACCES.  Track the
+// guest-requested non-blocking state per socket fd, try the kernel methods
+// (stripped F_SETFL, then FreeBSD FIONBIO), and fall back to shadow state
+// with MSG_DONTWAIT on every I/O call when both are refused.
+void net_register_socket(int fd);
+void net_forget_fd(int fd);
+bool net_is_socket(int fd);
+bool net_is_nonblock(int fd);
+void net_note_nonblock(int fd, bool on);
+int net_effective_msg_flags(int fd, int guest_flags);
+// Returns 0 on success and sets *method to "fcntl", "fionbio" or "shadow".
+// On failure returns -1 with guest errno set and *method="none".
+int net_set_nonblock_fd(int fd, bool on, const char **method,
+                        int *fallback_guest_errno);
+// Returns 1 when a background non-stream/nonblocking connect has completed
+// with a pending result for getsockopt(SO_ERROR); 0 otherwise.
+int net_async_connect_poll_state(int fd, int *guest_error);
+// Returns true while a background non-blocking connect is still running.
+bool net_async_connect_pending(int fd);
+// Waits up to timeout_ms for a pending background connect to publish its
+// result (poll uses this to avoid returning readiness before SO_ERROR state).
+void net_async_connect_wait_pending(int fd, int timeout_ms);
+
 }  // namespace detail
 }  // namespace shim
 }  // namespace axiom

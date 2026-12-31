@@ -642,6 +642,7 @@ int axiom_close(int fd)
     detail::eventfd_close(fd);
     int r = close(fd);
     detail::forget_fd_path(fd);
+    detail::net_forget_fd(fd);
     if (r < 0) detail::capture_errno();
     return r;
 }
@@ -650,7 +651,13 @@ ssize_t axiom_read(int fd, void *buf, size_t n)
 {
     ssize_t emu;
     if (detail::eventfd_read(fd, buf, n, &emu)) return emu;
-    ssize_t r = read(fd, buf, n);
+    ssize_t r;
+    if (detail::net_is_nonblock(fd)) {
+        int hflags = detail::msg_flags_to_host(AX_MSG_DONTWAIT);
+        r = ::recv(fd, buf, n, hflags);
+    } else {
+        r = read(fd, buf, n);
+    }
     if (r < 0) detail::capture_errno();
     return r;
 }
@@ -658,7 +665,13 @@ ssize_t axiom_write(int fd, const void *buf, size_t n)
 {
     ssize_t emu;
     if (detail::eventfd_write(fd, buf, n, &emu)) return emu;
-    ssize_t r = write(fd, buf, n);
+    ssize_t r;
+    if (detail::net_is_nonblock(fd)) {
+        int hflags = detail::msg_flags_to_host(AX_MSG_DONTWAIT);
+        r = ::send(fd, buf, n, hflags);
+    } else {
+        r = write(fd, buf, n);
+    }
     if (r < 0) detail::capture_errno();
     return r;
 }
@@ -882,7 +895,37 @@ int axiom_fcntl(int fd, int cmd, ...)
     }
 #endif
 #ifdef F_SETFL
-    if (hcmd == F_SETFL) arg = detail::fcntl_setfl_arg_to_host((int)arg);
+    if (hcmd == F_SETFL) {
+        int harg = detail::fcntl_setfl_arg_to_host((int)guest_arg);
+        bool want_nb = (guest_arg & AX_O_NONBLOCK) != 0;
+        int r = ::fcntl(fd, F_SETFL, harg);
+        if (r == 0) {
+            if (detail::net_is_socket(fd)) detail::net_note_nonblock(fd, want_nb);
+            detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=0 errno=0 "
+                         "method=fcntl",
+                         fd, cmd, (unsigned long)guest_arg);
+            return 0;
+        }
+        int fcntl_host_errno = errno;
+        const char *method = "none";
+        int fallback = 0;
+        int first_err = detail::errno_to_guest(fcntl_host_errno);
+        if (detail::net_set_nonblock_fd(fd, want_nb, &method, &fallback) == 0) {
+            detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=0 errno=0 "
+                         "method=%s fcntl_errno=%d fallback_errno=%d",
+                         fd, cmd, (unsigned long)guest_arg, method, first_err,
+                         fallback);
+            return 0;
+        }
+        int err = detail::errno_to_guest(fcntl_host_errno ? fcntl_host_errno
+                                                           : errno);
+        *detail::guest_errno() = err;
+        detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=-1 errno=%d "
+                     "method=%s fcntl_errno=%d fallback_errno=%d",
+                     fd, cmd, (unsigned long)guest_arg, err, method,
+                     first_err, fallback);
+        return -1;
+    }
 #endif
     int r = ::fcntl(fd, hcmd, arg);
     if (r < 0) {
@@ -893,7 +936,21 @@ int axiom_fcntl(int fd, int cmd, ...)
         return -1;
     }
 #ifdef F_GETFL
-    if (hcmd == F_GETFL) r = detail::open_flags_to_guest(r);
+    if (hcmd == F_GETFL) {
+        r = detail::open_flags_to_guest(r);
+        bool sock = detail::net_is_socket(fd);
+        if (sock) {
+            if (detail::net_is_nonblock(fd))
+                r |= AX_O_NONBLOCK;
+            else
+                r &= ~AX_O_NONBLOCK;
+        }
+        detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=%d errno=0 "
+                     "method=%s",
+                     fd, cmd, (unsigned long)guest_arg, r,
+                     sock ? "socket-state" : "kernel");
+        return r;
+    }
 #endif
     detail::logf("fcntl fd=%d cmd=%d arg=0x%lx result=%d errno=0",
                  fd, cmd, (unsigned long)guest_arg, r);
@@ -907,8 +964,9 @@ int axiom_ioctl(int fd, unsigned long req, ...)
     void *arg = va_arg(ap, void *);
     va_end(ap);
 
-    // Roblox's guest Linux FIONBIO value is translated via fcntl so the
-    // FreeBSD-shaped PS4 kernel never sees the Linux request number.
+    // Roblox's guest Linux FIONBIO value is handled by the shared socket
+    // non-blocking helper (F_SETFL -> FreeBSD FIONBIO -> shadow state), so
+    // the PS4 kernel never sees the Linux request number.
     if (req == AX_FIONBIO) {
         if (!arg) {
             *detail::guest_errno() = AX_EFAULT;
@@ -917,21 +975,16 @@ int axiom_ioctl(int fd, unsigned long req, ...)
             return -1;
         }
         int on = *(const int *)arg != 0;
-        int fl = ::fcntl(fd, F_GETFL, 0);
-        if (fl < 0) {
-            detail::capture_errno();
-            detail::logf("ioctl fd=%d req=0x%lx result=-1 errno=%d",
-                         fd, req, *detail::guest_errno());
+        const char *method = "none";
+        int fallback = 0;
+        if (detail::net_set_nonblock_fd(fd, on, &method, &fallback) != 0) {
+            detail::logf("ioctl fd=%d req=0x%lx result=-1 errno=%d method=%s",
+                         fd, req, *detail::guest_errno(), method);
             return -1;
         }
-        int nr = on ? (fl | O_NONBLOCK) : (fl & ~O_NONBLOCK);
-        if (::fcntl(fd, F_SETFL, nr) < 0) {
-            detail::capture_errno();
-            detail::logf("ioctl fd=%d req=0x%lx result=-1 errno=%d",
-                         fd, req, *detail::guest_errno());
-            return -1;
-        }
-        detail::logf("ioctl fd=%d req=0x%lx result=0 errno=0", fd, req);
+        detail::logf("ioctl fd=%d req=0x%lx result=0 errno=0 method=%s "
+                     "fallback_errno=%d",
+                     fd, req, method, fallback);
         return 0;
     }
 
@@ -1002,7 +1055,31 @@ int axiom_poll(struct pollfd *fds, nfds_t nfds, int timeout)
 {
     int saved_guest = *detail::guest_errno();
     int first_fd = (fds && nfds > 0) ? fds[0].fd : -1;
+    struct PollLogState {
+        bool in_timeout;
+        uint64_t sig;
+        size_t nfds;
+        int fd0;
+        int timeout;
+        unsigned suppressed;
+        unsigned long total_suppressed;
+    };
+    static thread_local PollLogState s_poll_log = {};
+    constexpr unsigned kPollSummaryEvery = 32;
+    auto flush_poll_summary = [&]() {
+        if (s_poll_log.in_timeout && s_poll_log.suppressed) {
+            detail::logf("poll-timeout-summary nfds=%zu fd0=%d timeout=%d "
+                         "result=0 errno=0 suppressed=%u total=%lu",
+                         s_poll_log.nfds, s_poll_log.fd0, s_poll_log.timeout,
+                         s_poll_log.suppressed, s_poll_log.total_suppressed);
+            s_poll_log.suppressed = 0;
+        }
+    };
     if (nfds > 0 && !fds) {
+        flush_poll_summary();
+        s_poll_log.in_timeout = false;
+        s_poll_log.suppressed = 0;
+        s_poll_log.total_suppressed = 0;
         *detail::guest_errno() = AX_EFAULT;
         detail::logf("poll nfds=%zu fd0=%d timeout=%d result=-1 errno=%d",
                      (size_t)nfds, first_fd, timeout, AX_EFAULT);
@@ -1013,35 +1090,118 @@ int axiom_poll(struct pollfd *fds, nfds_t nfds, int timeout)
     if (nfds > 64) {
         req = (short *)malloc((size_t)nfds * sizeof(short));
         if (!req) {
+            flush_poll_summary();
+            s_poll_log.in_timeout = false;
+            s_poll_log.suppressed = 0;
+            s_poll_log.total_suppressed = 0;
             *detail::guest_errno() = AX_ENOMEM;
             detail::logf("poll nfds=%zu fd0=%d timeout=%d result=-1 errno=%d",
                          (size_t)nfds, first_fd, timeout, AX_ENOMEM);
             return -1;
         }
     }
+    uint64_t sig = 1469598103934665603ULL;
+    auto mix_sig = [&](uint64_t v) {
+        sig ^= v;
+        sig *= 1099511628211ULL;
+    };
+    mix_sig((uint64_t)nfds);
     for (nfds_t i = 0; i < nfds; ++i) {
         req[i] = fds[i].events;
+        mix_sig((uint32_t)fds[i].fd);
+        mix_sig((uint16_t)req[i]);
         fds[i].events = detail::poll_events_to_host(req[i]);
     }
-    int r = ::poll(fds, nfds, timeout);
+    bool force_no_wait = false;
+    for (nfds_t i = 0; i < nfds; ++i) {
+        int async_err = 0;
+        if (detail::net_async_connect_poll_state(fds[i].fd, &async_err)) {
+            if (async_err ||
+                (req[i] & (AX_POLLOUT | AX_POLLWRNORM)) != 0)
+                force_no_wait = true;
+        }
+    }
+    int poll_timeout = force_no_wait ? 0 : timeout;
+    int r = ::poll(fds, nfds, poll_timeout);
     if (r < 0) {
         int saved = errno;
         for (nfds_t i = 0; i < nfds; ++i) fds[i].events = req[i];
         if (req != stack_req) free(req);
+        flush_poll_summary();
+        s_poll_log.in_timeout = false;
+        s_poll_log.suppressed = 0;
+        s_poll_log.total_suppressed = 0;
         int guest_err = detail::errno_to_guest(saved);
         *detail::guest_errno() = guest_err;
         detail::logf("poll nfds=%zu fd0=%d timeout=%d result=-1 errno=%d",
                      (size_t)nfds, first_fd, timeout, guest_err);
         return -1;
     }
+    short kNbOut = detail::poll_events_to_host(AX_POLLOUT);
+    short kNbErr = detail::poll_events_to_host(AX_POLLERR);
+    int visible = 0;
     for (nfds_t i = 0; i < nfds; ++i) {
-        short revents = fds[i].revents;
+        short host_revents = fds[i].revents;
+        int async_err = 0;
+        bool async_ready =
+            detail::net_async_connect_poll_state(fds[i].fd, &async_err);
+        if (!async_ready && host_revents != 0 &&
+            detail::net_async_connect_pending(fds[i].fd)) {
+            // The kernel can report connect readiness a moment before the
+            // background thread publishes its result.  Wait briefly so a
+            // following getsockopt(SO_ERROR) sees the stored guest errno
+            // instead of racing ahead of the state update.
+            detail::net_async_connect_wait_pending(fds[i].fd, 50);
+            async_ready =
+                detail::net_async_connect_poll_state(fds[i].fd, &async_err);
+            if (!async_ready && detail::net_async_connect_pending(fds[i].fd))
+                host_revents = 0;
+        }
+        if (async_ready) {
+            short extra = 0;
+            if ((req[i] & (AX_POLLOUT | AX_POLLWRNORM)) != 0)
+                extra |= kNbOut;
+            if (async_err) extra |= kNbErr;
+            host_revents |= extra;
+        }
         fds[i].events = req[i];
-        fds[i].revents = detail::poll_events_to_guest(revents, req[i]);
+        fds[i].revents =
+            detail::poll_events_to_guest(host_revents, req[i]);
+        if (fds[i].revents != 0) ++visible;
     }
     if (req != stack_req) free(req);
-    detail::logf("poll nfds=%zu fd0=%d timeout=%d result=%d errno=0",
-                 (size_t)nfds, first_fd, timeout, r);
+    r = visible;
+    bool timeout_noevent = (r == 0);
+    if (timeout_noevent && s_poll_log.in_timeout &&
+        s_poll_log.sig == sig && s_poll_log.nfds == (size_t)nfds &&
+        s_poll_log.fd0 == first_fd && s_poll_log.timeout == timeout) {
+        s_poll_log.suppressed++;
+        s_poll_log.total_suppressed++;
+        if (s_poll_log.suppressed >= kPollSummaryEvery) {
+            detail::logf("poll-timeout-summary nfds=%zu fd0=%d timeout=%d "
+                         "result=0 errno=0 suppressed=%u total=%lu",
+                         (size_t)nfds, first_fd, timeout,
+                         s_poll_log.suppressed, s_poll_log.total_suppressed);
+            s_poll_log.suppressed = 0;
+        }
+    } else {
+        flush_poll_summary();
+        if (timeout_noevent) {
+            s_poll_log.in_timeout = true;
+            s_poll_log.sig = sig;
+            s_poll_log.nfds = (size_t)nfds;
+            s_poll_log.fd0 = first_fd;
+            s_poll_log.timeout = timeout;
+            s_poll_log.suppressed = 0;
+            s_poll_log.total_suppressed = 0;
+        } else {
+            s_poll_log.in_timeout = false;
+            s_poll_log.suppressed = 0;
+            s_poll_log.total_suppressed = 0;
+        }
+        detail::logf("poll nfds=%zu fd0=%d timeout=%d result=%d errno=0",
+                     (size_t)nfds, first_fd, timeout, r);
+    }
     *detail::guest_errno() = saved_guest;
     return r;
 }

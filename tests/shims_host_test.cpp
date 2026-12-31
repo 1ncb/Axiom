@@ -14,6 +14,7 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1454,7 +1455,8 @@ static void test_libc_call_logging()
         CHECK(strstr(log, expect) != nullptr);
         CHECK(avail == 1);
 
-        // poll translates events and logs every call, including errors.
+        // poll translates events and logs calls/errors; repeated identical
+        // no-event timeouts are summarized (see test_poll_timeout_log_throttling).
         struct pollfd pfd;
         pfd.fd = p[0];
         pfd.events = AX_POLLIN;
@@ -2237,6 +2239,70 @@ extern "C" ssize_t __wrap_readlink(const char *path, char *buf, size_t n)
     (void)n;
     errno = ENOSYS;
     return -1;
+}
+
+// Console sockets reject fcntl(F_SETFL) with EACCES and some also reject
+// FIONBIO.  Wrap the host calls so the tests can model both console answers.
+static bool g_test_deny_fcntl_setfl;
+static int g_test_deny_fcntl_errno = EACCES;
+static bool g_test_deny_ioctl_fionbio;
+static int g_test_deny_ioctl_errno = EACCES;
+
+extern "C" int __real_fcntl(int, int, ...);
+extern "C" int __wrap_fcntl(int fd, int cmd, ...)
+{
+    va_list ap;
+    va_start(ap, cmd);
+    bool needs_arg = true;
+    switch (cmd) {
+#ifdef F_GETFD
+    case F_GETFD:
+#endif
+#ifdef F_GETFL
+    case F_GETFL:
+#endif
+#ifdef F_GETOWN
+    case F_GETOWN:
+#endif
+#ifdef F_GETSIG
+    case F_GETSIG:
+#endif
+#ifdef F_GETPIPE_SZ
+    case F_GETPIPE_SZ:
+#endif
+#ifdef F_GET_SEALS
+    case F_GET_SEALS:
+#endif
+        needs_arg = false;
+        break;
+    default:
+        break;
+    }
+    long arg = needs_arg ? va_arg(ap, long) : 0;
+    va_end(ap);
+    if (g_test_deny_fcntl_setfl && cmd == F_SETFL) {
+        errno = g_test_deny_fcntl_errno;
+        return -1;
+    }
+    if (needs_arg) return __real_fcntl(fd, cmd, arg);
+    return __real_fcntl(fd, cmd);
+}
+
+extern "C" int __real_ioctl(int, unsigned long, ...);
+extern "C" int __wrap_ioctl(int fd, unsigned long req, ...)
+{
+    va_list ap;
+    va_start(ap, req);
+    void *arg = va_arg(ap, void *);
+    va_end(ap);
+#ifdef FIONBIO
+    if (g_test_deny_ioctl_fionbio && req == (unsigned long)FIONBIO) {
+        errno = g_test_deny_ioctl_errno;
+        return -1;
+    }
+#endif
+    (void)req;
+    return __real_ioctl(fd, req, arg);
 }
 
 static void test_mmap_anon_guest_contract()
@@ -3060,7 +3126,8 @@ static void test_task2_socket_behavior()
         close_fn(p[1]);
     }
 
-    // ioctl FIONBIO is emulated with fcntl; FIONREAD maps to the host request.
+    // ioctl FIONBIO uses the shared non-blocking helper; FIONREAD maps to the
+    // host request.
     int q[2] = {-1, -1};
     CHECK(pipe_fn(q) == 0);
     if (q[0] >= 0) {
@@ -3320,6 +3387,332 @@ static void test_task2_socket_behavior()
     }
 }
 
+static void test_nonblock_socket_fallback()
+{
+    int *ge = shim::detail::guest_errno();
+    auto close_fn = sym<int (*)(int)>("close");
+    auto fcntl_fn = sym<int (*)(int, int, ...)>("fcntl");
+    auto ioctl_fn = sym<int (*)(int, unsigned long, ...)>("ioctl");
+    auto socket_fn = sym<int (*)(int, int, int)>("socket");
+    auto socketpair_fn = sym<int (*)(int, int, int, int *)>("socketpair");
+    auto bind_fn = sym<int (*)(int, const struct sockaddr *, socklen_t)>("bind");
+    auto listen_fn = sym<int (*)(int, int)>("listen");
+    auto connect_fn = sym<int (*)(int, const struct sockaddr *, socklen_t)>("connect");
+    auto accept_fn = sym<int (*)(int, struct sockaddr *, socklen_t *)>("accept");
+    auto accept4_fn = sym<int (*)(int, struct sockaddr *, socklen_t *, int)>("accept4");
+    auto getsockname_fn = sym<int (*)(int, struct sockaddr *, socklen_t *)>("getsockname");
+    auto getsockopt_fn = sym<int (*)(int, int, int, void *, socklen_t *)>("getsockopt");
+    auto send_fn = sym<ssize_t (*)(int, const void *, size_t, int)>("send");
+    auto recv_fn = sym<ssize_t (*)(int, void *, size_t, int)>("recv");
+    auto poll_fn = sym<int (*)(struct pollfd *, nfds_t, int)>("poll");
+    CHECK(close_fn && fcntl_fn && ioctl_fn && socket_fn && socketpair_fn &&
+          bind_fn && listen_fn && connect_fn && accept_fn && accept4_fn &&
+          getsockname_fn && getsockopt_fn && send_fn && recv_fn && poll_fn);
+    if (!close_fn || !fcntl_fn || !ioctl_fn || !socket_fn || !socketpair_fn ||
+        !bind_fn || !listen_fn || !connect_fn || !accept_fn || !accept4_fn ||
+        !getsockname_fn || !getsockopt_fn || !send_fn || !recv_fn || !poll_fn)
+        return;
+
+    char log[sizeof(g_capture)];
+    shim::set_logger(capture_logger);
+
+    // 1. F_SETFL on a socket is denied with EACCES; FIONBIO fallback works.
+    g_test_deny_fcntl_setfl = true;
+    g_test_deny_ioctl_fionbio = false;
+    int s = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+    CHECK(s >= 0);
+    if (s >= 0) {
+        capture_clear();
+        CHECK(fcntl_fn(s, AX_F_SETFL, AX_O_RDWR | AX_O_NONBLOCK) == 0);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "fcntl fd=") != nullptr);
+        CHECK(strstr(log, "method=fionbio") != nullptr);
+        CHECK(strstr(log, "fallback_errno=13") != nullptr);
+        int fl = fcntl_fn(s, AX_F_GETFL);
+        CHECK(fl >= 0 && (fl & AX_O_NONBLOCK));
+        capture_clear();
+        CHECK(fcntl_fn(s, AX_F_SETFL, 0) == 0);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "method=fionbio") != nullptr);
+        fl = fcntl_fn(s, AX_F_GETFL);
+        CHECK(fl >= 0 && !(fl & AX_O_NONBLOCK));
+        close_fn(s);
+    }
+
+    // 2. Both methods refused: shadow state + MSG_DONTWAIT on send/recv.
+    g_test_deny_ioctl_fionbio = true;
+    int sv[2] = {-1, -1};
+    CHECK(socketpair_fn(AX_AF_UNIX, AX_SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] >= 0) {
+        capture_clear();
+        CHECK(fcntl_fn(sv[0], AX_F_SETFL, AX_O_RDWR | AX_O_NONBLOCK) == 0);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "method=shadow") != nullptr);
+        CHECK(strstr(log, "fallback_errno=13") != nullptr);
+        int fl = fcntl_fn(sv[0], AX_F_GETFL);
+        CHECK(fl >= 0 && (fl & AX_O_NONBLOCK));
+
+        char b = 0;
+        *ge = 0;
+        capture_clear();
+        CHECK(recv_fn(sv[0], &b, 1, 0) == -1);
+        CHECK(*ge == AX_EAGAIN);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "net: recv fd=") != nullptr);
+        CHECK(strstr(log, "flags=0") != nullptr);
+        CHECK(strstr(log, "hflags=0x") != nullptr);
+
+        CHECK(fcntl_fn(sv[0], AX_F_SETFL, AX_O_NONBLOCK) == 0);
+        const char secret[] = "NONBLOCK_SECRET";
+        const size_t secret_len = sizeof(secret) - 1;
+        capture_clear();
+        CHECK(send_fn(sv[0], secret, secret_len, 0) == (ssize_t)secret_len);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "net: send fd=") != nullptr);
+        CHECK(strstr(log, "NONBLOCK_SECRET") == nullptr);
+
+        char rb[32];
+        memset(rb, 0, sizeof(rb));
+        capture_clear();
+        CHECK(recv_fn(sv[1], rb, sizeof(rb), 0) == (ssize_t)secret_len);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "net: recv fd=") != nullptr);
+        CHECK(memcmp(rb, secret, secret_len) == 0);
+
+        int on = 1;
+        capture_clear();
+        CHECK(ioctl_fn(sv[1], AX_FIONBIO, &on) == 0);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "ioctl fd=") != nullptr);
+        CHECK(strstr(log, "method=shadow") != nullptr);
+        fl = fcntl_fn(sv[1], AX_F_GETFL);
+        CHECK(fl >= 0 && (fl & AX_O_NONBLOCK));
+        on = 0;
+        CHECK(ioctl_fn(sv[1], AX_FIONBIO, &on) == 0);
+        close_fn(sv[0]);
+        close_fn(sv[1]);
+
+        // fd reuse must not inherit the closed socket's shadow state.
+        int sv2[2] = {-1, -1};
+        CHECK(socketpair_fn(AX_AF_UNIX, AX_SOCK_STREAM, 0, sv2) == 0);
+        if (sv2[0] >= 0) {
+            fl = fcntl_fn(sv2[0], AX_F_GETFL);
+            CHECK(fl >= 0 && !(fl & AX_O_NONBLOCK));
+            close_fn(sv2[0]);
+            close_fn(sv2[1]);
+        }
+    }
+
+    // 3. socket(SOCK_NONBLOCK), socketpair(SOCK_NONBLOCK) and accept4 all
+    // keep guest-visible nonblocking state even when the kernel refuses.
+    capture_clear();
+    int ns = socket_fn(AX_AF_INET, AX_SOCK_STREAM | AX_SOCK_NONBLOCK, 0);
+    CHECK(ns >= 0);
+    if (ns >= 0) {
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "method=shadow") != nullptr);
+        int fl = fcntl_fn(ns, AX_F_GETFL);
+        CHECK(fl >= 0 && (fl & AX_O_NONBLOCK));
+        close_fn(ns);
+    }
+
+    int nsv[2] = {-1, -1};
+    CHECK(socketpair_fn(AX_AF_UNIX, AX_SOCK_STREAM | AX_SOCK_NONBLOCK, 0,
+                        nsv) == 0);
+    if (nsv[0] >= 0) {
+        int f0 = fcntl_fn(nsv[0], AX_F_GETFL);
+        int f1 = fcntl_fn(nsv[1], AX_F_GETFL);
+        CHECK(f0 >= 0 && (f0 & AX_O_NONBLOCK));
+        CHECK(f1 >= 0 && (f1 & AX_O_NONBLOCK));
+        close_fn(nsv[0]);
+        close_fn(nsv[1]);
+    }
+
+    int lfd = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+    CHECK(lfd >= 0);
+    if (lfd >= 0) {
+        TestGuestSockaddrIn addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.family = AX_AF_INET;
+        addr.addr = htonl(INADDR_LOOPBACK);
+        addr.port = 0;
+        CHECK(bind_fn(lfd, (const struct sockaddr *)&addr, sizeof(addr)) == 0);
+        socklen_t alen = sizeof(addr);
+        CHECK(getsockname_fn(lfd, (struct sockaddr *)&addr, &alen) == 0);
+        CHECK(listen_fn(lfd, 4) == 0);
+        int cfd = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+        CHECK(cfd >= 0);
+        if (cfd >= 0) {
+            CHECK(connect_fn(cfd, (const struct sockaddr *)&addr,
+                             sizeof(addr)) == 0);
+            capture_clear();
+            int afd = accept4_fn(lfd, nullptr, nullptr,
+                                 AX_SOCK_NONBLOCK | AX_SOCK_CLOEXEC);
+            CHECK(afd >= 0);
+            capture_copy(log, sizeof(log));
+            CHECK(strstr(log, "net: accept4 fd=") != nullptr);
+            CHECK(strstr(log, "method=shadow") != nullptr);
+            if (afd >= 0) {
+                int fl = fcntl_fn(afd, AX_F_GETFL);
+                CHECK(fl >= 0 && (fl & AX_O_NONBLOCK));
+                int fdflags = fcntl_fn(afd, AX_F_GETFD);
+                CHECK(fdflags >= 0 && (fdflags & 1));
+                close_fn(afd);
+            }
+            close_fn(cfd);
+        }
+        close_fn(lfd);
+    }
+
+    // 4. Non-blocking STREAM connect is emulated in the background so the
+    // console's blocking connect cannot stall the guest.  poll() reports
+    // completion and getsockopt(SO_ERROR) returns the stored result.
+    int alfd = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+    CHECK(alfd >= 0);
+    if (alfd >= 0) {
+        TestGuestSockaddrIn addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.family = AX_AF_INET;
+        addr.addr = htonl(INADDR_LOOPBACK);
+        addr.port = 0;
+        CHECK(bind_fn(alfd, (const struct sockaddr *)&addr, sizeof(addr)) == 0);
+        socklen_t alen = sizeof(addr);
+        CHECK(getsockname_fn(alfd, (struct sockaddr *)&addr, &alen) == 0);
+        CHECK(listen_fn(alfd, 4) == 0);
+
+        int acl = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+        CHECK(acl >= 0);
+        if (acl >= 0) {
+            CHECK(fcntl_fn(acl, AX_F_SETFL, AX_O_RDWR | AX_O_NONBLOCK) == 0);
+            capture_clear();
+            *ge = 0;
+            CHECK(connect_fn(acl, (const struct sockaddr *)&addr,
+                             sizeof(addr)) == -1);
+            CHECK(*ge == AX_EINPROGRESS);
+            capture_copy(log, sizeof(log));
+            CHECK(strstr(log, "net: connect fd=") != nullptr);
+            CHECK(strstr(log, "method=background") != nullptr);
+            CHECK(strstr(log, "errno=115") != nullptr);
+
+            bool ready = false;
+            for (int i = 0; i < 300 && !ready; ++i) {
+                struct pollfd pfd;
+                pfd.fd = acl;
+                pfd.events = AX_POLLOUT;
+                pfd.revents = 0;
+                int pr = poll_fn(&pfd, 1, 10);
+                if (pr > 0 &&
+                    (pfd.revents & (AX_POLLOUT | AX_POLLERR | AX_POLLHUP)))
+                    ready = true;
+            }
+            CHECK(ready);
+            int soerr = -1;
+            socklen_t sl = sizeof(soerr);
+            capture_clear();
+            CHECK(getsockopt_fn(acl, AX_SOL_SOCKET, AX_SO_ERROR, &soerr,
+                                &sl) == 0);
+            CHECK(soerr == 0);
+            capture_copy(log, sizeof(log));
+            CHECK(strstr(log, "so_error=0") != nullptr);
+            CHECK(strstr(log, "method=background") != nullptr);
+            int srv = accept_fn(alfd, nullptr, nullptr);
+            CHECK(srv >= 0);
+            if (srv >= 0) close_fn(srv);
+            close_fn(acl);
+        }
+        close_fn(alfd);
+    }
+
+    // Background connect failure is delivered through SO_ERROR in guest
+    // errno numbering (ECONNREFUSED).
+    int rl = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+    CHECK(rl >= 0);
+    if (rl >= 0) {
+        TestGuestSockaddrIn addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.family = AX_AF_INET;
+        addr.addr = htonl(INADDR_LOOPBACK);
+        addr.port = 0;
+        CHECK(bind_fn(rl, (const struct sockaddr *)&addr, sizeof(addr)) == 0);
+        socklen_t alen = sizeof(addr);
+        CHECK(getsockname_fn(rl, (struct sockaddr *)&addr, &alen) == 0);
+        CHECK(addr.port != 0);
+        close_fn(rl);
+        int fc = socket_fn(AX_AF_INET, AX_SOCK_STREAM, 0);
+        CHECK(fc >= 0);
+        if (fc >= 0) {
+            CHECK(fcntl_fn(fc, AX_F_SETFL, AX_O_RDWR | AX_O_NONBLOCK) == 0);
+            *ge = 0;
+            CHECK(connect_fn(fc, (const struct sockaddr *)&addr,
+                             sizeof(addr)) == -1);
+            CHECK(*ge == AX_EINPROGRESS);
+            bool ready = false;
+            for (int i = 0; i < 300 && !ready; ++i) {
+                struct pollfd pfd;
+                pfd.fd = fc;
+                pfd.events = AX_POLLOUT;
+                pfd.revents = 0;
+                int pr = poll_fn(&pfd, 1, 10);
+                if (pr > 0 &&
+                    (pfd.revents & (AX_POLLOUT | AX_POLLERR | AX_POLLHUP)))
+                    ready = true;
+            }
+            CHECK(ready);
+            int soerr = 0;
+            socklen_t sl = sizeof(soerr);
+            CHECK(getsockopt_fn(fc, AX_SOL_SOCKET, AX_SO_ERROR, &soerr,
+                                &sl) == 0);
+            CHECK(soerr == AX_ECONNREFUSED);
+            close_fn(fc);
+        }
+    }
+
+    g_test_deny_fcntl_setfl = false;
+    g_test_deny_ioctl_fionbio = false;
+    shim::set_logger(nullptr);
+}
+
+static void test_poll_timeout_log_throttling()
+{
+    auto close_fn = sym<int (*)(int)>("close");
+    auto socketpair_fn = sym<int (*)(int, int, int, int *)>("socketpair");
+    auto poll_fn = sym<int (*)(struct pollfd *, nfds_t, int)>("poll");
+    CHECK(close_fn && socketpair_fn && poll_fn);
+    if (!close_fn || !socketpair_fn || !poll_fn) return;
+
+    char log[sizeof(g_capture)];
+    shim::set_logger(capture_logger);
+
+    int sv[2] = {-1, -1};
+    CHECK(socketpair_fn(AX_AF_UNIX, AX_SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] >= 0) {
+        struct pollfd pfd;
+        pfd.fd = sv[0];
+        pfd.events = AX_POLLIN;
+        pfd.revents = 0;
+        // Establish a distinct baseline so the first 1 ms poll is logged.
+        CHECK(poll_fn(&pfd, 1, 0) == 0);
+
+        capture_clear();
+        for (int i = 0; i < 40; ++i) {
+            pfd.revents = 0;
+            CHECK(poll_fn(&pfd, 1, 1) == 0);
+            CHECK(pfd.revents == 0);
+        }
+        // A changed call flushes the remaining suppressed summary.
+        pfd.revents = 0;
+        CHECK(poll_fn(&pfd, 1, 0) == 0);
+        capture_copy(log, sizeof(log));
+        CHECK(count_substr(log, "poll nfds=") == 2);
+        CHECK(count_substr(log, "poll-timeout-summary") == 2);
+        CHECK(strstr(log, "suppressed=32") != nullptr);
+        CHECK(strstr(log, "suppressed=7") != nullptr);
+        close_fn(sv[0]);
+        close_fn(sv[1]);
+    }
+    shim::set_logger(nullptr);
+}
+
 int main()
 {
     test_duplicates();
@@ -3328,6 +3721,8 @@ int main()
     test_task2_abi_helpers();
     test_task2_cmsg();
     test_task2_socket_behavior();
+    test_nonblock_socket_fallback();
+    test_poll_timeout_log_throttling();
     test_previously_resolved();
     test_stat();
     test_raw_stat_translation();
