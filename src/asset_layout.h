@@ -116,6 +116,15 @@ inline void append_ca_source_context(char *err, size_t err_size, size_t *off,
     const char *last_slash = strrchr(parent, '/');
     if (!last_slash) return;
     size_t last = (size_t)(last_slash - parent);
+
+    // Put the actionable permission fix before the potentially long parent
+    // list so it survives truncation of a 512-byte diagnostic buffer.
+    char fix_dir[512];
+    snprintf(fix_dir, sizeof(fix_dir), "%.*s", (int)last, parent);
+    if (fix_dir[0] == '\0') snprintf(fix_dir, sizeof(fix_dir), "/");
+    append_ca_error(err, err_size, off,
+                    " fix=chmod 755 %s; chmod 644 %s", fix_dir,
+                    src ? src : "");
     append_ca_error(err, err_size, off, " parents=[");
 
     char prev[512];
@@ -152,6 +161,13 @@ inline void append_ca_source_context(char *err, size_t err_size, size_t *off,
     append_ca_error(err, err_size, off, "]");
 }
 
+// Destination directories/bundle are created by the Axiom process (uid=1 on
+// console).  Set modes explicitly because the FTP/console umask may be 077;
+// source asset permissions are prepared with tools/stage_assets.sh or the
+// chmod command shown in the CA diagnostic.
+constexpr mode_t kCaDirMode = 0755;
+constexpr mode_t kCaFileMode = 0644;
+
 inline bool ensure_dir(const char *path, char *err, size_t err_size)
 {
     struct stat st;
@@ -160,7 +176,15 @@ inline bool ensure_dir(const char *path, char *err, size_t err_size)
         set_ca_error(err, err_size, "%s exists but is not a directory", path);
         return false;
     }
-    if (mkdir(path, 0777) == 0) return true;
+    if (mkdir(path, kCaDirMode) == 0) {
+        if (chmod(path, kCaDirMode) != 0) {
+            int saved = errno;
+            set_ca_error(err, err_size, "chmod %s 0755 failed errno=%d",
+                         path, saved);
+            return false;
+        }
+        return true;
+    }
     int saved = errno;
     if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return true;
     set_ca_error(err, err_size, "mkdir %s failed errno=%d", path, saved);
@@ -261,6 +285,10 @@ inline bool install_ca_bundle(const char *assets_root, const char *files_dir,
             }
             break;
         }
+    }
+    if (ok && fchmod(fileno(out), kCaFileMode) != 0) {
+        ok = false;
+        copy_errno = errno;
     }
     if (fclose(out) != 0 && ok) {
         ok = false;

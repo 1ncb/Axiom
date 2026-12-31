@@ -125,10 +125,23 @@ int main()
             CHECK(write_text(src, "-----BEGIN CERTIFICATE-----\nABC\n"));
 
             char out_src[512], out_dst[512], err[512], content[128];
-            CHECK(install_ca_bundle(assets, files, out_src, sizeof(out_src),
-                                    out_dst, sizeof(out_dst), err, sizeof(err)));
+            // Console/FTP umasks can be 077; destination dirs must still be
+            // traversable (0755/0x41ed) and the CA file readable (0644).
+            mode_t old_umask = umask(0077);
+            bool installed = install_ca_bundle(
+                assets, files, out_src, sizeof(out_src),
+                out_dst, sizeof(out_dst), err, sizeof(err));
+            umask(old_umask);
+            CHECK(installed);
             CHECK(strcmp(out_src, src) == 0);
             CHECK(strcmp(out_dst, dst) == 0);
+            struct stat dst_st;
+            CHECK(stat(dst_dir, &dst_st) == 0 &&
+                  (dst_st.st_mode & 07777) == 0755);
+            CHECK(stat(dst_ssl, &dst_st) == 0 &&
+                  (dst_st.st_mode & 07777) == 0755);
+            CHECK(stat(dst, &dst_st) == 0 &&
+                  (dst_st.st_mode & 07777) == 0644);
             CHECK(is_dir(dst_ssl));
             CHECK(read_text(dst, content, sizeof(content)));
             CHECK(strcmp(content, "-----BEGIN CERTIFICATE-----\nABC\n") == 0);
@@ -171,6 +184,8 @@ int main()
             CHECK(strstr(err, "mode=0x") != nullptr);
             CHECK(strstr(err, missing_assets) != nullptr);
             CHECK(strstr(err, "; ") != nullptr);
+            CHECK(strstr(err, "fix=chmod 755 ") != nullptr);
+            CHECK(strstr(err, "chmod 644 ") != nullptr);
             CHECK(read_text(dst, content, sizeof(content)));
             CHECK(strcmp(content, "KEEP") == 0);
             char tmp_path[560];

@@ -121,7 +121,7 @@ Expected: five host binaries PASS — `coverage: 505/505 P1 imports have a shim`
 - `/data/axiom/logs/` — run logs written by every Axiom binary (`<name>.log`, plus `last_step.txt` crash marker). Fetch these over FTP to see where a test stopped or died; exact paths per program in HANDOFF.md and the spike READMEs.
 - `/data/axiom/log_target.txt` — optional: put your PC's IP here (`a.b.c.d` or `a.b.c.d:port`, default port 9023) and every Axiom binary also streams its log lines to your listener over UDP while it runs.
 - `/data/axiom/lib/` — libraries extracted from the Roblox x86_64 split APK (`libroblox.so` + companions). Never commit them.
-- `/data/axiom/assets/` — extracted Roblox assets. Never commit them.
+- `/data/axiom/assets/` — extracted Roblox assets. Never commit them. They must be readable by the console app (uid 1): directories `0755` and files `0644`. Termux's app-private source tree is usually `0700`, so stage it first with `tools/stage_assets.sh <extracted-assets-dir> <staging-dir>` and upload the staged tree (or ensure `/data/axiom/assets/ssl` is `0755` and `cacert.pem` is `0644` on the console).
 
 ## CI
 
