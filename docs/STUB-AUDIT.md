@@ -1,7 +1,8 @@
 # OpenOrbis host stub and ABI audit
 
-Status: 2026-12-31, after P4 run 21 (`HttpError: InvalidUrl` after
-`fcntl(F_SETFL, 0x802)` returned `EACCES`/`errno=13`). This document records
+Status: 2027-01-01, after P4 run 22 (`HttpError: SslConnectFail` after DNS,
+connect, and a 1539-byte TLS ClientHello; post-result SIGSEGV at
+`libroblox.so+0x2053bb3`). This document records
 what the OpenOrbis v0.5.4 host
 `libc.a` / `libkernel.so` actually does for the libc/syscall imports used by
 the guest `libroblox.so`, which mismatches were fixed in `src/shims/`, and
@@ -303,6 +304,38 @@ its exact name once instead of flooding the serial log:
     other `stat`-backed queries are a known layout risk; the host-side
     `stat` call is also visible as `U stat` in the local ELF and was not
     changed in this file/path batch. Audit/fix before guest code depends on it.
+
+## Run-22 update (2027-01-01)
+
+- Console facts (file `/storage/emulated/0/Axiom Logs File/P4.log`, 802 lines,
+  sha256 `4b3edbe8df72f1f938fc7de7e32d87d167d2d17bcb8979b6670ca319ee4170f6`):
+  CA bundle installed (line 6); DNS resolved
+  `clientsettingscdn.roblox.com` to `143.204.4.63` (line 532); fds 33/34
+  used shadow non-blocking (`fcntl ... method=shadow`, lines 554/572), sync
+  connect succeeded (lines 556/573), each sent 1539 bytes (lines 561/578),
+  then each received exactly a 5-byte header plus 2 payload bytes (lines
+  596-597 and 740-741).  Both fetches reported `HttpError: SslConnectFail`
+  (lines 603/743-744).  The 5+2 shape is consistent with a TLS fatal alert,
+  but its bytes were not logged in run 22.
+- Commit `0447f7c` adds per-fd, per-direction bounded TLS record parsing in
+  `net_shims.cpp` (stream sockets only): logs 5-byte record headers, decodes
+  alert level/description including split 5+2 delivery, and hex-dumps only
+  the first ClientHello (2048-byte cap) with SNI/version/random summary; it
+  never logs application-data payloads.  Entropy source/fallback is logged
+  once and `arc4random_buf` now fills arbitrary sizes in <=256-byte
+  `getentropy` chunks.  Host tests cover stream-only filtering, split alerts,
+  writev/sendmsg iovec observation, exact bytes, and no app-data dump.
+- Commit `187350c` makes `install_ca_bundle` attempt source/parent/destination
+  chmod repairs, prints one standalone chmod command when permission denial
+  remains, and logs startup UTC/monotonic time.  Run 22's post-result SIGSEGV
+  (`fault address=0xb0`, `rip=libroblox.so+0x2053bb3`, `rax=0`) matches guest
+  `call qword ptr [rax+0xb0]` during `__cxa_atexit` destructor teardown of
+  partially initialized guest state; P4 now flushes logs and `_exit(0)`s
+  directly via `finish_probe()` without running guest destructors.
+- Still console-unverified until run 23: the alert bytes, ClientHello
+  SNI/random, entropy log, permission self-heal path, and destructor-skip
+  exit.  No Linux ClientHello capture has been supplied, so no comparison is
+  claimed.
 
 ## Unverified console assumptions
 
