@@ -97,6 +97,59 @@ inline void append_ca_error(char *err, size_t err_size, size_t *off,
     *off += (size_t)n < left ? (size_t)n : left - 1;
 }
 
+// One concise command to repair source permissions when Axiom itself cannot
+// chmod them (for example a uid-0 upload read by the uid-1 P4 process).
+inline void format_ca_fix_command(const char *src, char *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    char dir[512];
+    snprintf(dir, sizeof(dir), "%s", src ? src : "");
+    char *slash = strrchr(dir, '/');
+    if (slash) {
+        if (slash == dir) slash[1] = '\0';
+        else *slash = '\0';
+    } else {
+        snprintf(dir, sizeof(dir), ".");
+    }
+    snprintf(out, cap, "chmod 755 %s; chmod 644 %s", dir, src ? src : "");
+}
+
+inline bool ca_error_is_permission_denied(const char *err)
+{
+    if (!err) return false;
+    return strstr(err, "errno=13") != nullptr ||
+           strstr(err, "EACCES") != nullptr;
+}
+
+// Best-effort permission repair for the uploaded CA source.  PS4 console
+// uploads arrive with FTP modes such as 0700/0600; unlike the old code we try
+// to fix them in-process (chmod succeeds when the file is owned by the Axiom
+// uid) before giving up with a diagnostic.  Failures are intentionally
+// ignored here: the subsequent open() remains the authority and fails loudly
+// with the real errno plus the one-line fix instruction.
+inline void ensure_ca_source_modes(const char *assets_root, const char *src)
+{
+    struct stat st;
+    if (assets_root && assets_root[0] && strcmp(assets_root, "/") != 0) {
+        if (stat(assets_root, &st) == 0 && S_ISDIR(st.st_mode) &&
+            (st.st_mode & 07777) != 0755)
+            (void)chmod(assets_root, 0755);
+    }
+    char dir[512];
+    snprintf(dir, sizeof(dir), "%s", src ? src : "");
+    char *slash = strrchr(dir, '/');
+    if (slash) {
+        if (slash == dir) slash[1] = '\0';
+        else *slash = '\0';
+        if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode) &&
+            (st.st_mode & 07777) != 0755)
+            (void)chmod(dir, 0755);
+    }
+    if (src && src[0] && stat(src, &st) == 0 && S_ISREG(st.st_mode) &&
+        (st.st_mode & 07777) != 0644)
+        (void)chmod(src, 0644);
+}
+
 // Append the diagnostic context needed to tell why stat/open failed on the
 // console: effective uid, the mode/stat result of every parent directory,
 // and an independent open() attempt.  This never changes certificate policy;
@@ -172,9 +225,22 @@ inline bool ensure_dir(const char *path, char *err, size_t err_size)
 {
     struct stat st;
     if (stat(path, &st) == 0) {
-        if (S_ISDIR(st.st_mode)) return true;
-        set_ca_error(err, err_size, "%s exists but is not a directory", path);
-        return false;
+        if (!S_ISDIR(st.st_mode)) {
+            set_ca_error(err, err_size, "%s exists but is not a directory",
+                         path);
+            return false;
+        }
+        if ((st.st_mode & 07777) != kCaDirMode) {
+            if (chmod(path, kCaDirMode) != 0) {
+                int saved = errno;
+                if (access(path, R_OK | X_OK) != 0) {
+                    set_ca_error(err, err_size,
+                                 "chmod %s 0755 failed errno=%d", path, saved);
+                    return false;
+                }
+            }
+        }
+        return true;
     }
     if (mkdir(path, kCaDirMode) == 0) {
         if (chmod(path, kCaDirMode) != 0) {
@@ -186,7 +252,20 @@ inline bool ensure_dir(const char *path, char *err, size_t err_size)
         return true;
     }
     int saved = errno;
-    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return true;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        if ((st.st_mode & 07777) != kCaDirMode) {
+            if (chmod(path, kCaDirMode) != 0) {
+                int chmod_errno = errno;
+                if (access(path, R_OK | X_OK) != 0) {
+                    set_ca_error(err, err_size,
+                                 "chmod %s 0755 failed errno=%d", path,
+                                 chmod_errno);
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
     set_ca_error(err, err_size, "mkdir %s failed errno=%d", path, saved);
     return false;
 }
@@ -210,6 +289,8 @@ inline bool install_ca_bundle(const char *assets_root, const char *files_dir,
              files_dir ? files_dir : "");
     if (src_out && src_out_size) snprintf(src_out, src_out_size, "%s", src);
     if (dst_out && dst_out_size) snprintf(dst_out, dst_out_size, "%s", dst);
+
+    ensure_ca_source_modes(assets_root, src);
 
     struct stat st;
     memset(&st, 0, sizeof(st));
@@ -255,8 +336,11 @@ inline bool install_ca_bundle(const char *assets_root, const char *files_dir,
 
     FILE *in = fopen(src, "rb");
     if (!in) {
-        set_ca_error(err_out, err_out_size, "open %s failed errno=%d", src,
-                     errno);
+        int saved = errno;
+        char fix[640];
+        format_ca_fix_command(src, fix, sizeof(fix));
+        set_ca_error(err_out, err_out_size,
+                     "open %s failed errno=%d fix=%s", src, saved, fix);
         return false;
     }
     FILE *out = fopen(tmp, "wb");

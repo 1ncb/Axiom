@@ -73,6 +73,18 @@ int main()
         CHECK(strcmp(derived, p.android_dir) == 0);
     }
 
+    // One-line permission fix helper and error classifier.
+    {
+        char fix[640];
+        format_ca_fix_command("/data/axiom/assets/ssl/cacert.pem", fix,
+                              sizeof(fix));
+        CHECK(strcmp(fix, "chmod 755 /data/axiom/assets/ssl; "
+                          "chmod 644 /data/axiom/assets/ssl/cacert.pem") == 0);
+        CHECK(ca_error_is_permission_denied("stat_rc=-1 errno=13"));
+        CHECK(!ca_error_is_permission_denied("stat_rc=-1 errno=2"));
+        CHECK(!ca_error_is_permission_denied(nullptr));
+    }
+
     // Missing-folder detection must not create anything.
     char tmpl[] = "./axiom_asset_layout_XXXXXX";
     char *tmp = mkdtemp(tmpl);
@@ -146,10 +158,19 @@ int main()
             CHECK(read_text(dst, content, sizeof(content)));
             CHECK(strcmp(content, "-----BEGIN CERTIFICATE-----\nABC\n") == 0);
 
-            // Re-running replaces an old copy, as Java's REPLACE_EXISTING does.
+            // Re-running replaces an old copy, as Java's REPLACE_EXISTING does,
+            // and repairs permissive-umask modes on already-existing dirs.
             CHECK(write_text(dst, "STALE"));
+            CHECK(chmod(dst_dir, 0700) == 0);
+            CHECK(chmod(dst_ssl, 0700) == 0);
             CHECK(install_ca_bundle(assets, files, nullptr, 0, nullptr, 0,
                                     err, sizeof(err)));
+            CHECK(stat(dst_dir, &dst_st) == 0 &&
+                  (dst_st.st_mode & 07777) == 0755);
+            CHECK(stat(dst_ssl, &dst_st) == 0 &&
+                  (dst_st.st_mode & 07777) == 0755);
+            CHECK(stat(dst, &dst_st) == 0 &&
+                  (dst_st.st_mode & 07777) == 0644);
             CHECK(read_text(dst, content, sizeof(content)));
             CHECK(strcmp(content, "-----BEGIN CERTIFICATE-----\nABC\n") == 0);
 
@@ -216,9 +237,8 @@ int main()
             CHECK(read_text(dst, content, sizeof(content)));
             CHECK(strcmp(content, "KEEP") == 0);
 
-            // Permission-denied parent: the diagnostic shows EACCES on the
-            // locked directory and open()'s independent errno.  Skip when the
-            // test happens to run as root, which bypasses directory modes.
+            // Console uploads often arrive 0700/0600: Axiom itself repairs
+            // source dirs/file to 0755/0644 when it owns them, then installs.
             if (geteuid() != 0) {
                 char deny_assets[512], deny_ssl[512], deny_src[512];
                 snprintf(deny_assets, sizeof(deny_assets), "%s/deny-assets",
@@ -229,17 +249,19 @@ int main()
                 CHECK(mkdir(deny_assets, 0700) == 0);
                 CHECK(mkdir(deny_ssl, 0700) == 0);
                 CHECK(write_text(deny_src, "CERT\n"));
+                CHECK(chmod(deny_src, 0600) == 0);
                 CHECK(chmod(deny_ssl, 0000) == 0);
                 err[0] = '\0';
-                CHECK(!install_ca_bundle(deny_assets, files,
-                                         out_src, sizeof(out_src),
-                                         out_dst, sizeof(out_dst),
-                                         err, sizeof(err)));
-                CHECK(strstr(err, "stat_rc=-1 errno=") != nullptr);
-                CHECK(strstr(err, "open_rc=-1") != nullptr);
-                CHECK(strstr(err, deny_ssl) != nullptr);
-                CHECK(strstr(err, "mode=0x") != nullptr);
-                CHECK(chmod(deny_ssl, 0700) == 0);
+                CHECK(install_ca_bundle(deny_assets, files,
+                                        out_src, sizeof(out_src),
+                                        out_dst, sizeof(out_dst),
+                                        err, sizeof(err)));
+                CHECK(stat(deny_ssl, &dst_st) == 0 &&
+                      (dst_st.st_mode & 07777) == 0755);
+                CHECK(stat(deny_src, &dst_st) == 0 &&
+                      (dst_st.st_mode & 07777) == 0644);
+                CHECK(read_text(dst, content, sizeof(content)));
+                CHECK(strcmp(content, "CERT\n") == 0);
                 unlink(deny_src);
                 rmdir(deny_ssl);
                 rmdir(deny_assets);

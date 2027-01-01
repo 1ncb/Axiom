@@ -436,6 +436,20 @@ static jobject jobj(const char *cls)
     return axiom::jni::new_object(cls);
 }
 
+// The guest registers process-wide C++ destructors through __cxa_atexit,
+// which the runtime shim forwards to the host exit handler.  On an early
+// startup failure (run 22: nativeInitClientSettings -> 1), those destructors
+// run for partially initialized singleton state and libroblox crashes at
+// libroblox.so+0x2053bb3 (null vtable call at +0xb0).  The probe has already
+// flushed and closed its result log, so exit directly without invoking guest
+// atexit/destructor handlers.
+static void finish_probe(void) __attribute__((noreturn));
+static void finish_probe(void)
+{
+    axiom_log_shutdown();
+    _exit(0);
+}
+
 // ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
@@ -484,7 +498,28 @@ int main(void)
         } else {
             axiom_log("P4 TLS CA bundle: NOT installed (%s); source=%s dest=%s",
                       ca_err, ca_src, ca_dst);
+            if (axiom::ca_error_is_permission_denied(ca_err)) {
+                char fix[640];
+                axiom::format_ca_fix_command(ca_src, fix, sizeof(fix));
+                axiom_log("P4 CA PERMISSION FIX (one-time console command): %s",
+                          fix);
+            }
         }
+    }
+    {
+        time_t now = time(nullptr);
+        char utc[32] = "unknown";
+        struct tm tmv;
+        if (now != (time_t)-1 && gmtime_r(&now, &tmv))
+            strftime(utc, sizeof(utc), "%Y-%m-%dT%H:%M:%SZ", &tmv);
+        struct timespec mono;
+        if (clock_gettime(CLOCK_MONOTONIC, &mono) == 0)
+            axiom_log("P4 time: epoch=%lld utc=%s monotonic=%lld.%09ld",
+                      (long long)now, utc, (long long)mono.tv_sec,
+                      (long)mono.tv_nsec);
+        else
+            axiom_log("P4 time: epoch=%lld utc=%s monotonic=unavailable",
+                      (long long)now, utc);
     }
 
     log_stack_limits();
@@ -533,14 +568,12 @@ int main(void)
     if (!file_exists(path)) {
         axiom_log("P4 FATAL: %s is missing - upload the APK libraries first", path);
         axiom_log_result("FAIL", "libroblox.so not found", nullptr);
-        axiom_log_shutdown();
-        return 0;
+        finish_probe();
     }
     axiom::Module *rbx = load_one(path, "libroblox.so");
     if (!rbx) {
         axiom_log_result("FAIL", "libroblox.so did not load", nullptr);
-        axiom_log_shutdown();
-        return 0;
+        finish_probe();
     }
     axiom_log("P4 loaded modules=%zu unresolved_names=%zu", g_loaded_count,
               axiom::shim::unresolved_count());
@@ -727,8 +760,7 @@ int main(void)
         watchdog_stop();
         heartbeat_stop();
         axiom::shim::thread_fini();
-        axiom_log_shutdown();
-        return 0;
+        finish_probe();
     }
 
     NOTE("step 7: lifecycle + surface");
@@ -805,8 +837,7 @@ int main(void)
             watchdog_stop();
             heartbeat_stop();
             axiom::shim::thread_fini();
-            axiom_log_shutdown();
-            return 0;
+            finish_probe();
         }
         v1_fn prev_exit = (v1_fn)exported(rbx, "Java_com_roblox_engine_jni_NativeGLInterface_nativeSetAppPreviousExitReasons");
         if (prev_exit) { NOTE("call nativeSetAppPreviousExitReasons"); prev_exit(env, gl_cls, empty); }
@@ -859,6 +890,5 @@ int main(void)
     watchdog_stop();
     heartbeat_stop();
     axiom::shim::thread_fini();
-    axiom_log_shutdown();
-    return 0;
+    finish_probe();
 }
