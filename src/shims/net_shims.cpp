@@ -375,6 +375,435 @@ bool net_fd_in_range(int fd)
     return fd >= 0 && fd < kNetFdMax;
 }
 
+// ----------------------------------------------------------------------
+// Bounded TLS record observability
+//
+// Run 22 reached TCP/TLS: Roblox sent a 1539-byte ClientHello and received a
+// 5-byte record header plus 2 payload bytes (the shape of a TLS alert), but
+// the shim logged only lengths.  Parse record framing in both directions,
+// log headers and alert level/description, and hex-dump only the first
+// ClientHello per connection.  Never dump application_data or any payload
+// after that ClientHello.  Parsing is fail-safe: a stream whose first bytes
+// are not a plausible TLS record is ignored permanently in that direction.
+// ----------------------------------------------------------------------
+constexpr size_t kTlsHelloCap = 2048;
+constexpr size_t kTlsHelloLine = 32;
+constexpr unsigned kTlsMaxHeaderLogs = 128;
+
+struct TlsDirState {
+    uint8_t hdr[5];
+    uint8_t hdr_len;
+    uint8_t rec_type;
+    uint8_t rec_major;
+    uint8_t rec_minor;
+    uint16_t rec_len;
+    uint32_t payload_rem;
+    uint32_t payload_off;
+    bool disabled;
+    bool alert_pending;
+    bool alert_logged;
+    uint8_t alert_got;
+    uint8_t alert[2];
+    bool hello_active;
+    bool hello_done;
+    uint8_t *hello_buf;
+    size_t hello_buf_len;
+    bool hello_buf_truncated;
+    uint32_t hello_dumped;
+    bool hello_trunc_logged;
+    uint8_t hello_line[kTlsHelloLine];
+    uint8_t hello_line_len;
+    uint16_t hello_line_start;
+    unsigned records_logged;
+    bool headers_suppressed;
+};
+
+struct TlsFdState {
+    bool type_known;
+    bool is_stream;
+    TlsDirState dir[2];  // 0: guest send (client->server), 1: guest recv
+};
+
+TlsFdState g_tls_fds[kNetFdMax];
+pthread_mutex_t g_tls_lock = PTHREAD_MUTEX_INITIALIZER;
+
+const char *tls_type_name(uint8_t t)
+{
+    switch (t) {
+    case 20: return "change_cipher_spec";
+    case 21: return "alert";
+    case 22: return "handshake";
+    case 23: return "application_data";
+    case 24: return "heartbeat";
+    default: return "unknown";
+    }
+}
+
+const char *tls_alert_level_name(uint8_t l)
+{
+    if (l == 1) return "warning";
+    if (l == 2) return "fatal";
+    return "unknown";
+}
+
+const char *tls_alert_desc_name(uint8_t d)
+{
+    switch (d) {
+    case 0: return "close_notify";
+    case 10: return "unexpected_message";
+    case 20: return "bad_record_mac";
+    case 21: return "decryption_failed";
+    case 22: return "record_overflow";
+    case 30: return "decompression_failure";
+    case 40: return "handshake_failure";
+    case 41: return "no_certificate";
+    case 42: return "bad_certificate";
+    case 43: return "unsupported_certificate";
+    case 44: return "certificate_revoked";
+    case 45: return "certificate_expired";
+    case 46: return "certificate_unknown";
+    case 47: return "illegal_parameter";
+    case 48: return "unknown_ca";
+    case 49: return "access_denied";
+    case 50: return "decode_error";
+    case 51: return "decrypt_error";
+    case 60: return "export_restriction";
+    case 70: return "protocol_version";
+    case 71: return "insufficient_security";
+    case 80: return "internal_error";
+    case 86: return "inappropriate_fallback";
+    case 90: return "user_canceled";
+    case 100: return "no_renegotiation";
+    case 109: return "missing_extension";
+    case 110: return "unsupported_extension";
+    case 112: return "unrecognized_name";
+    case 116: return "certificate_required";
+    case 120: return "no_application_protocol";
+    default: return "unknown";
+    }
+}
+
+void tls_clear_dir(TlsDirState *d)
+{
+    if (!d) return;
+    if (d->hello_buf) free(d->hello_buf);
+    memset(d, 0, sizeof(*d));
+}
+
+void tls_reset_fd(int fd)
+{
+    if (!net_fd_in_range(fd)) return;
+    pthread_mutex_lock(&g_tls_lock);
+    tls_clear_dir(&g_tls_fds[fd].dir[0]);
+    tls_clear_dir(&g_tls_fds[fd].dir[1]);
+    g_tls_fds[fd].type_known = false;
+    g_tls_fds[fd].is_stream = false;
+    pthread_mutex_unlock(&g_tls_lock);
+}
+
+void tls_hex(const uint8_t *p, size_t n, char *out)
+{
+    static const char digits[] = "0123456789abcdef";
+    size_t o = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (i) out[o++] = ' ';
+        out[o++] = digits[p[i] >> 4];
+        out[o++] = digits[p[i] & 0xf];
+    }
+    out[o] = '\0';
+}
+
+void tls_hello_flush_line(int fd, TlsDirState *st)
+{
+    if (!st->hello_line_len) return;
+    char hex[kTlsHelloLine * 3 + 1];
+    tls_hex(st->hello_line, st->hello_line_len, hex);
+    detail::logf("tls: fd=%d hello+%04u %s", fd,
+                 (unsigned)st->hello_line_start, hex);
+    st->hello_line_len = 0;
+    st->hello_line_start = 0;
+}
+
+bool tls_parse_sni(const uint8_t *b, size_t n, char *out, size_t cap)
+{
+    if (!out || cap == 0) return false;
+    out[0] = '\0';
+    if (!b || n < 4 || b[0] != 1) return false;
+    size_t hs_len = ((size_t)b[1] << 16) | ((size_t)b[2] << 8) | b[3];
+    size_t end = 4 + hs_len;
+    if (end > n) end = n;
+    size_t off = 4;
+    if (off + 2 + 32 + 1 > end) return false;
+    off += 2 + 32;  // legacy_version + random
+    uint8_t sid_len = b[off++];
+    if (off + sid_len + 2 > end) return false;
+    off += sid_len;
+    uint16_t cs_len = (uint16_t)(((uint16_t)b[off] << 8) | b[off + 1]);
+    off += 2;
+    if (off + cs_len + 1 > end) return false;
+    off += cs_len;
+    uint8_t cm_len = b[off++];
+    if (off + cm_len + 2 > end) return false;
+    off += cm_len;
+    uint16_t ext_total = (uint16_t)(((uint16_t)b[off] << 8) | b[off + 1]);
+    off += 2;
+    size_t ext_end = off + ext_total;
+    if (ext_end > end) ext_end = end;
+    while (off + 4 <= ext_end) {
+        uint16_t etype = (uint16_t)(((uint16_t)b[off] << 8) | b[off + 1]);
+        uint16_t elen = (uint16_t)(((uint16_t)b[off + 2] << 8) | b[off + 3]);
+        off += 4;
+        if (off + elen > ext_end) break;
+        if (etype == 0) {
+            size_t p = off;
+            size_t e = off + elen;
+            if (p + 2 > e) return false;
+            uint16_t list_len = (uint16_t)(((uint16_t)b[p] << 8) | b[p + 1]);
+            p += 2;
+            size_t le = p + list_len;
+            if (le > e) le = e;
+            while (p + 3 <= le) {
+                uint8_t name_type = b[p];
+                uint16_t name_len =
+                    (uint16_t)(((uint16_t)b[p + 1] << 8) | b[p + 2]);
+                p += 3;
+                if (p + name_len > le) break;
+                if (name_type == 0 && name_len > 0) {
+                    size_t copy = name_len;
+                    if (copy >= cap) copy = cap - 1;
+                    for (size_t i = 0; i < copy; ++i) {
+                        unsigned char c = b[p + i];
+                        out[i] = (c >= 0x21 && c <= 0x7e) ? (char)c : '?';
+                    }
+                    out[copy] = '\0';
+                    return true;
+                }
+                p += name_len;
+            }
+        }
+        off += elen;
+    }
+    return false;
+}
+
+void tls_hello_finish(int fd, TlsDirState *st)
+{
+    tls_hello_flush_line(fd, st);
+    if (!st->hello_trunc_logged && st->hello_dumped < st->rec_len) {
+        st->hello_trunc_logged = true;
+        detail::logf("tls: fd=%d hello dump truncated at %u of %u bytes",
+                     fd, (unsigned)st->hello_dumped, (unsigned)st->rec_len);
+    }
+    char sni[256];
+    bool have_sni = st->hello_buf &&
+                    tls_parse_sni(st->hello_buf, st->hello_buf_len, sni,
+                                  sizeof(sni));
+    char random_hex[33];
+    random_hex[0] = '\0';
+    unsigned version = 0;
+    if (st->hello_buf && st->hello_buf_len >= 38) {
+        version = ((unsigned)st->hello_buf[4] << 8) | st->hello_buf[5];
+        char full[65];
+        tls_hex(st->hello_buf + 6, 16, full);
+        // tls_hex separates bytes with spaces; compact the 16 random bytes.
+        size_t o = 0;
+        for (size_t i = 0; full[i] && o < sizeof(random_hex) - 1; ++i)
+            if (full[i] != ' ') random_hex[o++] = full[i];
+        random_hex[o] = '\0';
+    }
+    detail::logf("tls: fd=%d hello summary version=0x%04x random=%s sni=%s "
+                 "record_len=%u parsed=%s",
+                 fd, version, random_hex[0] ? random_hex : "unknown",
+                 have_sni ? sni : "none", (unsigned)st->rec_len,
+                 st->hello_buf_truncated ? "truncated" : "ok");
+    if (st->hello_buf) {
+        free(st->hello_buf);
+        st->hello_buf = nullptr;
+    }
+    st->hello_buf_len = 0;
+    st->hello_active = false;
+    st->hello_done = true;
+}
+
+void tls_handle_payload(int fd, int dir_idx, TlsDirState *st,
+                        const uint8_t *data, size_t n)
+{
+    if (!n) return;
+    if (st->alert_pending && !st->alert_logged) {
+        size_t used = 0;
+        while (used < n && st->alert_got < 2) {
+            st->alert[st->alert_got++] = data[used++];
+            if (st->alert_got == 2) {
+                st->alert_logged = true;
+                detail::logf("tls: fd=%d dir=%s alert level=%u(%s) "
+                             "description=%u(%s) raw=0x%02x%02x",
+                             fd, dir_idx == 0 ? "c2s" : "s2c",
+                             (unsigned)st->alert[0],
+                             tls_alert_level_name(st->alert[0]),
+                             (unsigned)st->alert[1],
+                             tls_alert_desc_name(st->alert[1]),
+                             (unsigned)st->alert[0],
+                             (unsigned)st->alert[1]);
+            }
+        }
+    }
+    if (dir_idx != 0 || st->rec_type != 22 || st->hello_done) return;
+    if (!st->hello_active) {
+        if (st->payload_off != 0 || data[0] != 1) {
+            st->hello_done = true;
+            return;
+        }
+        st->hello_active = true;
+        st->hello_buf = (uint8_t *)malloc(kTlsHelloCap);
+        st->hello_buf_len = 0;
+        st->hello_buf_truncated = false;
+        if (st->hello_buf)
+            detail::logf("tls: fd=%d hello begin record_len=%u dump_cap=%zu",
+                         fd, (unsigned)st->rec_len, kTlsHelloCap);
+        else
+            detail::logf("tls: fd=%d hello begin record_len=%u dump_cap=%zu "
+                         "parse_buf=oom",
+                         fd, (unsigned)st->rec_len, kTlsHelloCap);
+    }
+    if (st->hello_buf && st->hello_buf_len < kTlsHelloCap) {
+        size_t room = kTlsHelloCap - st->hello_buf_len;
+        size_t cp = n < room ? n : room;
+        memcpy(st->hello_buf + st->hello_buf_len, data, cp);
+        st->hello_buf_len += cp;
+        if (cp < n) st->hello_buf_truncated = true;
+    } else if (st->hello_buf && n > 0) {
+        st->hello_buf_truncated = true;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (st->hello_dumped < kTlsHelloCap) {
+            if (st->hello_line_len == 0)
+                st->hello_line_start =
+                    (uint16_t)(st->payload_off + (uint32_t)i);
+            st->hello_line[st->hello_line_len++] = data[i];
+            st->hello_dumped++;
+            if (st->hello_line_len == kTlsHelloLine)
+                tls_hello_flush_line(fd, st);
+        } else if (!st->hello_trunc_logged) {
+            st->hello_trunc_logged = true;
+            detail::logf("tls: fd=%d hello dump truncated at %u of %u bytes",
+                         fd, (unsigned)st->hello_dumped, (unsigned)st->rec_len);
+        }
+    }
+}
+
+void tls_record_end(int fd, int dir_idx, TlsDirState *st)
+{
+    if (dir_idx == 0 && st->hello_active) tls_hello_finish(fd, st);
+    if (st->alert_pending && !st->alert_logged && st->alert_got > 0) {
+        detail::logf("tls: fd=%d dir=%s alert truncated bytes=%u",
+                     fd, dir_idx == 0 ? "c2s" : "s2c",
+                     (unsigned)st->alert_got);
+    }
+    st->alert_pending = false;
+    st->alert_logged = false;
+    st->payload_off = 0;
+}
+
+void tls_feed_locked(int fd, int dir_idx, const uint8_t *data, size_t n)
+{
+    TlsDirState &st = g_tls_fds[fd].dir[dir_idx];
+    if (st.disabled || !data || n == 0) return;
+    size_t i = 0;
+    while (i < n) {
+        if (st.hdr_len < 5) {
+            while (st.hdr_len < 5 && i < n) st.hdr[st.hdr_len++] = data[i++];
+            if (st.hdr_len < 5) break;
+            uint8_t type = st.hdr[0];
+            uint8_t vmaj = st.hdr[1];
+            uint8_t vmin = st.hdr[2];
+            uint16_t len = (uint16_t)(((uint16_t)st.hdr[3] << 8) | st.hdr[4]);
+            bool plausible = type >= 20 && type <= 24 && vmaj == 3 &&
+                             vmin <= 4 && len <= 18432;
+            if (!plausible) {
+                st.disabled = true;
+                return;
+            }
+            st.rec_type = type;
+            st.rec_major = vmaj;
+            st.rec_minor = vmin;
+            st.rec_len = len;
+            st.payload_rem = len;
+            st.payload_off = 0;
+            st.alert_pending = (type == 21);
+            st.alert_logged = false;
+            st.alert_got = 0;
+            if (st.records_logged < kTlsMaxHeaderLogs) {
+                ++st.records_logged;
+                detail::logf("tls: fd=%d dir=%s type=%u(%s) version=0x%02x%02x "
+                             "len=%u",
+                             fd, dir_idx == 0 ? "c2s" : "s2c",
+                             (unsigned)type, tls_type_name(type),
+                             (unsigned)vmaj, (unsigned)vmin,
+                             (unsigned)len);
+            } else if (!st.headers_suppressed) {
+                st.headers_suppressed = true;
+                detail::logf("tls: fd=%d dir=%s headers suppressed after %u "
+                             "records",
+                             fd, dir_idx == 0 ? "c2s" : "s2c",
+                             kTlsMaxHeaderLogs);
+            }
+            if (len == 0) {
+                st.hdr_len = 0;
+                tls_record_end(fd, dir_idx, &st);
+                continue;
+            }
+        }
+        if (st.payload_rem == 0) {
+            st.hdr_len = 0;
+            continue;
+        }
+        size_t take = n - i;
+        if (take > st.payload_rem) take = st.payload_rem;
+        tls_handle_payload(fd, dir_idx, &st, data + i, take);
+        i += take;
+        st.payload_off += (uint32_t)take;
+        st.payload_rem -= (uint32_t)take;
+        if (st.payload_rem == 0) {
+            tls_record_end(fd, dir_idx, &st);
+            st.hdr_len = 0;
+        }
+    }
+}
+
+void tls_observe_fd(int fd, int dir_idx, const void *buf, size_t n)
+{
+    if (!net_fd_in_range(fd) || !buf || n == 0) return;
+    pthread_mutex_lock(&g_tls_lock);
+    TlsFdState &fs = g_tls_fds[fd];
+    if (!fs.type_known) {
+        fs.type_known = true;
+        int type = 0;
+        socklen_t tlen = sizeof(type);
+        fs.is_stream = ::getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tlen) == 0 &&
+                       type == SOCK_STREAM;
+        if (!fs.is_stream) {
+            fs.dir[0].disabled = true;
+            fs.dir[1].disabled = true;
+        }
+    }
+    if (fs.is_stream) tls_feed_locked(fd, dir_idx, (const uint8_t *)buf, n);
+    pthread_mutex_unlock(&g_tls_lock);
+}
+
+void tls_observe_iov_fd(int fd, int dir_idx, const struct iovec *iov,
+                        size_t cnt, size_t n)
+{
+    if (!iov || n == 0) return;
+    if (cnt > 1024) cnt = 1024;
+    size_t left = n;
+    for (size_t i = 0; i < cnt && left > 0; ++i) {
+        size_t take = iov[i].iov_len < left ? iov[i].iov_len : left;
+        if (take && iov[i].iov_base)
+            tls_observe_fd(fd, dir_idx, iov[i].iov_base, take);
+        left -= take;
+    }
+}
+
 unsigned long kernel_fionbio_request()
 {
 #ifdef AXIOM_ORBIS
@@ -394,6 +823,7 @@ bool host_fd_is_socket(int fd)
 void nb_register_socket(int fd)
 {
     if (!net_fd_in_range(fd)) return;
+    tls_reset_fd(fd);
     pthread_mutex_lock(&g_net_fd_lock);
     NetFdSlot &s = g_net_fds[fd];
     unsigned gen = s.connect_gen + 1;
@@ -406,6 +836,7 @@ void nb_register_socket(int fd)
 void nb_forget_fd(int fd)
 {
     if (!net_fd_in_range(fd)) return;
+    tls_reset_fd(fd);
     pthread_mutex_lock(&g_net_fd_lock);
     NetFdSlot &s = g_net_fds[fd];
     unsigned gen = s.connect_gen + 1;
@@ -1137,6 +1568,7 @@ ssize_t send_guest_impl(int fd, const void *buf, size_t n, int flags,
                      "errno=%d hflags=0x%x",
                      fd, n, flags, r, err, hflags);
     }
+    if (r > 0) tls_observe_fd(fd, 0, buf, (size_t)r);
     *detail::guest_errno() = r < 0 ? err : saved_ge;
     return r;
 }
@@ -1170,6 +1602,7 @@ ssize_t recv_guest_impl(int fd, void *buf, size_t n, int flags,
                      "errno=%d hflags=0x%x",
                      fd, n, flags, r, err, hflags);
     }
+    if (r > 0) tls_observe_fd(fd, 1, buf, (size_t)r);
     *detail::guest_errno() = r < 0 ? err : saved;
     return r;
 }
@@ -1306,6 +1739,7 @@ ssize_t axiom_sendmsg(int fd, const GuestMsgHdr *g, int flags)
     detail::logf("net: sendmsg fd=%d iovcnt=%zu len=%zu flags=%d ctrl=%zu "
                  "result=%zd errno=%d hflags=0x%x",
                  fd, iovcnt, iovlen, flags, ctrl, r, err, hflags);
+    if (r > 0) tls_observe_iov_fd(fd, 0, g->msg_iov, iovcnt, (size_t)r);
     *detail::guest_errno() = r < 0 ? err : saved_ge;
     return r;
 }
@@ -1417,6 +1851,7 @@ ssize_t axiom_recvmsg(int fd, GuestMsgHdr *g, int flags)
     detail::logf("net: recvmsg fd=%d iovcnt=%zu len=%zu flags=%d ctrl=%zu "
                  "result=%zd errno=0 hflags=0x%x",
                  fd, iovcnt, iovlen, flags, ctrl, r, hflags);
+    if (r > 0) tls_observe_iov_fd(fd, 1, g->msg_iov, iovcnt, (size_t)r);
     *detail::guest_errno() = saved_ge;
     return r;
 }
@@ -2267,6 +2702,14 @@ const Symbol kNetSymbols[] = {
 namespace detail {
 void net_register_socket(int fd) { nb_register_socket(fd); }
 void net_forget_fd(int fd) { nb_forget_fd(fd); }
+void net_tls_observe_out(int fd, const void *buf, size_t n)
+{
+    tls_observe_fd(fd, 0, buf, n);
+}
+void net_tls_observe_in(int fd, const void *buf, size_t n)
+{
+    tls_observe_fd(fd, 1, buf, n);
+}
 bool net_is_socket(int fd) { return nb_is_socket(fd); }
 bool net_is_nonblock(int fd) { return nb_is_nonblock(fd); }
 void net_note_nonblock(int fd, bool on) { nb_note_nonblock(fd, on); }

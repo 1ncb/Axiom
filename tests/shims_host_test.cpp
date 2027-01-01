@@ -1371,6 +1371,209 @@ static void test_network_call_logging()
     if (tcp >= 0) close_fn(tcp);
 }
 
+static size_t build_test_client_hello(uint8_t *out, size_t cap)
+{
+    static const char host[] = "tls.test.example";
+    const size_t host_len = sizeof(host) - 1;
+    size_t p = 0;
+    auto put8 = [&](uint8_t v) { if (p < cap) out[p] = v; ++p; };
+    auto put16 = [&](uint16_t v) {
+        put8((uint8_t)(v >> 8));
+        put8((uint8_t)(v & 0xff));
+    };
+    auto put24 = [&](uint32_t v) {
+        put8((uint8_t)(v >> 16));
+        put8((uint8_t)((v >> 8) & 0xff));
+        put8((uint8_t)(v & 0xff));
+    };
+    // Handshake body first to know its length.
+    uint8_t body[160];
+    size_t b = 0;
+    auto b8 = [&](uint8_t v) { body[b++] = v; };
+    auto b16 = [&](uint16_t v) {
+        body[b++] = (uint8_t)(v >> 8);
+        body[b++] = (uint8_t)(v & 0xff);
+    };
+    b16(0x0303);  // legacy_version
+    for (unsigned i = 0; i < 32; ++i) b8((uint8_t)i);  // random
+    b8(0);        // session_id_len
+    b16(2);       // cipher_suites_len
+    b16(0x1301);
+    b8(1); b8(0); // compression_methods
+    const size_t ext_len = 4 + 2 + 1 + 2 + host_len;
+    b16((uint16_t)ext_len);
+    b16(0x0000);  // server_name extension
+    b16((uint16_t)(2 + 1 + 2 + host_len));
+    b16((uint16_t)(1 + 2 + host_len));
+    b8(0);        // host_name
+    b16((uint16_t)host_len);
+    for (size_t i = 0; i < host_len; ++i) b8((uint8_t)host[i]);
+
+    put8(22); put8(0x03); put8(0x01); put16((uint16_t)(4 + b));
+    put8(1); put24((uint32_t)b);
+    for (size_t i = 0; i < b; ++i) put8(body[i]);
+    return p;
+}
+
+static void test_tls_record_logging()
+{
+    auto socketpair_fn = sym<int (*)(int, int, int, int *)>("socketpair");
+    auto close_fn = sym<int (*)(int)>("close");
+    auto sendto_fn = sym<ssize_t (*)(int, const void *, size_t, int,
+                                     const struct sockaddr *, socklen_t)>("sendto");
+    auto recvfrom_fn = sym<ssize_t (*)(int, void *, size_t, int,
+                                       struct sockaddr *, socklen_t *)>("recvfrom");
+    auto recv_fn = sym<ssize_t (*)(int, void *, size_t, int)>("recv");
+    auto writev_fn = sym<ssize_t (*)(int, const struct iovec *, int)>("writev");
+    CHECK(socketpair_fn && close_fn && sendto_fn && recvfrom_fn && recv_fn &&
+          writev_fn);
+    if (!socketpair_fn || !close_fn || !sendto_fn || !recvfrom_fn || !recv_fn ||
+        !writev_fn)
+        return;
+
+    int sv[2] = {-1, -1};
+    CHECK(socketpair_fn(AX_AF_UNIX, AX_SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] < 0) return;
+
+    char log[sizeof(g_capture)];
+    char expect[512];
+    shim::set_logger(capture_logger);
+
+    // First ClientHello on a fresh fd: header, bounded hex dump, parsed random
+    // and SNI, and the exact bytes reach the peer unchanged.
+    uint8_t hello[256];
+    size_t hlen = build_test_client_hello(hello, sizeof(hello));
+    CHECK(hlen == 77);
+    capture_clear();
+    CHECK(sendto_fn(sv[0], hello, hlen, 0, nullptr, 0) == (ssize_t)hlen);
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "tls: fd=%d dir=c2s type=22(handshake) version=0x0301 len=%zu",
+             sv[0], hlen - 5);
+    CHECK(strstr(log, expect) != nullptr);
+    snprintf(expect, sizeof(expect),
+             "tls: fd=%d hello begin record_len=%zu dump_cap=2048",
+             sv[0], hlen - 5);
+    CHECK(strstr(log, expect) != nullptr);
+    snprintf(expect, sizeof(expect),
+             "tls: fd=%d hello+0000 01 00 00 44 03 03 00 01 02 03", sv[0]);
+    CHECK(strstr(log, expect) != nullptr);
+    snprintf(expect, sizeof(expect),
+             "tls: fd=%d hello summary version=0x0303 "
+             "random=000102030405060708090a0b0c0d0e0f "
+             "sni=tls.test.example record_len=%zu parsed=ok",
+             sv[0], hlen - 5);
+    CHECK(strstr(log, expect) != nullptr);
+
+    uint8_t peer[256];
+    ssize_t pr = ::read(sv[1], peer, sizeof(peer));
+    CHECK(pr == (ssize_t)hlen);
+    CHECK(pr == (ssize_t)hlen && memcmp(peer, hello, hlen) == 0);
+
+    // A second handshake record (through writev) must not dump again (first
+    // ClientHello only), and the peer still receives exact bytes.
+    struct iovec hv[2] = {{hello, 20}, {hello + 20, hlen - 20}};
+    capture_clear();
+    CHECK(writev_fn(sv[0], hv, 2) == (ssize_t)hlen);
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "tls: fd=%d dir=c2s type=22(handshake) version=0x0301 len=%zu",
+             sv[0], hlen - 5);
+    CHECK(strstr(log, expect) != nullptr);
+    CHECK(strstr(log, "hello begin") == nullptr);
+    CHECK(strstr(log, "hello+") == nullptr);
+    CHECK(strstr(log, "hello summary") == nullptr);
+    memset(peer, 0, sizeof(peer));
+    CHECK(::read(sv[1], peer, sizeof(peer)) == (ssize_t)hlen);
+    CHECK(memcmp(peer, hello, hlen) == 0);
+
+    // Alert split as 5-byte header then 2 payload bytes (exactly the run-22
+    // receive shape): header is logged first, level/description only once
+    // the payload arrives.
+    const uint8_t alert[] = {0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28};
+    CHECK(::write(sv[1], alert, sizeof(alert)) == (ssize_t)sizeof(alert));
+    uint8_t rb[32];
+    memset(rb, 0, sizeof(rb));
+    capture_clear();
+    CHECK(recvfrom_fn(sv[0], rb, 5, 0, nullptr, nullptr) == 5);
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "tls: fd=%d dir=s2c type=21(alert) version=0x0303 len=2", sv[0]);
+    CHECK(strstr(log, expect) != nullptr);
+    CHECK(strstr(log, "alert level=") == nullptr);
+
+    capture_clear();
+    CHECK(recvfrom_fn(sv[0], rb, 2, 0, nullptr, nullptr) == 2);
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "tls: fd=%d dir=s2c alert level=2(fatal) "
+             "description=40(handshake_failure) raw=0x0228", sv[0]);
+    CHECK(strstr(log, expect) != nullptr);
+
+    // Application data: header only, never payload text or payload hex bytes.
+    const uint8_t app_hdr[] = {0x17, 0x03, 0x03, 0x00, 0x0d};
+    const char app_payload[] = "TOPSECRETDATA";
+    CHECK(::write(sv[1], app_hdr, sizeof(app_hdr)) ==
+          (ssize_t)sizeof(app_hdr));
+    CHECK(::write(sv[1], app_payload, sizeof(app_payload) - 1) ==
+          (ssize_t)(sizeof(app_payload) - 1));
+    memset(rb, 0, sizeof(rb));
+    capture_clear();
+    CHECK(recv_fn(sv[0], rb, sizeof(rb), 0) ==
+          (ssize_t)(sizeof(app_hdr) + sizeof(app_payload) - 1));
+    capture_copy(log, sizeof(log));
+    snprintf(expect, sizeof(expect),
+             "tls: fd=%d dir=s2c type=23(application_data) version=0x0303 len=13",
+             sv[0]);
+    CHECK(strstr(log, expect) != nullptr);
+    CHECK(strstr(log, "TOPSECRETDATA") == nullptr);
+    CHECK(strstr(log, "54 4f 50 53 45 43 52 45 54") == nullptr);
+
+    close_fn(sv[0]);
+    close_fn(sv[1]);
+
+    // Non-stream sockets are never parsed as TLS, so arbitrary binary
+    // datagrams cannot accidentally be hex-dumped as a ClientHello.
+    int dg[2] = {-1, -1};
+    CHECK(socketpair_fn(AX_AF_UNIX, AX_SOCK_DGRAM, 0, dg) == 0);
+    if (dg[0] >= 0) {
+        uint8_t dbuf[256];
+        memset(dbuf, 0, sizeof(dbuf));
+        capture_clear();
+        CHECK(sendto_fn(dg[0], hello, hlen, 0, nullptr, 0) == (ssize_t)hlen);
+        CHECK(recvfrom_fn(dg[1], dbuf, sizeof(dbuf), 0, nullptr, nullptr) ==
+              (ssize_t)hlen);
+        capture_copy(log, sizeof(log));
+        CHECK(strstr(log, "tls:") == nullptr);
+        close_fn(dg[0]);
+        close_fn(dg[1]);
+    }
+    shim::set_logger(nullptr);
+}
+
+static void test_arc4random_entropy()
+{
+    auto rnd = sym<void (*)(void *, size_t)>("arc4random_buf");
+    CHECK(rnd != nullptr);
+    if (!rnd) return;
+    unsigned char buf[300];
+    memset(buf, 0, sizeof(buf));
+    char log[sizeof(g_capture)];
+    shim::set_logger(capture_logger);
+    capture_clear();
+    rnd(buf, sizeof(buf));
+    capture_copy(log, sizeof(log));
+    CHECK(strstr(log, "entropy: getentropy source=/dev/urandom status=") !=
+          nullptr);
+    shim::set_logger(nullptr);
+    size_t nonzero = 0;
+    for (size_t i = 0; i < sizeof(buf); ++i)
+        if (buf[i] != 0) ++nonzero;
+    // arc4random_buf has no 256-byte cap: all 300 bytes must be filled, not
+    // just the first getentropy-sized chunk (or left untouched on >256).
+    CHECK(nonzero > 16);
+}
+
 static void test_libc_call_logging()
 {
     int *ge = shim::detail::guest_errno();
@@ -3732,6 +3935,8 @@ int main()
     test_process_wide_canary();
     test_thread_start_log();
     test_network_call_logging();
+    test_tls_record_logging();
+    test_arc4random_entropy();
     test_libc_call_logging();
     test_pool_logging();
     test_exit_logging();

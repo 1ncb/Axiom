@@ -652,6 +652,7 @@ ssize_t axiom_read(int fd, void *buf, size_t n)
     ssize_t emu;
     if (detail::eventfd_read(fd, buf, n, &emu)) return emu;
     ssize_t r;
+    bool sock = detail::net_is_socket(fd);
     if (detail::net_is_nonblock(fd)) {
         int hflags = detail::msg_flags_to_host(AX_MSG_DONTWAIT);
         r = ::recv(fd, buf, n, hflags);
@@ -659,6 +660,7 @@ ssize_t axiom_read(int fd, void *buf, size_t n)
         r = read(fd, buf, n);
     }
     if (r < 0) detail::capture_errno();
+    if (r > 0 && sock) detail::net_tls_observe_in(fd, buf, (size_t)r);
     return r;
 }
 ssize_t axiom_write(int fd, const void *buf, size_t n)
@@ -666,6 +668,7 @@ ssize_t axiom_write(int fd, const void *buf, size_t n)
     ssize_t emu;
     if (detail::eventfd_write(fd, buf, n, &emu)) return emu;
     ssize_t r;
+    bool sock = detail::net_is_socket(fd);
     if (detail::net_is_nonblock(fd)) {
         int hflags = detail::msg_flags_to_host(AX_MSG_DONTWAIT);
         r = ::send(fd, buf, n, hflags);
@@ -673,6 +676,7 @@ ssize_t axiom_write(int fd, const void *buf, size_t n)
         r = write(fd, buf, n);
     }
     if (r < 0) detail::capture_errno();
+    if (r > 0 && sock) detail::net_tls_observe_out(fd, buf, (size_t)r);
     return r;
 }
 ssize_t axiom_pread(int fd, void *buf, size_t n, off_t off)
@@ -1046,8 +1050,18 @@ int axiom_ioctl(int fd, unsigned long req, ...)
 
 ssize_t axiom_writev(int fd, const struct iovec *iov, int iovcnt)
 {
+    bool sock = detail::net_is_socket(fd);
     ssize_t r = ::writev(fd, iov, iovcnt);
     if (r < 0) detail::capture_errno();
+    if (r > 0 && sock && iov && iovcnt > 0) {
+        size_t left = (size_t)r;
+        for (int i = 0; i < iovcnt && left > 0; ++i) {
+            size_t take = iov[i].iov_len < left ? iov[i].iov_len : left;
+            if (take && iov[i].iov_base)
+                detail::net_tls_observe_out(fd, iov[i].iov_base, take);
+            left -= take;
+        }
+    }
     return r;
 }
 
@@ -1752,11 +1766,28 @@ int axiom_getentropy(void *buf, size_t len)
         *detail::guest_errno() = AX_EIO;
         return -1;
     }
+    errno = 0;
     FILE *f = ::fopen("/dev/urandom", "rb");
+    int open_errno = f ? 0 : errno;
     if (f) {
         size_t n = ::fread(buf, 1, len, f);
+        int read_errno = ferror(f) ? errno : 0;
         ::fclose(f);
-        if (n == len) return 0;
+        if (n == len) {
+            if (detail::log_once("entropy-urandom-ok"))
+                detail::logf("entropy: getentropy source=/dev/urandom "
+                             "status=ok len=%zu", len);
+            return 0;
+        }
+        if (detail::log_once("entropy-urandom-short"))
+            detail::logf("entropy: getentropy source=/dev/urandom "
+                         "status=short read=%zu/%zu errno=%d "
+                         "fallback=deterministic",
+                         n, len, read_errno);
+    } else if (detail::log_once("entropy-urandom-open")) {
+        detail::logf("entropy: getentropy source=/dev/urandom "
+                     "status=fopen_failed errno=%d fallback=deterministic",
+                     open_errno);
     }
     // Fallback: mix time, stack and a counter (never the only source on a
     // real Orbis, where /dev/urandom exists; keeps the host test hermetic).
@@ -1776,7 +1807,19 @@ int axiom_getentropy(void *buf, size_t len)
     return 0;
 }
 
-void axiom_arc4random_buf(void *buf, size_t n) { (void)axiom_getentropy(buf, n); }
+void axiom_arc4random_buf(void *buf, size_t n)
+{
+    if (!buf || n == 0) return;
+    unsigned char *p = (unsigned char *)buf;
+    while (n > 0) {
+        size_t chunk = n > 256 ? 256 : n;
+        // getentropy(2) caps a request at 256 bytes; arc4random_buf has no
+        // such cap.  Fill the whole caller buffer in legal chunks.
+        (void)axiom_getentropy(p, chunk);
+        p += chunk;
+        n -= chunk;
+    }
+}
 
 struct BionicMallinfo {
     int arena, ordblks, smblks, hblks, hblkhd;

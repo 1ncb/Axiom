@@ -176,6 +176,9 @@ size_t futex_waiter_count(uintptr_t uaddr);
 // (address conversion, MSG translation and guest errno capture).
 ssize_t sendto_guest(int fd, const void *buf, size_t n, int flags,
                      const struct sockaddr *addr, socklen_t len);
+// TLS record observability for sockets reached through read()/write().
+void net_tls_observe_out(int fd, const void *buf, size_t n);
+void net_tls_observe_in(int fd, const void *buf, size_t n);
 
 // ---- per-fd non-blocking socket state (net_shims.cpp) -------------------
 // The PS4 kernel rejects fcntl(F_SETFL) on sockets with EACCES.  Track the
